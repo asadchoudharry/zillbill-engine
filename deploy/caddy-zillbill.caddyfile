@@ -1,0 +1,45 @@
+# Zill Bill platform hosts (ZB-4, 2026-12-14). Apex/www deliberately NOT
+# here: website design is owner-pending, parked page stays until launch.
+# DNS (Cloudflare, DNS-only): app, api and * A records -> VPS. Certificates
+# are on-demand, gated by the unified ask proxy (127.0.0.1:18101): app/api
+# always approved, tenant hosts only when the tenant exists in the engine.
+
+app.zillbill.com {
+	tls {
+		on_demand
+	}
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+	reverse_proxy 127.0.0.1:18110
+}
+
+api.zillbill.com {
+	tls {
+		on_demand
+	}
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Cache-Control "no-store"
+	}
+	reverse_proxy 127.0.0.1:18100
+}
+
+# Tenant workspaces: <slug>.zillbill.com -> engine host resolution.
+# Unknown/reserved slugs 404 in the engine and never get a certificate
+# (ask gate). Exact hosts above take precedence over this wildcard.
+*.zillbill.com {
+	tls {
+		on_demand
+	}
+	encode zstd gzip
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+	reverse_proxy 127.0.0.1:18100
+}
