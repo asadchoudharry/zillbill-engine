@@ -46,7 +46,7 @@ func TestDispatchReminders(t *testing.T) {
 		t.Fatalf("ok dispatch: sent=%d failed=%d status=%s", sent, failed, s.Reminders[r.ID].Status)
 	}
 	if len(fm.sent) != 1 || !strings.Contains(fm.sent[0], "owner@example.com") ||
-		!strings.Contains(fm.sent[0], "Rs 15000") || !strings.Contains(fm.sent[0], "Rektrs") {
+		!strings.Contains(fm.sent[0], "Rs 12000") || !strings.Contains(fm.sent[0], "Rektrs") {
 		t.Fatalf("unexpected email: %v", fm.sent)
 	}
 	// Second dispatch is a no-op.

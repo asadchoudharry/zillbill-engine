@@ -20,11 +20,56 @@ import (
 )
 
 const (
-	PackagePricePaisa = 1200000 // Rs 12,000/mo single branch, unlimited users
-	SendqonAddonPaisa = 300000  // Rs 3,000/mo
+	PackagePricePaisa = 1200000 // Growth plan Rs 12,000/mo (kept for compatibility)
 	TrialDays         = 3
 	MasterAdminEmail  = "asadchoudhary@rektrs.com"
+	DefaultPlanID     = "growth"
 )
+
+// Plan is one published pricing tier (owner order 2026-12-14; amounts are
+// owner-adjustable — this list is the single source the API, invoice and
+// website all read from).
+type Plan struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	MonthlyPaisa int64    `json:"monthly_paisa"`
+	Branches     int      `json:"branches"`
+	Users        string   `json:"users"`
+	Products     []string `json:"products"`
+	Features     []string `json:"features"`
+	Popular      bool     `json:"popular,omitempty"`
+	TrialDays    int      `json:"trial_days"`
+}
+
+var Plans = []Plan{
+	{ID: "starter", Name: "Starter", MonthlyPaisa: 600000, Branches: 1, Users: "unlimited",
+		Products:  []string{"POS", "Pay"},
+		Features:  []string{"1 branch", "Zill Bill POS + Pay", "Unlimited users", "Basic reports", "3-day free trial"},
+		TrialDays: TrialDays},
+	{ID: "growth", Name: "Growth", MonthlyPaisa: 1200000, Branches: 1, Users: "unlimited",
+		Products: []string{"POS", "Connect", "Pay", "Kitchen", "Insights"},
+		Features: []string{"1 branch", "All five products: POS, Connect, Pay, Kitchen, Insights", "Unlimited users", "Sales, stock and live-order insights", "3-day free trial"},
+		Popular:  true, TrialDays: TrialDays},
+	{ID: "pro", Name: "Pro", MonthlyPaisa: 2400000, Branches: 3, Users: "unlimited",
+		Products:  []string{"POS", "Connect", "Pay", "Kitchen", "Insights"},
+		Features:  []string{"Up to 3 branches", "All five products", "Unlimited users", "Advanced Insights", "Priority support", "3-day free trial"},
+		TrialDays: TrialDays},
+}
+
+// PlanByID resolves a plan id; empty means the default (Growth) so older
+// clients keep working. Unknown ids are an error, never a silent fallback.
+func PlanByID(id string) (Plan, error) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == "" {
+		id = DefaultPlanID
+	}
+	for _, p := range Plans {
+		if p.ID == id {
+			return p, nil
+		}
+	}
+	return Plan{}, errors.New("unknown plan: choose starter, growth or pro")
+}
 
 // Account is the persisted record. PasswordHash must survive restarts, so it
 // is written to the store file (0600) — but it must NEVER reach an API
@@ -108,6 +153,7 @@ type Subscription struct {
 	ID               string    `json:"id"`
 	AccountID        string    `json:"account_id"`
 	Status           string    `json:"status"` // trial | active | expired | suspended
+	PlanID           string    `json:"plan_id"`
 	SendqonAddon     bool      `json:"sendqon_addon"`
 	MonthlyPaisa     int64     `json:"monthly_paisa"`
 	TrialEndsAt      time.Time `json:"trial_ends_at"`
@@ -312,6 +358,17 @@ func (s *Store) Signup(email, password, restaurant string, sendqon bool, now tim
 // tables, first menu items, staff PIN) saved with the tenant. The staff
 // PIN is stored only as a salted PBKDF2 hash.
 func (s *Store) SignupOnboarding(email, password, restaurant string, sendqon bool, ob Onboarding, now time.Time) (*Account, *Subscription, *Tenant, *Invoice, error) {
+	return s.SignupPlan(email, password, restaurant, DefaultPlanID, sendqon, ob, now)
+}
+
+// SignupPlan is SignupOnboarding with an explicit pricing plan; the chosen
+// plan's price (+ optional Sendqon add-on) is what the first invoice and
+// every renewal carry.
+func (s *Store) SignupPlan(email, password, restaurant, planID string, sendqon bool, ob Onboarding, now time.Time) (*Account, *Subscription, *Tenant, *Invoice, error) {
+	plan, err := PlanByID(planID)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
 	email = strings.ToLower(strings.TrimSpace(email))
 	if !strings.Contains(email, "@") || len(password) < 8 || strings.TrimSpace(restaurant) == "" {
 		return nil, nil, nil, nil, errors.New("email, password (min 8) and restaurant name required")
@@ -320,7 +377,7 @@ func (s *Store) SignupOnboarding(email, password, restaurant string, sendqon boo
 		return nil, nil, nil, nil, err
 	}
 	if s.pg != nil {
-		return s.signupPG(email, password, restaurant, sendqon, ob, now)
+		return s.signupPG(email, password, restaurant, plan, sendqon, ob, now)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -361,11 +418,11 @@ func (s *Store) SignupOnboarding(email, password, restaurant string, sendqon boo
 		branch = "Main Branch"
 	}
 	acc := &Account{ID: newID(), Email: email, OwnerName: ob.OwnerName, Restaurant: restaurant, Slug: slug, PasswordHash: pwHash, CreatedAt: now}
-	monthly := int64(PackagePricePaisa)
-	if sendqon {
-		monthly += SendqonAddonPaisa
-	}
-	sub := &Subscription{ID: newID(), AccountID: acc.ID, Status: "trial", SendqonAddon: sendqon, MonthlyPaisa: monthly, TrialEndsAt: now.AddDate(0, 0, TrialDays), CurrentPeriodEnd: now.AddDate(0, 0, TrialDays)}
+	// Sendqon is an integration only (owner correction 2026-12-14): its
+	// pricing lives on Sendqon's own website and is never part of a
+	// Zill Bill invoice. The opt-in flag is recorded, the amount is not.
+	monthly := plan.MonthlyPaisa
+	sub := &Subscription{ID: newID(), AccountID: acc.ID, Status: "trial", PlanID: plan.ID, SendqonAddon: sendqon, MonthlyPaisa: monthly, TrialEndsAt: now.AddDate(0, 0, TrialDays), CurrentPeriodEnd: now.AddDate(0, 0, TrialDays)}
 	ten := &Tenant{ID: newID(), AccountID: acc.ID, Slug: slug, Status: "provisioned", Branch: branch, TablesCount: ob.TablesCount, MenuItems: ob.MenuItems, StaffPINHash: pinHash}
 	inv := &Invoice{ID: newID(), AccountID: acc.ID, AmountPaisa: monthly, Status: "unpaid", Kind: "initial", PeriodStart: now, PeriodEnd: sub.TrialEndsAt, CreatedAt: now}
 	s.Accounts[acc.ID] = acc

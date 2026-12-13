@@ -39,9 +39,13 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 		writeJSON(w, 200, map[string]string{"status": "ok", "service": "zillbill-engine"})
 	})
 	mux.HandleFunc("GET /api/v1/packages", func(w http.ResponseWriter, r *http.Request) {
+		growth, _ := PlanByID(DefaultPlanID)
 		writeJSON(w, 200, map[string]any{
-			"package": map[string]any{"name": "Restaurant", "monthly_paisa": PackagePricePaisa, "branches": 1, "users": "unlimited", "trial_days": TrialDays},
-			"addons":  []map[string]any{{"name": "Sendqon", "monthly_paisa": SendqonAddonPaisa}},
+			"plans":   Plans,
+			"package": map[string]any{"id": growth.ID, "name": growth.Name, "monthly_paisa": growth.MonthlyPaisa, "branches": growth.Branches, "users": growth.Users, "trial_days": TrialDays},
+			// Sendqon integration only — no Sendqon pricing here; its
+			// official plans live on its own website.
+			"integrations": []map[string]any{{"name": "Sendqon", "description": "SMS and WhatsApp customer messaging through your own Sendqon account", "website": "https://sendqon.rektrs.com"}},
 		})
 	})
 	mux.HandleFunc("POST /api/v1/signup", rateLimited(signupRL, func(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +53,8 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 			Email      string     `json:"email"`
 			Password   string     `json:"password"`
 			Restaurant string     `json:"restaurant_name"`
+			Plan       string     `json:"plan"`
+			PlanID     string     `json:"plan_id"`
 			Sendqon    bool       `json:"sendqon_addon"`
 			Onboarding Onboarding `json:"onboarding"`
 		}
@@ -56,7 +62,11 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 			writeJSON(w, 400, map[string]string{"error": "invalid json"})
 			return
 		}
-		acc, sub, ten, inv, err := s.SignupOnboarding(in.Email, in.Password, in.Restaurant, in.Sendqon, in.Onboarding, time.Now().UTC())
+		planID := in.Plan
+		if planID == "" {
+			planID = in.PlanID
+		}
+		acc, sub, ten, inv, err := s.SignupPlan(in.Email, in.Password, in.Restaurant, planID, in.Sendqon, in.Onboarding, time.Now().UTC())
 		if err != nil {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return

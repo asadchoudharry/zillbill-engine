@@ -78,6 +78,7 @@ ALTER TABLE accounts ADD COLUMN IF NOT EXISTS owner_name TEXT NOT NULL DEFAULT '
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS tables_count INT NOT NULL DEFAULT 0;
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS menu_items JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE tenants ADD COLUMN IF NOT EXISTS staff_pin_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS plan_id TEXT NOT NULL DEFAULT 'growth';
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'initial';
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS period_start TIMESTAMPTZ;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS period_end TIMESTAMPTZ;
@@ -134,7 +135,7 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-func (s *Store) signupPG(email, password, restaurant string, sendqon bool, ob Onboarding, now time.Time) (*Account, *Subscription, *Tenant, *Invoice, error) {
+func (s *Store) signupPG(email, password, restaurant string, plan Plan, sendqon bool, ob Onboarding, now time.Time) (*Account, *Subscription, *Tenant, *Invoice, error) {
 	ctx := context.Background()
 	tx, err := s.pg.Begin(ctx)
 	if err != nil {
@@ -186,11 +187,11 @@ func (s *Store) signupPG(email, password, restaurant string, sendqon bool, ob On
 		menuJSON = []byte("[]")
 	}
 	acc := &Account{ID: newID(), Email: email, OwnerName: ob.OwnerName, Restaurant: restaurant, Slug: slug, PasswordHash: pwHash, CreatedAt: now}
-	monthly := int64(PackagePricePaisa)
-	if sendqon {
-		monthly += SendqonAddonPaisa
-	}
-	sub := &Subscription{ID: newID(), AccountID: acc.ID, Status: "trial", SendqonAddon: sendqon, MonthlyPaisa: monthly, TrialEndsAt: now.AddDate(0, 0, TrialDays), CurrentPeriodEnd: now.AddDate(0, 0, TrialDays)}
+	// Sendqon is an integration only (owner correction 2026-12-14): its
+	// pricing lives on Sendqon's own website and is never part of a
+	// Zill Bill invoice. The opt-in flag is recorded, the amount is not.
+	monthly := plan.MonthlyPaisa
+	sub := &Subscription{ID: newID(), AccountID: acc.ID, Status: "trial", PlanID: plan.ID, SendqonAddon: sendqon, MonthlyPaisa: monthly, TrialEndsAt: now.AddDate(0, 0, TrialDays), CurrentPeriodEnd: now.AddDate(0, 0, TrialDays)}
 	ten := &Tenant{ID: newID(), AccountID: acc.ID, Slug: slug, Status: "provisioned", Branch: branch, TablesCount: ob.TablesCount, MenuItems: ob.MenuItems, StaffPINHash: pinHash}
 	inv := &Invoice{ID: newID(), AccountID: acc.ID, AmountPaisa: monthly, Status: "unpaid", Kind: "initial", PeriodStart: now, PeriodEnd: sub.TrialEndsAt, CreatedAt: now}
 
@@ -200,8 +201,8 @@ func (s *Store) signupPG(email, password, restaurant string, sendqon bool, ob On
 	}{
 		{`INSERT INTO accounts(id,email,owner_name,restaurant_name,slug,password_hash,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)`,
 			[]any{acc.ID, acc.Email, acc.OwnerName, acc.Restaurant, acc.Slug, acc.PasswordHash, acc.CreatedAt}},
-		{`INSERT INTO subscriptions(id,account_id,status,sendqon_addon,monthly_paisa,trial_ends_at,current_period_end) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-			[]any{sub.ID, sub.AccountID, sub.Status, sub.SendqonAddon, sub.MonthlyPaisa, sub.TrialEndsAt, sub.CurrentPeriodEnd}},
+		{`INSERT INTO subscriptions(id,account_id,status,plan_id,sendqon_addon,monthly_paisa,trial_ends_at,current_period_end) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+			[]any{sub.ID, sub.AccountID, sub.Status, sub.PlanID, sub.SendqonAddon, sub.MonthlyPaisa, sub.TrialEndsAt, sub.CurrentPeriodEnd}},
 		{`INSERT INTO tenants(id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
 			[]any{ten.ID, ten.AccountID, ten.Slug, ten.Status, ten.Branch, ten.TablesCount, menuJSON, ten.StaffPINHash}},
 		{`INSERT INTO invoices(id,account_id,amount_paisa,status,kind,period_start,period_end,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
@@ -432,11 +433,11 @@ func (s *Store) adminListPG() (accounts []*Account, subs []*Subscription, tenant
 		}
 		rows.Close()
 	}
-	rows, err = s.pg.Query(ctx, `SELECT id,account_id,status,sendqon_addon,monthly_paisa,trial_ends_at,current_period_end FROM subscriptions ORDER BY created_at`)
+	rows, err = s.pg.Query(ctx, `SELECT id,account_id,status,plan_id,sendqon_addon,monthly_paisa,trial_ends_at,current_period_end FROM subscriptions ORDER BY created_at`)
 	if err == nil {
 		for rows.Next() {
 			v := &Subscription{}
-			if rows.Scan(&v.ID, &v.AccountID, &v.Status, &v.SendqonAddon, &v.MonthlyPaisa, &v.TrialEndsAt, &v.CurrentPeriodEnd) == nil {
+			if rows.Scan(&v.ID, &v.AccountID, &v.Status, &v.PlanID, &v.SendqonAddon, &v.MonthlyPaisa, &v.TrialEndsAt, &v.CurrentPeriodEnd) == nil {
 				subs = append(subs, v)
 			}
 		}

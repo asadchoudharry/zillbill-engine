@@ -22,13 +22,13 @@ func TestSignupTrialProvisioningInvoice(t *testing.T) {
 	if acc.Slug != "salagon-restaurant" || ten.Slug != acc.Slug || ten.Status != "provisioned" {
 		t.Fatalf("tenant provisioning wrong: %+v %+v", acc, ten)
 	}
-	if sub.Status != "trial" || sub.MonthlyPaisa != 1500000 {
+	if sub.Status != "trial" || sub.MonthlyPaisa != 1200000 {
 		t.Fatalf("package wrong: %+v", sub)
 	}
 	if !sub.TrialEndsAt.Equal(now.AddDate(0, 0, 3)) {
 		t.Fatalf("trial not 3 days: %v", sub.TrialEndsAt)
 	}
-	if inv.AmountPaisa != 1500000 || inv.Status != "unpaid" {
+	if inv.AmountPaisa != 1200000 || inv.Status != "unpaid" {
 		t.Fatalf("invoice wrong: %+v", inv)
 	}
 	if _, _, _, _, err := s.Signup("owner@example.com", "password123", "Dup", false, now); err == nil {

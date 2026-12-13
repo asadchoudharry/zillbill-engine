@@ -84,7 +84,7 @@ func TestBillingCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inv.Kind != "initial" || inv.AmountPaisa != 1500000 {
+	if inv.Kind != "initial" || inv.AmountPaisa != 1200000 {
 		t.Fatalf("initial invoice wrong: %+v", inv)
 	}
 	if allowed, _, _, _ := s.TenantAccess(ten.Slug, now); !allowed {
@@ -120,7 +120,7 @@ func TestBillingCycle(t *testing.T) {
 			renewal = v
 		}
 	}
-	if renewal == nil || renewal.AmountPaisa != 1500000 || renewal.Status != "unpaid" {
+	if renewal == nil || renewal.AmountPaisa != 1200000 || renewal.Status != "unpaid" {
 		t.Fatalf("renewal invoice wrong: %+v", renewal)
 	}
 	// Pay renewal: active again, tenant restored, period = pay date + 1 month.

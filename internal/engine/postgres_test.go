@@ -65,7 +65,7 @@ func TestPostgresStoreCycle(t *testing.T) {
 		Tenant struct{ Slug string } `json:"tenant"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out.Invoice.AmountPaisa != 1500000 || out.Tenant.Slug != "pg-diner" {
+	if out.Invoice.AmountPaisa != 1200000 || out.Tenant.Slug != "pg-diner" {
 		t.Fatalf("invoice/tenant wrong: %s", rec.Body.String())
 	}
 	// duplicate signup rejected
