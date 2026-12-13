@@ -49,6 +49,9 @@ func OIDCConfigFromEnv() OIDCConfig {
 		Issuer:           strings.TrimRight(os.Getenv("ZILLBILL_OIDC_ISSUER"), "/"),
 		Audience:         aud,
 		AllowHeaderAdmin: os.Getenv("ZILLBILL_ALLOW_HEADER_ADMIN") == "1",
+		// Internal deployments may fetch JWKS over loopback while the
+		// issuer claim stays the public URL (ZB-2: realm not yet public).
+		JWKSURL: os.Getenv("ZILLBILL_OIDC_JWKS_URL"),
 	}
 }
 
