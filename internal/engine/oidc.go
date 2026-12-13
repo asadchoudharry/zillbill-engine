@@ -33,6 +33,14 @@ type OIDCConfig struct {
 	Issuer           string
 	Audience         string
 	AllowHeaderAdmin bool
+	// Confidential client for the server-side code exchange (auth.go).
+	// Secret comes from /etc/zillbill-engine/oidc.env, never the browser.
+	ClientID     string
+	ClientSecret string
+	// TokenURL overrides the derived token endpoint (tests).
+	TokenURL string
+	// SessionTTL for the httpOnly session cookie; zero = 8h.
+	SessionTTL time.Duration
 	// JWKSURL overrides the derived certs endpoint (tests).
 	JWKSURL string
 	// HTTPClient overrides the JWKS fetch client (tests).
@@ -53,6 +61,8 @@ func OIDCConfigFromEnv() OIDCConfig {
 	return OIDCConfig{
 		Issuer:           strings.TrimRight(os.Getenv("ZILLBILL_OIDC_ISSUER"), "/"),
 		Audience:         aud,
+		ClientID:         os.Getenv("ZILLBILL_OIDC_CLIENT_ID"),
+		ClientSecret:     os.Getenv("ZILLBILL_OIDC_CLIENT_SECRET"),
 		AllowHeaderAdmin: os.Getenv("ZILLBILL_ALLOW_HEADER_ADMIN") == "1",
 		// Internal deployments may fetch JWKS over loopback while the
 		// issuer claim stays the public URL (ZB-2: realm not yet public).
@@ -61,13 +71,16 @@ func OIDCConfigFromEnv() OIDCConfig {
 }
 
 type jwtClaims struct {
-	Issuer        string          `json:"iss"`
-	Subject       string          `json:"sub"`
-	Audience      json.RawMessage `json:"aud"`
-	ExpiresAt     int64           `json:"exp"`
-	NotBefore     int64           `json:"nbf"`
-	Email         string          `json:"email"`
-	EmailVerified bool            `json:"email_verified"`
+	Issuer            string          `json:"iss"`
+	Subject           string          `json:"sub"`
+	Audience          json.RawMessage `json:"aud"`
+	ExpiresAt         int64           `json:"exp"`
+	NotBefore         int64           `json:"nbf"`
+	Email             string          `json:"email"`
+	EmailVerified     bool            `json:"email_verified"`
+	Name              string          `json:"name"`
+	PreferredUsername string          `json:"preferred_username"`
+	Nonce             string          `json:"nonce"`
 }
 
 func (c *jwtClaims) audiences() []string {

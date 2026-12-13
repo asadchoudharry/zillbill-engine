@@ -33,6 +33,7 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 	signupRL := newRateLimiter(limit(cfg.SignupRateLimit, 10), time.Hour)
 	demoRL := newRateLimiter(limit(cfg.DemoRateLimit, 10), time.Hour)
 	loginRL := newRateLimiter(limit(cfg.LoginRateLimit, 30), 10*time.Minute)
+	auth := newAuthService(cfg, verifier)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"status": "ok", "service": "zillbill-engine"})
@@ -97,6 +98,12 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 		}
 		writeJSON(w, 200, map[string]any{"account": acc.Public(), "master_admin": IsMasterAdmin(acc.Email)})
 	}))
+	// Login callback (BFF): browser posts code+verifier, engine exchanges
+	// server-side with the confidential client secret and sets an
+	// httpOnly session cookie. Tokens never reach browser JS (auth.go).
+	mux.HandleFunc("POST /api/v1/auth/callback", rateLimited(loginRL, auth.handleCallback))
+	mux.HandleFunc("GET /api/v1/auth/me", auth.handleMe)
+	mux.HandleFunc("POST /api/v1/auth/logout", auth.handleLogout)
 	// Tenant access gate for subdomain routing (ZB-4): allowed only while
 	// the tenant is provisioned and its subscription is in period.
 	mux.HandleFunc("GET /api/v1/tenant/{slug}/access", func(w http.ResponseWriter, r *http.Request) {
@@ -224,7 +231,9 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 
 // corsMiddleware allows the public website/app origins to call the API
 // cross-origin (api.zillbill.com from zillbill.com / app / tenant hosts).
-// No credentials mode: auth is Bearer-token based.
+// Admin auth is Bearer-token based; the login session cookie is
+// same-origin via the app host proxy, credentials allowed for the
+// zillbill origins so api.zillbill.com can serve it too.
 func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
@@ -233,6 +242,7 @@ func corsMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Access-Control-Max-Age", "86400")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
