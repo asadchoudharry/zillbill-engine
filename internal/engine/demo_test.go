@@ -17,7 +17,7 @@ func TestDemoRequestCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := Handler(s)
+	h := HandlerWithConfig(s, OIDCConfig{AllowHeaderAdmin: true, SignupRateLimit: -1, DemoRateLimit: -1, LoginRateLimit: -1})
 	post := func(body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/demo-requests", bytes.NewBufferString(body)))

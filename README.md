@@ -30,3 +30,18 @@ dev/test fallback when no DSN is set; with a DSN configured the engine
 fails fast if Postgres is unreachable instead of splitting data.
 Integration test: `ZILLBILL_TEST_DATABASE_URL=<throwaway db> go test ./...`
 (truncates tables — never point it at production).
+
+## Backend completion (ZB-5, 2026-12-14)
+
+- Onboarding saved at signup: owner name, branch name, tables count, first
+  menu items, staff PIN (salted PBKDF2 hash only, never returned).
+- Billing cycle (`RunBilling`, hourly ticker + `POST /api/v1/admin/billing/run`):
+  trial/period expiry suspends the tenant, generates one renewal invoice per
+  expired period, queues reminders (`reminders` table; dispatch waits for the
+  SMTP sender). Mark-paid reactivates, unsuspends, extends one month from the
+  later of now / period end. All steps idempotent.
+- `GET /api/v1/tenant/{slug}/access` — tenant gate for subdomain routing.
+- `GET /api/v1/admin/demo-requests` — master-admin lead list.
+- Per-IP rate limits on signup/demo (10/hour) and login (30/10min).
+- DB backup: local daily dump plus additive R2/restic leg
+  (`zillbill-r2-backup.timer`, tags zillbill/daily) in the same restic repo.

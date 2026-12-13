@@ -8,6 +8,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -72,6 +73,26 @@ CREATE INDEX IF NOT EXISTS demo_requests_created_idx ON demo_requests(created_at
 CREATE INDEX IF NOT EXISTS subscriptions_account_idx ON subscriptions(account_id);
 CREATE INDEX IF NOT EXISTS invoices_account_idx ON invoices(account_id);
 CREATE INDEX IF NOT EXISTS tenants_account_idx ON tenants(account_id);
+-- ZB-5: onboarding details, invoice kind/period, reminder queue.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS owner_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS tables_count INT NOT NULL DEFAULT 0;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS menu_items JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE tenants ADD COLUMN IF NOT EXISTS staff_pin_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'initial';
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS period_start TIMESTAMPTZ;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS period_end TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS invoices_renewal_once_idx
+	ON invoices(account_id, period_end) WHERE kind = 'renewal';
+CREATE TABLE IF NOT EXISTS reminders (
+	id          TEXT PRIMARY KEY,
+	account_id  TEXT NOT NULL REFERENCES accounts(id),
+	invoice_id  TEXT NOT NULL DEFAULT '',
+	kind        TEXT NOT NULL,
+	dedupe_key  TEXT NOT NULL UNIQUE,
+	status      TEXT NOT NULL DEFAULT 'queued',
+	created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS reminders_status_idx ON reminders(status);
 `
 
 // NewPostgresStore connects, pings and applies idempotent migrations.
@@ -95,7 +116,7 @@ func NewPostgresStore(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("migrate postgres: %w", err)
 	}
-	return &Store{pg: pool, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}}, nil
+	return &Store{pg: pool, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}, Reminders: map[string]*Reminder{}}, nil
 }
 
 // Close releases the Postgres pool (no-op for the JSON store).
@@ -113,7 +134,7 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
-func (s *Store) signupPG(email, password, restaurant string, sendqon bool, now time.Time) (*Account, *Subscription, *Tenant, *Invoice, error) {
+func (s *Store) signupPG(email, password, restaurant string, sendqon bool, ob Onboarding, now time.Time) (*Account, *Subscription, *Tenant, *Invoice, error) {
 	ctx := context.Background()
 	tx, err := s.pg.Begin(ctx)
 	if err != nil {
@@ -138,7 +159,7 @@ func (s *Store) signupPG(email, password, restaurant string, sendqon bool, now t
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tenants WHERE slug=$1)`, slug).Scan(&taken); err != nil {
 			return nil, nil, nil, nil, err
 		}
-		if !taken {
+		if !taken && !IsReservedSlug(slug) {
 			break
 		}
 		slug = fmt.Sprintf("%s-%d", base, i)
@@ -147,27 +168,44 @@ func (s *Store) signupPG(email, password, restaurant string, sendqon bool, now t
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	acc := &Account{ID: newID(), Email: email, Restaurant: restaurant, Slug: slug, PasswordHash: pwHash, CreatedAt: now}
+	pinHash := ""
+	if ob.StaffPIN != "" {
+		if pinHash, err = hashPassword(ob.StaffPIN); err != nil {
+			return nil, nil, nil, nil, err
+		}
+	}
+	branch := ob.BranchName
+	if branch == "" {
+		branch = "Main Branch"
+	}
+	menuJSON, err := json.Marshal(ob.MenuItems)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if ob.MenuItems == nil {
+		menuJSON = []byte("[]")
+	}
+	acc := &Account{ID: newID(), Email: email, OwnerName: ob.OwnerName, Restaurant: restaurant, Slug: slug, PasswordHash: pwHash, CreatedAt: now}
 	monthly := int64(PackagePricePaisa)
 	if sendqon {
 		monthly += SendqonAddonPaisa
 	}
 	sub := &Subscription{ID: newID(), AccountID: acc.ID, Status: "trial", SendqonAddon: sendqon, MonthlyPaisa: monthly, TrialEndsAt: now.AddDate(0, 0, TrialDays), CurrentPeriodEnd: now.AddDate(0, 0, TrialDays)}
-	ten := &Tenant{ID: newID(), AccountID: acc.ID, Slug: slug, Status: "provisioned", Branch: "Main Branch"}
-	inv := &Invoice{ID: newID(), AccountID: acc.ID, AmountPaisa: monthly, Status: "unpaid", CreatedAt: now}
+	ten := &Tenant{ID: newID(), AccountID: acc.ID, Slug: slug, Status: "provisioned", Branch: branch, TablesCount: ob.TablesCount, MenuItems: ob.MenuItems, StaffPINHash: pinHash}
+	inv := &Invoice{ID: newID(), AccountID: acc.ID, AmountPaisa: monthly, Status: "unpaid", Kind: "initial", PeriodStart: now, PeriodEnd: sub.TrialEndsAt, CreatedAt: now}
 
 	steps := []struct {
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO accounts(id,email,restaurant_name,slug,password_hash,created_at) VALUES($1,$2,$3,$4,$5,$6)`,
-			[]any{acc.ID, acc.Email, acc.Restaurant, acc.Slug, acc.PasswordHash, acc.CreatedAt}},
+		{`INSERT INTO accounts(id,email,owner_name,restaurant_name,slug,password_hash,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+			[]any{acc.ID, acc.Email, acc.OwnerName, acc.Restaurant, acc.Slug, acc.PasswordHash, acc.CreatedAt}},
 		{`INSERT INTO subscriptions(id,account_id,status,sendqon_addon,monthly_paisa,trial_ends_at,current_period_end) VALUES($1,$2,$3,$4,$5,$6,$7)`,
 			[]any{sub.ID, sub.AccountID, sub.Status, sub.SendqonAddon, sub.MonthlyPaisa, sub.TrialEndsAt, sub.CurrentPeriodEnd}},
-		{`INSERT INTO tenants(id,account_id,slug,status,branch_name) VALUES($1,$2,$3,$4,$5)`,
-			[]any{ten.ID, ten.AccountID, ten.Slug, ten.Status, ten.Branch}},
-		{`INSERT INTO invoices(id,account_id,amount_paisa,status,created_at) VALUES($1,$2,$3,$4,$5)`,
-			[]any{inv.ID, inv.AccountID, inv.AmountPaisa, inv.Status, inv.CreatedAt}},
+		{`INSERT INTO tenants(id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+			[]any{ten.ID, ten.AccountID, ten.Slug, ten.Status, ten.Branch, ten.TablesCount, menuJSON, ten.StaffPINHash}},
+		{`INSERT INTO invoices(id,account_id,amount_paisa,status,kind,period_start,period_end,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+			[]any{inv.ID, inv.AccountID, inv.AmountPaisa, inv.Status, inv.Kind, inv.PeriodStart, inv.PeriodEnd, inv.CreatedAt}},
 	}
 	for _, st := range steps {
 		if _, err := tx.Exec(ctx, st.sql, st.args...); err != nil {
@@ -190,9 +228,9 @@ func (s *Store) authenticatePG(email, password string) (*Account, error) {
 	ctx := context.Background()
 	acc := &Account{}
 	err := s.pg.QueryRow(ctx,
-		`SELECT id,email,restaurant_name,slug,password_hash,created_at FROM accounts WHERE email=$1`,
+		`SELECT id,email,owner_name,restaurant_name,slug,password_hash,created_at FROM accounts WHERE email=$1`,
 		strings.ToLower(strings.TrimSpace(email))).
-		Scan(&acc.ID, &acc.Email, &acc.Restaurant, &acc.Slug, &acc.PasswordHash, &acc.CreatedAt)
+		Scan(&acc.ID, &acc.Email, &acc.OwnerName, &acc.Restaurant, &acc.Slug, &acc.PasswordHash, &acc.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errors.New("invalid credentials")
 	}
@@ -235,9 +273,18 @@ func (s *Store) markInvoicePaidPG(invoiceID string, now time.Time) (*Invoice, er
 	if _, err := tx.Exec(ctx, `UPDATE invoices SET status='paid', paid_at=$1 WHERE id=$2`, now, inv.ID); err != nil {
 		return nil, err
 	}
+	// Extend from the later of now / current period end (expired restarts
+	// from now), activate, and unsuspend the tenant.
 	if _, err := tx.Exec(ctx,
-		`UPDATE subscriptions SET status='active', current_period_end=$1 WHERE account_id=$2`,
-		now.AddDate(0, 1, 0), inv.AccountID); err != nil {
+		`UPDATE subscriptions SET status='active',
+		   current_period_end = (CASE WHEN status='expired' OR current_period_end < $1
+		                              THEN $1 ELSE current_period_end END) + interval '1 month'
+		 WHERE account_id=$2`,
+		now, inv.AccountID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE tenants SET status='provisioned' WHERE account_id=$1`, inv.AccountID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -248,22 +295,138 @@ func (s *Store) markInvoicePaidPG(invoiceID string, now time.Time) (*Invoice, er
 	return inv, nil
 }
 
-func (s *Store) expireTrialsPG(now time.Time) int {
-	tag, err := s.pg.Exec(context.Background(),
-		`UPDATE subscriptions SET status='expired' WHERE status='trial' AND trial_ends_at < $1`, now)
-	if err != nil {
-		return 0
+// runBillingPG mirrors Store.RunBilling on Postgres. The partial unique
+// index invoices_renewal_once_idx and reminders.dedupe_key make every step
+// idempotent even under concurrent runs.
+func (s *Store) runBillingPG(now time.Time) BillingResult {
+	ctx := context.Background()
+	var res BillingResult
+	queue := func(accountID, invoiceID, kind string, periodEnd time.Time) {
+		key := fmt.Sprintf("%s|%s|%s", accountID, kind, periodEnd.UTC().Format(time.RFC3339))
+		tag, err := s.pg.Exec(ctx,
+			`INSERT INTO reminders(id,account_id,invoice_id,kind,dedupe_key,status,created_at)
+			 VALUES($1,$2,$3,$4,$5,'queued',$6) ON CONFLICT (dedupe_key) DO NOTHING`,
+			newID(), accountID, invoiceID, kind, key, now)
+		if err == nil && tag.RowsAffected() == 1 {
+			res.RemindersQueued++
+		}
 	}
-	return int(tag.RowsAffected())
+	// Pre-expiry reminders inside the last 24 hours.
+	rows, err := s.pg.Query(ctx,
+		`SELECT account_id,status,current_period_end FROM subscriptions
+		 WHERE status IN ('trial','active') AND current_period_end > $1
+		   AND current_period_end <= $2`, now, now.Add(24*time.Hour))
+	if err == nil {
+		type due struct {
+			account, status string
+			end             time.Time
+		}
+		var dues []due
+		for rows.Next() {
+			var d due
+			if rows.Scan(&d.account, &d.status, &d.end) == nil {
+				dues = append(dues, d)
+			}
+		}
+		rows.Close()
+		for _, d := range dues {
+			kind := "period_ending"
+			if d.status == "trial" {
+				kind = "trial_ending"
+			}
+			queue(d.account, "", kind, d.end)
+		}
+	}
+	// Expire + suspend + renewal invoice, one subscription at a time.
+	rows, err = s.pg.Query(ctx,
+		`SELECT id,account_id,monthly_paisa,current_period_end FROM subscriptions
+		 WHERE status IN ('trial','active') AND current_period_end <= $1`, now)
+	if err != nil {
+		return res
+	}
+	type exp struct {
+		id, account string
+		monthly     int64
+		end         time.Time
+	}
+	var exps []exp
+	for rows.Next() {
+		var e exp
+		if rows.Scan(&e.id, &e.account, &e.monthly, &e.end) == nil {
+			exps = append(exps, e)
+		}
+	}
+	rows.Close()
+	for _, e := range exps {
+		tag, err := s.pg.Exec(ctx,
+			`UPDATE subscriptions SET status='expired' WHERE id=$1 AND status IN ('trial','active')`, e.id)
+		if err != nil || tag.RowsAffected() == 0 {
+			continue
+		}
+		res.Expired++
+		if tag, err := s.pg.Exec(ctx,
+			`UPDATE tenants SET status='suspended' WHERE account_id=$1 AND status <> 'suspended'`, e.account); err == nil {
+			res.TenantsSuspended += int(tag.RowsAffected())
+		}
+		invID := newID()
+		tag, err = s.pg.Exec(ctx,
+			`INSERT INTO invoices(id,account_id,amount_paisa,status,kind,period_start,period_end,created_at)
+			 VALUES($1,$2,$3,'unpaid','renewal',$4,$4,$5)
+			 ON CONFLICT (account_id, period_end) WHERE kind='renewal' DO NOTHING`,
+			invID, e.account, e.monthly, e.end, now)
+		if err == nil && tag.RowsAffected() == 1 {
+			res.RenewalInvoices++
+			queue(e.account, invID, "renewal_invoice", e.end)
+		}
+	}
+	return res
+}
+
+func (s *Store) tenantAccessPG(slug string, now time.Time) (bool, string, string, bool) {
+	var tenantStatus, subStatus string
+	var periodEnd time.Time
+	err := s.pg.QueryRow(context.Background(),
+		`SELECT t.status, COALESCE(sub.status,''), COALESCE(sub.current_period_end, 'epoch'::timestamptz)
+		 FROM tenants t LEFT JOIN subscriptions sub ON sub.account_id = t.account_id
+		 WHERE t.slug=$1 ORDER BY sub.created_at DESC LIMIT 1`, slug).
+		Scan(&tenantStatus, &subStatus, &periodEnd)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", "", false
+	}
+	if err != nil {
+		return false, "", "", false
+	}
+	allowed := tenantStatus == "provisioned" &&
+		(subStatus == "trial" || subStatus == "active") && now.Before(periodEnd)
+	return allowed, tenantStatus, subStatus, true
+}
+
+func (s *Store) demoRequestListPG(limit int) []*DemoRequest {
+	rows, err := s.pg.Query(context.Background(),
+		`SELECT id,full_name,business_email,phone,restaurant_name,business_type,locations,country,message,status,created_at
+		 FROM demo_requests ORDER BY created_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []*DemoRequest
+	for rows.Next() {
+		v := &DemoRequest{}
+		if rows.Scan(&v.ID, &v.FullName, &v.BusinessEmail, &v.Phone, &v.RestaurantName,
+			&v.BusinessType, &v.Locations, &v.Country, &v.Message, &v.Status, &v.CreatedAt) == nil {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (s *Store) adminListPG() (accounts []*Account, subs []*Subscription, tenants []*Tenant, invoices []*Invoice) {
 	ctx := context.Background()
-	rows, err := s.pg.Query(ctx, `SELECT id,email,restaurant_name,slug,password_hash,created_at FROM accounts ORDER BY created_at`)
+	rows, err := s.pg.Query(ctx, `SELECT id,email,owner_name,restaurant_name,slug,password_hash,created_at FROM accounts ORDER BY created_at`)
 	if err == nil {
 		for rows.Next() {
 			a := &Account{}
-			if rows.Scan(&a.ID, &a.Email, &a.Restaurant, &a.Slug, &a.PasswordHash, &a.CreatedAt) == nil {
+			if rows.Scan(&a.ID, &a.Email, &a.OwnerName, &a.Restaurant, &a.Slug, &a.PasswordHash, &a.CreatedAt) == nil {
 				accounts = append(accounts, a)
 			}
 		}
@@ -279,21 +442,30 @@ func (s *Store) adminListPG() (accounts []*Account, subs []*Subscription, tenant
 		}
 		rows.Close()
 	}
-	rows, err = s.pg.Query(ctx, `SELECT id,account_id,slug,status,branch_name FROM tenants ORDER BY created_at`)
+	rows, err = s.pg.Query(ctx, `SELECT id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash FROM tenants ORDER BY created_at`)
 	if err == nil {
 		for rows.Next() {
 			v := &Tenant{}
-			if rows.Scan(&v.ID, &v.AccountID, &v.Slug, &v.Status, &v.Branch) == nil {
+			var menuJSON []byte
+			if rows.Scan(&v.ID, &v.AccountID, &v.Slug, &v.Status, &v.Branch, &v.TablesCount, &menuJSON, &v.StaffPINHash) == nil {
+				_ = json.Unmarshal(menuJSON, &v.MenuItems)
 				tenants = append(tenants, v)
 			}
 		}
 		rows.Close()
 	}
-	rows, err = s.pg.Query(ctx, `SELECT id,account_id,amount_paisa,status,created_at,paid_at FROM invoices ORDER BY created_at`)
+	rows, err = s.pg.Query(ctx, `SELECT id,account_id,amount_paisa,status,kind,period_start,period_end,created_at,paid_at FROM invoices ORDER BY created_at`)
 	if err == nil {
 		for rows.Next() {
 			v := &Invoice{}
-			if rows.Scan(&v.ID, &v.AccountID, &v.AmountPaisa, &v.Status, &v.CreatedAt, &v.PaidAt) == nil {
+			var ps, pe *time.Time
+			if rows.Scan(&v.ID, &v.AccountID, &v.AmountPaisa, &v.Status, &v.Kind, &ps, &pe, &v.CreatedAt, &v.PaidAt) == nil {
+				if ps != nil {
+					v.PeriodStart = *ps
+				}
+				if pe != nil {
+					v.PeriodEnd = *pe
+				}
 				invoices = append(invoices, v)
 			}
 		}

@@ -38,6 +38,11 @@ type OIDCConfig struct {
 	// HTTPClient overrides the JWKS fetch client (tests).
 	HTTPClient *http.Client
 	Now        func() time.Time
+	// Rate limits per IP for public write endpoints; zero = defaults
+	// (signup/demo 10/hour, login 30/10min), negative disables (tests).
+	SignupRateLimit int
+	DemoRateLimit   int
+	LoginRateLimit  int
 }
 
 func OIDCConfigFromEnv() OIDCConfig {

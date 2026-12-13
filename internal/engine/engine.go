@@ -12,6 +12,7 @@ import (
 	"net/mail"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ const (
 type Account struct {
 	ID           string    `json:"id"`
 	Email        string    `json:"email"`
+	OwnerName    string    `json:"owner_name,omitempty"`
 	Restaurant   string    `json:"restaurant_name"`
 	Slug         string    `json:"slug"`
 	PasswordHash string    `json:"password_hash"`
@@ -41,13 +43,65 @@ type Account struct {
 type AccountView struct {
 	ID         string    `json:"id"`
 	Email      string    `json:"email"`
+	OwnerName  string    `json:"owner_name,omitempty"`
 	Restaurant string    `json:"restaurant_name"`
 	Slug       string    `json:"slug"`
 	CreatedAt  time.Time `json:"created_at"`
 }
 
 func (a *Account) Public() AccountView {
-	return AccountView{ID: a.ID, Email: a.Email, Restaurant: a.Restaurant, Slug: a.Slug, CreatedAt: a.CreatedAt}
+	return AccountView{ID: a.ID, Email: a.Email, OwnerName: a.OwnerName, Restaurant: a.Restaurant, Slug: a.Slug, CreatedAt: a.CreatedAt}
+}
+
+// MenuItem is one onboarding menu entry captured at signup.
+type MenuItem struct {
+	Name       string `json:"name"`
+	PricePaisa int64  `json:"price_paisa,omitempty"`
+}
+
+// Onboarding carries the wizard details saved with the tenant at signup.
+// StaffPIN is write-only input: it is hashed before storage and never
+// returned by any API.
+type Onboarding struct {
+	OwnerName   string     `json:"owner_name,omitempty"`
+	BranchName  string     `json:"branch_name,omitempty"`
+	TablesCount int        `json:"tables_count,omitempty"`
+	MenuItems   []MenuItem `json:"menu_items,omitempty"`
+	StaffPIN    string     `json:"staff_pin,omitempty"`
+}
+
+var staffPINRe = regexp.MustCompile(`^\d{4,6}$`)
+
+// validate normalizes onboarding input in place.
+func (o *Onboarding) validate() error {
+	o.OwnerName = strings.TrimSpace(o.OwnerName)
+	o.BranchName = strings.TrimSpace(o.BranchName)
+	if len(o.OwnerName) > 200 || len(o.BranchName) > 200 {
+		return errors.New("owner/branch name too long")
+	}
+	if o.TablesCount < 0 || o.TablesCount > 500 {
+		return errors.New("tables_count must be between 0 and 500")
+	}
+	if len(o.MenuItems) > 200 {
+		return errors.New("too many menu items (max 200)")
+	}
+	items := o.MenuItems[:0]
+	for _, it := range o.MenuItems {
+		it.Name = strings.TrimSpace(it.Name)
+		if it.Name == "" {
+			continue
+		}
+		if len(it.Name) > 120 || it.PricePaisa < 0 || it.PricePaisa > 100000000 {
+			return errors.New("invalid menu item")
+		}
+		items = append(items, it)
+	}
+	o.MenuItems = items
+	o.StaffPIN = strings.TrimSpace(o.StaffPIN)
+	if o.StaffPIN != "" && !staffPINRe.MatchString(o.StaffPIN) {
+		return errors.New("staff PIN must be 4 to 6 digits")
+	}
+	return nil
 }
 
 type Subscription struct {
@@ -65,16 +119,55 @@ type Invoice struct {
 	AccountID   string     `json:"account_id"`
 	AmountPaisa int64      `json:"amount_paisa"`
 	Status      string     `json:"status"` // unpaid | paid | void
+	Kind        string     `json:"kind"`   // initial | renewal
+	PeriodStart time.Time  `json:"period_start"`
+	PeriodEnd   time.Time  `json:"period_end"`
 	CreatedAt   time.Time  `json:"created_at"`
 	PaidAt      *time.Time `json:"paid_at,omitempty"`
 }
 
+// Tenant is the persisted record. StaffPINHash must never reach an API
+// response — handlers serialize Tenant.Public(), never Tenant itself.
 type Tenant struct {
-	ID        string `json:"id"`
-	AccountID string `json:"account_id"`
-	Slug      string `json:"slug"`
-	Status    string `json:"status"` // provisioned | suspended
-	Branch    string `json:"branch_name"`
+	ID           string     `json:"id"`
+	AccountID    string     `json:"account_id"`
+	Slug         string     `json:"slug"`
+	Status       string     `json:"status"` // provisioned | suspended
+	Branch       string     `json:"branch_name"`
+	TablesCount  int        `json:"tables_count,omitempty"`
+	MenuItems    []MenuItem `json:"menu_items,omitempty"`
+	StaffPINHash string     `json:"staff_pin_hash,omitempty"`
+}
+
+// TenantView is the only tenant shape allowed in API responses.
+type TenantView struct {
+	ID          string     `json:"id"`
+	AccountID   string     `json:"account_id"`
+	Slug        string     `json:"slug"`
+	Status      string     `json:"status"`
+	Branch      string     `json:"branch_name"`
+	TablesCount int        `json:"tables_count,omitempty"`
+	MenuItems   []MenuItem `json:"menu_items,omitempty"`
+	StaffPINSet bool       `json:"staff_pin_set"`
+}
+
+func (t *Tenant) Public() TenantView {
+	return TenantView{ID: t.ID, AccountID: t.AccountID, Slug: t.Slug, Status: t.Status,
+		Branch: t.Branch, TablesCount: t.TablesCount, MenuItems: t.MenuItems,
+		StaffPINSet: t.StaffPINHash != ""}
+}
+
+// Reminder is a queued billing notification. The email sender is not wired
+// yet (SMTP owed), so reminders are queued durably here and dispatched once
+// a sender exists — they are never silently dropped.
+type Reminder struct {
+	ID        string    `json:"id"`
+	AccountID string    `json:"account_id"`
+	InvoiceID string    `json:"invoice_id,omitempty"`
+	Kind      string    `json:"kind"` // trial_ending | period_ending | renewal_invoice
+	DedupeKey string    `json:"dedupe_key"`
+	Status    string    `json:"status"` // queued | sent
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // DemoRequest is a Book-a-Demo lead from the public landing form.
@@ -101,10 +194,11 @@ type Store struct {
 	Invoices     map[string]*Invoice      `json:"invoices"`
 	Tenants      map[string]*Tenant       `json:"tenants"`
 	DemoRequests map[string]*DemoRequest  `json:"demo_requests"`
+	Reminders    map[string]*Reminder     `json:"reminders"`
 }
 
 func NewStore(path string) (*Store, error) {
-	s := &Store{path: path, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}}
+	s := &Store{path: path, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}, Reminders: map[string]*Reminder{}}
 	if path != "" {
 		if b, err := os.ReadFile(path); err == nil {
 			if err := json.Unmarshal(b, s); err != nil {
@@ -124,6 +218,9 @@ func NewStore(path string) (*Store, error) {
 			}
 			if s.DemoRequests == nil {
 				s.DemoRequests = map[string]*DemoRequest{}
+			}
+			if s.Reminders == nil {
+				s.Reminders = map[string]*Reminder{}
 			}
 		}
 	}
@@ -208,12 +305,22 @@ func verifyPassword(stored, pw string) (ok bool, legacy bool) {
 // Signup creates account + 3-day trial subscription + provisioned tenant +
 // first invoice (launch before payment verification, Operqon pattern).
 func (s *Store) Signup(email, password, restaurant string, sendqon bool, now time.Time) (*Account, *Subscription, *Tenant, *Invoice, error) {
+	return s.SignupOnboarding(email, password, restaurant, sendqon, Onboarding{}, now)
+}
+
+// SignupOnboarding is Signup plus the wizard details (owner, branch,
+// tables, first menu items, staff PIN) saved with the tenant. The staff
+// PIN is stored only as a salted PBKDF2 hash.
+func (s *Store) SignupOnboarding(email, password, restaurant string, sendqon bool, ob Onboarding, now time.Time) (*Account, *Subscription, *Tenant, *Invoice, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if !strings.Contains(email, "@") || len(password) < 8 || strings.TrimSpace(restaurant) == "" {
 		return nil, nil, nil, nil, errors.New("email, password (min 8) and restaurant name required")
 	}
+	if err := ob.validate(); err != nil {
+		return nil, nil, nil, nil, err
+	}
 	if s.pg != nil {
-		return s.signupPG(email, password, restaurant, sendqon, now)
+		return s.signupPG(email, password, restaurant, sendqon, ob, now)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -228,7 +335,7 @@ func (s *Store) Signup(email, password, restaurant string, sendqon bool, now tim
 	}
 	base := slug
 	for i := 2; ; i++ {
-		taken := false
+		taken := IsReservedSlug(slug)
 		for _, t := range s.Tenants {
 			if t.Slug == slug {
 				taken = true
@@ -243,14 +350,24 @@ func (s *Store) Signup(email, password, restaurant string, sendqon bool, now tim
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	acc := &Account{ID: newID(), Email: email, Restaurant: restaurant, Slug: slug, PasswordHash: pwHash, CreatedAt: now}
+	pinHash := ""
+	if ob.StaffPIN != "" {
+		if pinHash, err = hashPassword(ob.StaffPIN); err != nil {
+			return nil, nil, nil, nil, err
+		}
+	}
+	branch := ob.BranchName
+	if branch == "" {
+		branch = "Main Branch"
+	}
+	acc := &Account{ID: newID(), Email: email, OwnerName: ob.OwnerName, Restaurant: restaurant, Slug: slug, PasswordHash: pwHash, CreatedAt: now}
 	monthly := int64(PackagePricePaisa)
 	if sendqon {
 		monthly += SendqonAddonPaisa
 	}
 	sub := &Subscription{ID: newID(), AccountID: acc.ID, Status: "trial", SendqonAddon: sendqon, MonthlyPaisa: monthly, TrialEndsAt: now.AddDate(0, 0, TrialDays), CurrentPeriodEnd: now.AddDate(0, 0, TrialDays)}
-	ten := &Tenant{ID: newID(), AccountID: acc.ID, Slug: slug, Status: "provisioned", Branch: "Main Branch"}
-	inv := &Invoice{ID: newID(), AccountID: acc.ID, AmountPaisa: monthly, Status: "unpaid", CreatedAt: now}
+	ten := &Tenant{ID: newID(), AccountID: acc.ID, Slug: slug, Status: "provisioned", Branch: branch, TablesCount: ob.TablesCount, MenuItems: ob.MenuItems, StaffPINHash: pinHash}
+	inv := &Invoice{ID: newID(), AccountID: acc.ID, AmountPaisa: monthly, Status: "unpaid", Kind: "initial", PeriodStart: now, PeriodEnd: sub.TrialEndsAt, CreatedAt: now}
 	s.Accounts[acc.ID] = acc
 	s.Subs[sub.ID] = sub
 	s.Tenants[ten.ID] = ten
@@ -291,7 +408,10 @@ func IsMasterAdmin(email string) bool {
 	return strings.ToLower(strings.TrimSpace(email)) == MasterAdminEmail
 }
 
-// MarkInvoicePaid verifies payment (super admin) and activates subscription.
+// MarkInvoicePaid verifies payment (super admin), activates the
+// subscription, extends the period by one month from the later of now /
+// current period end (paying early never loses days), and unsuspends the
+// tenant. Idempotent: paying an already-paid invoice changes nothing.
 func (s *Store) MarkInvoicePaid(invoiceID string, now time.Time) (*Invoice, error) {
 	if s.pg != nil {
 		return s.markInvoicePaidPG(invoiceID, now)
@@ -309,30 +429,139 @@ func (s *Store) MarkInvoicePaid(invoiceID string, now time.Time) (*Invoice, erro
 	inv.PaidAt = &now
 	for _, sub := range s.Subs {
 		if sub.AccountID == inv.AccountID {
+			base := now
+			if sub.Status != "expired" && sub.CurrentPeriodEnd.After(now) {
+				base = sub.CurrentPeriodEnd
+			}
 			sub.Status = "active"
-			sub.CurrentPeriodEnd = now.AddDate(0, 1, 0)
+			sub.CurrentPeriodEnd = base.AddDate(0, 1, 0)
+		}
+	}
+	for _, ten := range s.Tenants {
+		if ten.AccountID == inv.AccountID {
+			ten.Status = "provisioned"
 		}
 	}
 	return inv, s.save()
 }
 
-func (s *Store) ExpireTrials(now time.Time) int {
+// BillingResult counts what one billing run changed.
+type BillingResult struct {
+	Expired          int `json:"expired"`
+	RenewalInvoices  int `json:"renewal_invoices"`
+	RemindersQueued  int `json:"reminders_queued"`
+	TenantsSuspended int `json:"tenants_suspended"`
+}
+
+// RunBilling is the idempotent billing cycle, safe to run on a ticker or
+// from the admin endpoint as often as needed:
+//   - trial/active subscriptions past their period end expire, their tenant
+//     is suspended (blocked until payment), and one renewal invoice is
+//     generated per expired period (dedupe: account + period end);
+//   - a reminder is queued for each new renewal invoice, plus one
+//     pre-expiry reminder inside the last 24h of a trial/period
+//     (dedupe: account + period end + kind). Reminders stay queued until
+//     the email sender exists.
+func (s *Store) RunBilling(now time.Time) BillingResult {
 	if s.pg != nil {
-		return s.expireTrialsPG(now)
+		return s.runBillingPG(now)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := 0
+	var res BillingResult
+	if s.Reminders == nil {
+		s.Reminders = map[string]*Reminder{}
+	}
+	queueReminder := func(accountID, invoiceID, kind string, periodEnd time.Time) {
+		key := fmt.Sprintf("%s|%s|%s", accountID, kind, periodEnd.UTC().Format(time.RFC3339))
+		for _, r := range s.Reminders {
+			if r.DedupeKey == key {
+				return
+			}
+		}
+		r := &Reminder{ID: newID(), AccountID: accountID, InvoiceID: invoiceID, Kind: kind, DedupeKey: key, Status: "queued", CreatedAt: now}
+		s.Reminders[r.ID] = r
+		res.RemindersQueued++
+	}
+	changed := false
 	for _, sub := range s.Subs {
-		if sub.Status == "trial" && now.After(sub.TrialEndsAt) {
-			sub.Status = "expired"
-			n++
+		if sub.Status != "trial" && sub.Status != "active" {
+			continue
+		}
+		if now.Before(sub.CurrentPeriodEnd) {
+			// Pre-expiry reminder inside the last 24 hours.
+			if sub.CurrentPeriodEnd.Sub(now) <= 24*time.Hour {
+				kind := "period_ending"
+				if sub.Status == "trial" {
+					kind = "trial_ending"
+				}
+				before := res.RemindersQueued
+				queueReminder(sub.AccountID, "", kind, sub.CurrentPeriodEnd)
+				changed = changed || res.RemindersQueued > before
+			}
+			continue
+		}
+		// Period over: expire + suspend + renewal invoice (once per period).
+		sub.Status = "expired"
+		res.Expired++
+		changed = true
+		for _, ten := range s.Tenants {
+			if ten.AccountID == sub.AccountID && ten.Status != "suspended" {
+				ten.Status = "suspended"
+				res.TenantsSuspended++
+			}
+		}
+		exists := false
+		for _, inv := range s.Invoices {
+			if inv.AccountID == sub.AccountID && inv.Kind == "renewal" && inv.PeriodEnd.Equal(sub.CurrentPeriodEnd) {
+				exists = true
+			}
+		}
+		if !exists {
+			inv := &Invoice{ID: newID(), AccountID: sub.AccountID, AmountPaisa: sub.MonthlyPaisa,
+				Status: "unpaid", Kind: "renewal", PeriodStart: sub.CurrentPeriodEnd,
+				PeriodEnd: sub.CurrentPeriodEnd, CreatedAt: now}
+			s.Invoices[inv.ID] = inv
+			res.RenewalInvoices++
+			queueReminder(sub.AccountID, inv.ID, "renewal_invoice", sub.CurrentPeriodEnd)
 		}
 	}
-	if n > 0 {
+	if changed {
 		_ = s.save()
 	}
-	return n
+	return res
+}
+
+// ExpireTrials is kept for compatibility; it now runs the full billing
+// cycle and returns how many subscriptions expired.
+func (s *Store) ExpireTrials(now time.Time) int {
+	return s.RunBilling(now).Expired
+}
+
+// TenantAccess reports whether a tenant slug may use the product right now:
+// provisioned tenant + trial/active subscription inside its period.
+func (s *Store) TenantAccess(slug string, now time.Time) (allowed bool, tenantStatus, subStatus string, found bool) {
+	if s.pg != nil {
+		return s.tenantAccessPG(slug, now)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ten := range s.Tenants {
+		if ten.Slug != slug {
+			continue
+		}
+		tenantStatus = ten.Status
+		for _, sub := range s.Subs {
+			if sub.AccountID == ten.AccountID {
+				subStatus = sub.Status
+				allowed = ten.Status == "provisioned" &&
+					(sub.Status == "trial" || sub.Status == "active") &&
+					now.Before(sub.CurrentPeriodEnd)
+			}
+		}
+		return allowed, tenantStatus, subStatus, true
+	}
+	return false, "", "", false
 }
 
 func (s *Store) AdminList() (accounts []*Account, subs []*Subscription, tenants []*Tenant, invoices []*Invoice) {
@@ -424,4 +653,26 @@ func (s *Store) DemoRequestCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.DemoRequests)
+}
+
+// DemoRequestList returns demo leads newest-first (master admin only at the
+// HTTP layer). limit <= 0 means the default page of 100.
+func (s *Store) DemoRequestList(limit int) []*DemoRequest {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	if s.pg != nil {
+		return s.demoRequestListPG(limit)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]*DemoRequest, 0, len(s.DemoRequests))
+	for _, v := range s.DemoRequests {
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
 }

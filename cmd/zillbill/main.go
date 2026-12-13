@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 
 	"zillbill/engine/internal/engine"
 )
@@ -38,6 +39,17 @@ func main() {
 	} else {
 		log.Printf("zillbill engine WARNING: no ZILLBILL_OIDC_ISSUER, header admin check only (loopback/dev)")
 	}
+	// Billing cycle: expire trials/periods, suspend tenants, generate
+	// renewal invoices and queue reminders. Idempotent, hourly is plenty.
+	go func() {
+		for {
+			res := store.RunBilling(time.Now().UTC())
+			if res != (engine.BillingResult{}) {
+				log.Printf("zillbill billing run: %+v", res)
+			}
+			time.Sleep(time.Hour)
+		}
+	}()
 	log.Printf("zillbill engine listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, engine.HandlerWithConfig(store, cfg)))
 }
