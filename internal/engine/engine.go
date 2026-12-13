@@ -79,6 +79,7 @@ type Tenant struct {
 type Store struct {
 	mu       sync.Mutex
 	path     string
+	pg       pgPool                   // non-nil => Postgres-backed (postgres.go); nil => JSON/dev store
 	Accounts map[string]*Account      `json:"accounts"`
 	Subs     map[string]*Subscription `json:"subscriptions"`
 	Invoices map[string]*Invoice      `json:"invoices"`
@@ -191,6 +192,9 @@ func (s *Store) Signup(email, password, restaurant string, sendqon bool, now tim
 	if !strings.Contains(email, "@") || len(password) < 8 || strings.TrimSpace(restaurant) == "" {
 		return nil, nil, nil, nil, errors.New("email, password (min 8) and restaurant name required")
 	}
+	if s.pg != nil {
+		return s.signupPG(email, password, restaurant, sendqon, now)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.Accounts {
@@ -238,6 +242,9 @@ func (s *Store) Signup(email, password, restaurant string, sendqon bool, now tim
 }
 
 func (s *Store) Authenticate(email, password string) (*Account, error) {
+	if s.pg != nil {
+		return s.authenticatePG(email, password)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.Accounts {
@@ -266,6 +273,9 @@ func IsMasterAdmin(email string) bool {
 
 // MarkInvoicePaid verifies payment (super admin) and activates subscription.
 func (s *Store) MarkInvoicePaid(invoiceID string, now time.Time) (*Invoice, error) {
+	if s.pg != nil {
+		return s.markInvoicePaidPG(invoiceID, now)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	inv, ok := s.Invoices[invoiceID]
@@ -287,6 +297,9 @@ func (s *Store) MarkInvoicePaid(invoiceID string, now time.Time) (*Invoice, erro
 }
 
 func (s *Store) ExpireTrials(now time.Time) int {
+	if s.pg != nil {
+		return s.expireTrialsPG(now)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
@@ -303,6 +316,9 @@ func (s *Store) ExpireTrials(now time.Time) int {
 }
 
 func (s *Store) AdminList() (accounts []*Account, subs []*Subscription, tenants []*Tenant, invoices []*Invoice) {
+	if s.pg != nil {
+		return s.adminListPG()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, v := range s.Accounts {
