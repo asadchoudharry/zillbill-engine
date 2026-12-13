@@ -55,6 +55,20 @@ CREATE TABLE IF NOT EXISTS tenants (
 	branch_name TEXT NOT NULL,
 	created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS demo_requests (
+	id              TEXT PRIMARY KEY,
+	full_name       TEXT NOT NULL,
+	business_email  TEXT NOT NULL,
+	phone           TEXT NOT NULL,
+	restaurant_name TEXT NOT NULL,
+	business_type   TEXT NOT NULL DEFAULT '',
+	locations       INT NOT NULL CHECK (locations >= 1),
+	country         TEXT NOT NULL DEFAULT '',
+	message         TEXT NOT NULL DEFAULT '',
+	status          TEXT NOT NULL DEFAULT 'new',
+	created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS demo_requests_created_idx ON demo_requests(created_at);
 CREATE INDEX IF NOT EXISTS subscriptions_account_idx ON subscriptions(account_id);
 CREATE INDEX IF NOT EXISTS invoices_account_idx ON invoices(account_id);
 CREATE INDEX IF NOT EXISTS tenants_account_idx ON tenants(account_id);
@@ -81,7 +95,7 @@ func NewPostgresStore(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("migrate postgres: %w", err)
 	}
-	return &Store{pg: pool, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}}, nil
+	return &Store{pg: pool, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}}, nil
 }
 
 // Close releases the Postgres pool (no-op for the JSON store).
@@ -286,4 +300,24 @@ func (s *Store) adminListPG() (accounts []*Account, subs []*Subscription, tenant
 		rows.Close()
 	}
 	return
+}
+
+func (s *Store) createDemoRequestPG(in *DemoRequest) (*DemoRequest, error) {
+	_, err := s.pg.Exec(context.Background(),
+		`INSERT INTO demo_requests(id,full_name,business_email,phone,restaurant_name,business_type,locations,country,message,status,created_at)
+		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		in.ID, in.FullName, in.BusinessEmail, in.Phone, in.RestaurantName,
+		in.BusinessType, in.Locations, in.Country, in.Message, in.Status, in.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return in, nil
+}
+
+func (s *Store) demoRequestCountPG() int {
+	var n int
+	if err := s.pg.QueryRow(context.Background(), `SELECT count(*) FROM demo_requests`).Scan(&n); err != nil {
+		return 0
+	}
+	return n
 }

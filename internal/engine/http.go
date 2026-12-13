@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -49,6 +50,28 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 			return
 		}
 		writeJSON(w, 201, map[string]any{"account": acc.Public(), "subscription": sub, "tenant": ten, "invoice": inv})
+	})
+	// Public Book-a-Demo lead capture for the landing form. Real storage
+	// only: 201 means the row/map entry exists, bad input is a 400.
+	mux.HandleFunc("POST /api/v1/demo-requests", func(w http.ResponseWriter, r *http.Request) {
+		var in DemoRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err := dec.Decode(&in); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid json"})
+			return
+		}
+		// Server-owned fields: never trust client-supplied id/status/time.
+		in.ID, in.Status, in.CreatedAt = "", "", time.Time{}
+		created, err := s.CreateDemoRequest(in, time.Now().UTC())
+		if err != nil {
+			if errors.Is(err, ErrInvalidDemoRequest) {
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+			} else {
+				writeJSON(w, 500, map[string]string{"error": "could not store demo request"})
+			}
+			return
+		}
+		writeJSON(w, 201, map[string]string{"id": created.ID, "status": created.Status})
 	})
 	mux.HandleFunc("POST /api/v1/login", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -100,7 +123,7 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 		for _, acc := range a {
 			views = append(views, acc.Public())
 		}
-		writeJSON(w, 200, map[string]any{"accounts": views, "subscriptions": sub, "tenants": t, "invoices": inv})
+		writeJSON(w, 200, map[string]any{"accounts": views, "subscriptions": sub, "tenants": t, "invoices": inv, "demo_requests": s.DemoRequestCount()})
 	}))
 	mux.HandleFunc("POST /api/v1/admin/invoices/{id}/mark-paid", admin(func(w http.ResponseWriter, r *http.Request) {
 		inv, err := s.MarkInvoicePaid(r.PathValue("id"), time.Now().UTC())

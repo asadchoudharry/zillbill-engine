@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/mail"
 	"os"
 	"regexp"
 	"strconv"
@@ -76,18 +77,34 @@ type Tenant struct {
 	Branch    string `json:"branch_name"`
 }
 
+// DemoRequest is a Book-a-Demo lead from the public landing form.
+type DemoRequest struct {
+	ID             string    `json:"id"`
+	FullName       string    `json:"full_name"`
+	BusinessEmail  string    `json:"business_email"`
+	Phone          string    `json:"phone"`
+	RestaurantName string    `json:"restaurant_name"`
+	BusinessType   string    `json:"business_type"`
+	Locations      int       `json:"locations"`
+	Country        string    `json:"country"`
+	Message        string    `json:"message,omitempty"`
+	Status         string    `json:"status"` // new | contacted | closed
+	CreatedAt      time.Time `json:"created_at"`
+}
+
 type Store struct {
-	mu       sync.Mutex
-	path     string
-	pg       pgPool                   // non-nil => Postgres-backed (postgres.go); nil => JSON/dev store
-	Accounts map[string]*Account      `json:"accounts"`
-	Subs     map[string]*Subscription `json:"subscriptions"`
-	Invoices map[string]*Invoice      `json:"invoices"`
-	Tenants  map[string]*Tenant       `json:"tenants"`
+	mu           sync.Mutex
+	path         string
+	pg           pgPool                   // non-nil => Postgres-backed (postgres.go); nil => JSON/dev store
+	Accounts     map[string]*Account      `json:"accounts"`
+	Subs         map[string]*Subscription `json:"subscriptions"`
+	Invoices     map[string]*Invoice      `json:"invoices"`
+	Tenants      map[string]*Tenant       `json:"tenants"`
+	DemoRequests map[string]*DemoRequest  `json:"demo_requests"`
 }
 
 func NewStore(path string) (*Store, error) {
-	s := &Store{path: path, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}}
+	s := &Store{path: path, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}}
 	if path != "" {
 		if b, err := os.ReadFile(path); err == nil {
 			if err := json.Unmarshal(b, s); err != nil {
@@ -104,6 +121,9 @@ func NewStore(path string) (*Store, error) {
 			}
 			if s.Tenants == nil {
 				s.Tenants = map[string]*Tenant{}
+			}
+			if s.DemoRequests == nil {
+				s.DemoRequests = map[string]*DemoRequest{}
 			}
 		}
 	}
@@ -334,4 +354,74 @@ func (s *Store) AdminList() (accounts []*Account, subs []*Subscription, tenants 
 		invoices = append(invoices, v)
 	}
 	return
+}
+
+// ErrInvalidDemoRequest marks caller-input problems (HTTP 400), as opposed
+// to store failures (HTTP 500).
+var ErrInvalidDemoRequest = errors.New("invalid demo request")
+
+func validEmail(email string) bool {
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email {
+		return false
+	}
+	_, domain, ok := strings.Cut(email, "@")
+	return ok && strings.Contains(domain, ".") && !strings.HasPrefix(domain, ".") && !strings.HasSuffix(domain, ".")
+}
+
+// CreateDemoRequest validates and stores a Book-a-Demo lead. full_name,
+// business_email, phone and restaurant_name are required, the email must
+// be well-formed and locations must be >= 1.
+func (s *Store) CreateDemoRequest(in DemoRequest, now time.Time) (*DemoRequest, error) {
+	in.FullName = strings.TrimSpace(in.FullName)
+	in.BusinessEmail = strings.ToLower(strings.TrimSpace(in.BusinessEmail))
+	in.Phone = strings.TrimSpace(in.Phone)
+	in.RestaurantName = strings.TrimSpace(in.RestaurantName)
+	in.BusinessType = strings.TrimSpace(in.BusinessType)
+	in.Country = strings.TrimSpace(in.Country)
+	in.Message = strings.TrimSpace(in.Message)
+	switch {
+	case in.FullName == "":
+		return nil, fmt.Errorf("%w: full_name required", ErrInvalidDemoRequest)
+	case in.BusinessEmail == "" || !validEmail(in.BusinessEmail):
+		return nil, fmt.Errorf("%w: valid business_email required", ErrInvalidDemoRequest)
+	case in.Phone == "":
+		return nil, fmt.Errorf("%w: phone required", ErrInvalidDemoRequest)
+	case in.RestaurantName == "":
+		return nil, fmt.Errorf("%w: restaurant_name required", ErrInvalidDemoRequest)
+	case in.Locations < 1:
+		return nil, fmt.Errorf("%w: locations must be at least 1", ErrInvalidDemoRequest)
+	case len(in.FullName) > 200 || len(in.BusinessEmail) > 254 || len(in.Phone) > 32 ||
+		len(in.RestaurantName) > 200 || len(in.BusinessType) > 100 || len(in.Country) > 100 ||
+		len(in.Message) > 2000 || in.Locations > 10000:
+		return nil, fmt.Errorf("%w: field too long", ErrInvalidDemoRequest)
+	}
+	in.ID = newID()
+	in.Status = "new"
+	in.CreatedAt = now
+	if s.pg != nil {
+		return s.createDemoRequestPG(&in)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.DemoRequests == nil {
+		s.DemoRequests = map[string]*DemoRequest{}
+	}
+	stored := in
+	s.DemoRequests[stored.ID] = &stored
+	if err := s.save(); err != nil {
+		delete(s.DemoRequests, stored.ID)
+		return nil, err
+	}
+	return &stored, nil
+}
+
+// DemoRequestCount is the total number of stored demo leads (admin overview).
+func (s *Store) DemoRequestCount() int {
+	if s.pg != nil {
+		return s.demoRequestCountPG()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.DemoRequests)
 }
