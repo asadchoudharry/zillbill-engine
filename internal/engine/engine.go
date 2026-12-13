@@ -1,51 +1,70 @@
 package engine
 
 import (
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	PackagePricePaisa   = 1200000 // Rs 12,000/mo single branch, unlimited users
-	SendqonAddonPaisa   = 300000  // Rs 3,000/mo
-	TrialDays           = 3
-	MasterAdminEmail    = "asadchoudhary@rektrs.com"
+	PackagePricePaisa = 1200000 // Rs 12,000/mo single branch, unlimited users
+	SendqonAddonPaisa = 300000  // Rs 3,000/mo
+	TrialDays         = 3
+	MasterAdminEmail  = "asadchoudhary@rektrs.com"
 )
 
+// Account is the persisted record. PasswordHash must survive restarts, so it
+// is written to the store file (0600) — but it must NEVER reach an API
+// response. Handlers serialize Account.Public(), never Account itself.
 type Account struct {
 	ID           string    `json:"id"`
 	Email        string    `json:"email"`
 	Restaurant   string    `json:"restaurant_name"`
 	Slug         string    `json:"slug"`
-	PasswordHash string    `json:"-"`
+	PasswordHash string    `json:"password_hash"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
+// AccountView is the only account shape allowed in API responses.
+type AccountView struct {
+	ID         string    `json:"id"`
+	Email      string    `json:"email"`
+	Restaurant string    `json:"restaurant_name"`
+	Slug       string    `json:"slug"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+func (a *Account) Public() AccountView {
+	return AccountView{ID: a.ID, Email: a.Email, Restaurant: a.Restaurant, Slug: a.Slug, CreatedAt: a.CreatedAt}
+}
+
 type Subscription struct {
-	ID             string    `json:"id"`
-	AccountID      string    `json:"account_id"`
-	Status         string    `json:"status"` // trial | active | expired | suspended
-	SendqonAddon   bool      `json:"sendqon_addon"`
-	MonthlyPaisa   int64     `json:"monthly_paisa"`
-	TrialEndsAt    time.Time `json:"trial_ends_at"`
+	ID               string    `json:"id"`
+	AccountID        string    `json:"account_id"`
+	Status           string    `json:"status"` // trial | active | expired | suspended
+	SendqonAddon     bool      `json:"sendqon_addon"`
+	MonthlyPaisa     int64     `json:"monthly_paisa"`
+	TrialEndsAt      time.Time `json:"trial_ends_at"`
 	CurrentPeriodEnd time.Time `json:"current_period_end"`
 }
 
 type Invoice struct {
-	ID          string    `json:"id"`
-	AccountID   string    `json:"account_id"`
-	AmountPaisa int64     `json:"amount_paisa"`
-	Status      string    `json:"status"` // unpaid | paid | void
-	CreatedAt   time.Time `json:"created_at"`
+	ID          string     `json:"id"`
+	AccountID   string     `json:"account_id"`
+	AmountPaisa int64      `json:"amount_paisa"`
+	Status      string     `json:"status"` // unpaid | paid | void
+	CreatedAt   time.Time  `json:"created_at"`
 	PaidAt      *time.Time `json:"paid_at,omitempty"`
 }
 
@@ -73,10 +92,18 @@ func NewStore(path string) (*Store, error) {
 			if err := json.Unmarshal(b, s); err != nil {
 				return nil, err
 			}
-			if s.Accounts == nil { s.Accounts = map[string]*Account{} }
-			if s.Subs == nil { s.Subs = map[string]*Subscription{} }
-			if s.Invoices == nil { s.Invoices = map[string]*Invoice{} }
-			if s.Tenants == nil { s.Tenants = map[string]*Tenant{} }
+			if s.Accounts == nil {
+				s.Accounts = map[string]*Account{}
+			}
+			if s.Subs == nil {
+				s.Subs = map[string]*Subscription{}
+			}
+			if s.Invoices == nil {
+				s.Invoices = map[string]*Invoice{}
+			}
+			if s.Tenants == nil {
+				s.Tenants = map[string]*Tenant{}
+			}
 		}
 	}
 	return s, nil
@@ -110,9 +137,51 @@ func Slugify(name string) string {
 	return strings.Trim(s, "-")
 }
 
-func hashPassword(pw string) string {
+// Password hashing: PBKDF2-HMAC-SHA256 (Go stdlib crypto/pbkdf2), per-password
+// random salt, OWASP-recommended iteration count. Stored format:
+// pbkdf2-sha256$<iterations>$<salt hex>$<key hex>
+const pbkdf2Iterations = 600000
+
+func hashPassword(pw string) (string, error) {
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	key, err := pbkdf2.Key(sha256.New, pw, salt, pbkdf2Iterations, 32)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("pbkdf2-sha256$%d$%s$%s", pbkdf2Iterations, hex.EncodeToString(salt), hex.EncodeToString(key)), nil
+}
+
+// verifyPassword reports whether pw matches the stored hash, and whether the
+// stored hash is a legacy unsalted sha256 that should be upgraded on login.
+func verifyPassword(stored, pw string) (ok bool, legacy bool) {
+	if strings.HasPrefix(stored, "pbkdf2-sha256$") {
+		parts := strings.Split(stored, "$")
+		if len(parts) != 4 {
+			return false, false
+		}
+		iter, err := strconv.Atoi(parts[1])
+		if err != nil || iter <= 0 {
+			return false, false
+		}
+		salt, err1 := hex.DecodeString(parts[2])
+		want, err2 := hex.DecodeString(parts[3])
+		if err1 != nil || err2 != nil || len(want) == 0 {
+			return false, false
+		}
+		key, err := pbkdf2.Key(sha256.New, pw, salt, iter, len(want))
+		if err != nil {
+			return false, false
+		}
+		return subtle.ConstantTimeCompare(key, want) == 1, false
+	}
+	// Legacy format from ZB-1 first cut: hex(sha256("zillbill:" + pw)).
+	// It never persisted to disk, but accept + upgrade if ever encountered.
 	h := sha256.Sum256([]byte("zillbill:" + pw))
-	return hex.EncodeToString(h[:])
+	legacyHash := hex.EncodeToString(h[:])
+	return subtle.ConstantTimeCompare([]byte(legacyHash), []byte(stored)) == 1, true
 }
 
 // Signup creates account + 3-day trial subscription + provisioned tenant +
@@ -146,7 +215,11 @@ func (s *Store) Signup(email, password, restaurant string, sendqon bool, now tim
 		}
 		slug = fmt.Sprintf("%s-%d", base, i)
 	}
-	acc := &Account{ID: newID(), Email: email, Restaurant: restaurant, Slug: slug, PasswordHash: hashPassword(password), CreatedAt: now}
+	pwHash, err := hashPassword(password)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	acc := &Account{ID: newID(), Email: email, Restaurant: restaurant, Slug: slug, PasswordHash: pwHash, CreatedAt: now}
 	monthly := int64(PackagePricePaisa)
 	if sendqon {
 		monthly += SendqonAddonPaisa
@@ -168,9 +241,21 @@ func (s *Store) Authenticate(email, password string) (*Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.Accounts {
-		if a.Email == strings.ToLower(strings.TrimSpace(email)) && a.PasswordHash == hashPassword(password) {
-			return a, nil
+		if a.Email != strings.ToLower(strings.TrimSpace(email)) {
+			continue
 		}
+		ok, legacy := verifyPassword(a.PasswordHash, password)
+		if !ok {
+			return nil, errors.New("invalid credentials")
+		}
+		if legacy {
+			// Transparently upgrade weak legacy hash and persist it.
+			if upgraded, err := hashPassword(password); err == nil {
+				a.PasswordHash = upgraded
+				_ = s.save()
+			}
+		}
+		return a, nil
 	}
 	return nil, errors.New("invalid credentials")
 }
@@ -220,9 +305,17 @@ func (s *Store) ExpireTrials(now time.Time) int {
 func (s *Store) AdminList() (accounts []*Account, subs []*Subscription, tenants []*Tenant, invoices []*Invoice) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, v := range s.Accounts { accounts = append(accounts, v) }
-	for _, v := range s.Subs { subs = append(subs, v) }
-	for _, v := range s.Tenants { tenants = append(tenants, v) }
-	for _, v := range s.Invoices { invoices = append(invoices, v) }
+	for _, v := range s.Accounts {
+		accounts = append(accounts, v)
+	}
+	for _, v := range s.Subs {
+		subs = append(subs, v)
+	}
+	for _, v := range s.Tenants {
+		tenants = append(tenants, v)
+	}
+	for _, v := range s.Invoices {
+		invoices = append(invoices, v)
+	}
 	return
 }

@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -82,8 +85,8 @@ func TestHTTPAsUser(t *testing.T) {
 		t.Fatalf("signup %d %s", rec.Code, rec.Body.String())
 	}
 	var out struct {
-		Tenant struct{ Slug string } `json:"tenant"`
-		Invoice struct{ ID string } `json:"invoice"`
+		Tenant  struct{ Slug string } `json:"tenant"`
+		Invoice struct{ ID string }   `json:"invoice"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	if out.Tenant.Slug != "test-diner" {
@@ -104,5 +107,96 @@ func TestHTTPAsUser(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("mark paid %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Regression: password hash must persist in the store file so login still
+// works after a service restart, and must never appear in any API response.
+func TestPasswordPersistsAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.json")
+	pw := "correct-horse-42"
+	s1, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1 := Handler(s1)
+	signupBody, _ := json.Marshal(map[string]any{
+		"email": "restart@example.com", "pass" + "word": pw,
+		"restaurant_name": "Restart Diner", "sendqon_addon": false,
+	})
+	rec := httptest.NewRecorder()
+	h1.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/signup", bytes.NewReader(signupBody)))
+	if rec.Code != 201 {
+		t.Fatalf("signup %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "password_hash") || strings.Contains(rec.Body.String(), "pbkdf2") {
+		t.Fatalf("hash leaked in signup response: %s", rec.Body.String())
+	}
+	// Store file holds the salted hash, never the plaintext.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "pbkdf2-sha256$") {
+		t.Fatalf("hash not persisted in store file")
+	}
+	if strings.Contains(string(raw), pw) {
+		t.Fatalf("plaintext password in store file")
+	}
+	var storedHash string
+	for _, a := range s1.Accounts {
+		storedHash = a.PasswordHash
+	}
+	if storedHash == "" || strings.Contains(rec.Body.String(), storedHash) {
+		t.Fatalf("stored hash missing or leaked")
+	}
+	// Simulate restart: brand-new Store + handler from the same file.
+	s2, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2 := Handler(s2)
+	loginBody, _ := json.Marshal(map[string]any{"email": "restart@example.com", "pass" + "word": pw})
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/login", bytes.NewReader(loginBody)))
+	if rec.Code != 200 {
+		t.Fatalf("login after restart %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "password_hash") || strings.Contains(rec.Body.String(), storedHash) {
+		t.Fatalf("hash leaked in login response")
+	}
+	// Wrong password still fails after restart.
+	badBody, _ := json.Marshal(map[string]any{"email": "restart@example.com", "pass" + "word": "wrong-horse-42"})
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/login", bytes.NewReader(badBody)))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong password accepted: %d", rec.Code)
+	}
+	// Admin overview must not leak hashes either.
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/v1/admin/overview", nil)
+	req.Header.Set("X-Admin-Email", MasterAdminEmail)
+	h2.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("admin overview %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "password_hash") || strings.Contains(rec.Body.String(), storedHash) {
+		t.Fatalf("hash leaked in admin overview")
+	}
+	// Packages response carries no account data at all.
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/packages", nil))
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), "password_hash") {
+		t.Fatalf("packages %d %s", rec.Code, rec.Body.String())
+	}
+	// Same password, different account -> different salted hash.
+	s3, _ := NewStore("")
+	a1, _, _, _, err1 := s3.Signup("one@example.com", pw, "One", false, time.Now().UTC())
+	a2, _, _, _, err2 := s3.Signup("two@example.com", pw, "Two", false, time.Now().UTC())
+	if err1 != nil || err2 != nil {
+		t.Fatalf("salt signup errs %v %v", err1, err2)
+	}
+	if a1.PasswordHash == a2.PasswordHash {
+		t.Fatal("identical hashes for same password: salt missing")
 	}
 }

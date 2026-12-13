@@ -39,7 +39,7 @@ func Handler(s *Store) http.Handler {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, 201, map[string]any{"account": acc, "subscription": sub, "tenant": ten, "invoice": inv})
+		writeJSON(w, 201, map[string]any{"account": acc.Public(), "subscription": sub, "tenant": ten, "invoice": inv})
 	})
 	mux.HandleFunc("POST /api/v1/login", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -52,7 +52,7 @@ func Handler(s *Store) http.Handler {
 			writeJSON(w, 401, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"account": acc, "master_admin": IsMasterAdmin(acc.Email)})
+		writeJSON(w, 200, map[string]any{"account": acc.Public(), "master_admin": IsMasterAdmin(acc.Email)})
 	})
 	// Super admin only: header X-Admin-Email must be master admin.
 	admin := func(next http.HandlerFunc) http.HandlerFunc {
@@ -66,7 +66,11 @@ func Handler(s *Store) http.Handler {
 	}
 	mux.HandleFunc("GET /api/v1/admin/overview", admin(func(w http.ResponseWriter, r *http.Request) {
 		a, sub, t, inv := s.AdminList()
-		writeJSON(w, 200, map[string]any{"accounts": a, "subscriptions": sub, "tenants": t, "invoices": inv})
+		views := make([]AccountView, 0, len(a))
+		for _, acc := range a {
+			views = append(views, acc.Public())
+		}
+		writeJSON(w, 200, map[string]any{"accounts": views, "subscriptions": sub, "tenants": t, "invoices": inv})
 	}))
 	mux.HandleFunc("POST /api/v1/admin/invoices/{id}/mark-paid", admin(func(w http.ResponseWriter, r *http.Request) {
 		inv, err := s.MarkInvoicePaid(r.PathValue("id"), time.Now().UTC())
