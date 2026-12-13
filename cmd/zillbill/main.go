@@ -41,11 +41,26 @@ func main() {
 	}
 	// Billing cycle: expire trials/periods, suspend tenants, generate
 	// renewal invoices and queue reminders. Idempotent, hourly is plenty.
+	// Reminders dispatch through Rektrs' own SMTP relay when configured;
+	// failures stay queued and retry next tick.
+	smtpCfg := engine.SMTPConfigFromEnv()
+	var mailer engine.Mailer
+	if smtpCfg.Host != "" {
+		mailer = engine.SMTPMailer{Cfg: smtpCfg}
+		log.Printf("zillbill reminder mailer: %s:%s from %s", smtpCfg.Host, smtpCfg.Port, smtpCfg.From)
+	} else {
+		log.Printf("zillbill reminder mailer: not configured, reminders stay queued")
+	}
 	go func() {
 		for {
 			res := store.RunBilling(time.Now().UTC())
 			if res != (engine.BillingResult{}) {
 				log.Printf("zillbill billing run: %+v", res)
+			}
+			if mailer != nil {
+				if sent, failed := store.DispatchReminders(mailer); sent+failed > 0 {
+					log.Printf("zillbill reminder dispatch: sent=%d failed=%d", sent, failed)
+				}
 			}
 			time.Sleep(time.Hour)
 		}
