@@ -1,0 +1,79 @@
+/* Zillbill login theme — deep teal-green (#0B3D2E) + warm amber (#F59E0B).
+   Loaded after the parent keycloak.v2 styles; wins on equal specificity. */
+
+:root {
+  --zb-teal: #0b3d2e;
+  --zb-teal-deep: #072a20;
+  --zb-amber: #f59e0b;
+  --zb-cream: #f7f3ea;
+  --zb-ink: #14201b;
+}
+
+body,
+.login-pf body {
+  background: linear-gradient(135deg, var(--zb-teal-deep) 0%, var(--zb-teal) 55%, #11543f 100%) !important;
+  color: var(--zb-ink);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+/* Wordmark above the card */
+#kc-header-wrapper {
+  color: var(--zb-cream) !important;
+  font-size: 2.4rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  text-transform: lowercase;
+  padding: 1.2rem 0 0.4rem;
+}
+#kc-header-wrapper::after {
+  content: "restaurant billing, sorted";
+  display: block;
+  font-size: 0.95rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--zb-amber);
+  margin-top: 0.25rem;
+}
+
+.pf-v5-c-login__main,
+.card-pf {
+  background: var(--zb-cream) !important;
+  border-radius: 18px !important;
+  border-top: 6px solid var(--zb-amber) !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35) !important;
+}
+
+#kc-page-title {
+  color: var(--zb-teal) !important;
+  font-weight: 700;
+}
+
+.pf-v5-c-button.pf-m-primary,
+#kc-login {
+  background-color: var(--zb-teal) !important;
+  border-radius: 10px !important;
+  font-weight: 600;
+}
+.pf-v5-c-button.pf-m-primary:hover,
+#kc-login:hover {
+  background-color: #11543f !important;
+}
+
+a {
+  color: #0e5a41;
+}
+a:hover {
+  color: var(--zb-amber);
+}
+
+.pf-v5-c-form-control,
+input[type="text"],
+input[type="email"],
+input[type="password"] {
+  border-radius: 10px !important;
+}
+.pf-v5-c-form-control:focus-within,
+input:focus {
+  outline: 2px solid var(--zb-amber) !important;
+  outline-offset: 1px;
+}

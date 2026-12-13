@@ -17,6 +17,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	cfg := engine.OIDCConfigFromEnv()
+	if cfg.Issuer != "" {
+		log.Printf("zillbill engine OIDC issuer %s audience %s header_admin=%v", cfg.Issuer, cfg.Audience, cfg.AllowHeaderAdmin)
+	} else {
+		log.Printf("zillbill engine WARNING: no ZILLBILL_OIDC_ISSUER, header admin check only (loopback/dev)")
+	}
 	log.Printf("zillbill engine listening on %s", addr)
-	log.Fatal(http.ListenAndServe(addr, engine.Handler(store)))
+	log.Fatal(http.ListenAndServe(addr, engine.HandlerWithConfig(store, cfg)))
 }

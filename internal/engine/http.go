@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -12,7 +13,15 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// Handler keeps the loopback/dev behaviour: no OIDC issuer configured, so
+// the X-Admin-Email header check applies. Production wiring must use
+// HandlerWithConfig with ZILLBILL_OIDC_ISSUER set (see oidc.go).
 func Handler(s *Store) http.Handler {
+	return HandlerWithConfig(s, OIDCConfig{AllowHeaderAdmin: true})
+}
+
+func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
+	verifier := newOIDCVerifier(cfg)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"status": "ok", "service": "zillbill-engine"})
@@ -54,10 +63,31 @@ func Handler(s *Store) http.Handler {
 		}
 		writeJSON(w, 200, map[string]any{"account": acc.Public(), "master_admin": IsMasterAdmin(acc.Email)})
 	})
-	// Super admin only: header X-Admin-Email must be master admin.
+	// Super admin only. With an OIDC issuer configured, a Keycloak JWT
+	// (Bearer) whose email claim is the master admin is required; the
+	// X-Admin-Email header is honoured only in dev/header mode (oidc.go).
 	admin := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if !IsMasterAdmin(r.Header.Get("X-Admin-Email")) {
+			if cfg.Issuer != "" {
+				auth := r.Header.Get("Authorization")
+				token, ok := strings.CutPrefix(auth, "Bearer ")
+				if !ok || token == "" {
+					if !(cfg.AllowHeaderAdmin && IsMasterAdmin(r.Header.Get("X-Admin-Email"))) {
+						writeJSON(w, 401, map[string]string{"error": "bearer token required"})
+						return
+					}
+				} else {
+					claims, err := verifier.Verify(token)
+					if err != nil {
+						writeJSON(w, 401, map[string]string{"error": "invalid token"})
+						return
+					}
+					if !IsMasterAdmin(claims.Email) {
+						writeJSON(w, 403, map[string]string{"error": "master admin only"})
+						return
+					}
+				}
+			} else if !IsMasterAdmin(r.Header.Get("X-Admin-Email")) {
 				writeJSON(w, 403, map[string]string{"error": "master admin only"})
 				return
 			}
