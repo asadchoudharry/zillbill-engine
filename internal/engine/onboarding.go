@@ -296,6 +296,30 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 	})
 }
 
+// tenantSurfaceAccess: POS surface sirf tenant owner/master admin ke
+// Zill Bill session ya is tenant ke staff PIN session par khulti hai.
+func tenantSurfaceAccess(s *Store, auth *authService, slug string, r *http.Request) bool {
+	if auth == nil {
+		return false
+	}
+	if auth.staffSlug(r) == slug {
+		return true
+	}
+	sess := auth.sessionFromRequest(r)
+	if sess == nil {
+		return false
+	}
+	if sess.MasterAdmin {
+		return true
+	}
+	ten := s.TenantBySlug(slug)
+	if ten == nil {
+		return false
+	}
+	ws := s.workspaceByTenant(ten)
+	return ws != nil && ws.Account != nil && strings.EqualFold(ws.Account.Email, sess.Email)
+}
+
 // serveTenantPage renders the launcher (surface=nil) or one surface entry
 // page. Honest scope: this is the tenant's entry/launcher — the live
 // POS/KDS application wiring lands behind these same links; the page
@@ -381,6 +405,31 @@ func launcherHTML(restaurant string, ten *Tenant, surface *Surface, access bool,
 :focus-visible{outline:3px solid #101820;outline-offset:2px}
 </style></head><body><div class="wrap">
 <p class="brand">Zill<span>Bill</span></p>`
+	if !access {
+		// Hosted Zill Bill login + staff PIN, tenant address par hi.
+		// Rektrs/Keycloak login yahan kabhi nahi ayega.
+		return head + `
+<h1>` + name + `</h1>
+<p class="lede">` + branch + ` · ` + html.EscapeString(ten.Slug) + `.` + TenantDomain + ` — sign in with your Zill Bill account, or enter the staff PIN set during setup.</p>
+<div class="grid">
+<article class="card"><p class="role">Owner</p><h2>Zill Bill account</h2>
+<p>Use the same email and password as your Zill Bill dashboard.</p>
+<a class="btn" href="https://` + TenantDomain + `/login">Log in</a></article>
+<article class="card"><p class="role">Staff</p><h2>Staff PIN</h2>
+<p>Cashier, kitchen and waiter team members enter the restaurant staff PIN.</p>
+<form id="pinform"><input id="pin" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="Staff PIN" style="min-height:44px;padding:10px 14px;border:1px solid #E3E7DC;border-radius:999px;font:inherit;margin-right:8px">
+<button class="btn" type="submit">Open</button></form>
+<p class="note" id="pinerr" role="alert"></p></article>
+</div>
+<p class="foot">Every Order. One System.</p>
+</div><script>
+document.getElementById("pinform").addEventListener("submit",async function(e){e.preventDefault();
+var pin=document.getElementById("pin").value.trim();
+var r=await fetch("/api/v1/tenant/pin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin})});
+if(r.ok){var q=new URLSearchParams(location.search);location.href=q.get("returnTo")||"/pos/";}
+else{var d=await r.json().catch(function(){return{}});document.getElementById("pinerr").textContent=d.error||"Wrong PIN";}});
+</script></body></html>`
+	}
 	cards := ""
 	for _, sf := range Surfaces {
 		cards += `<article class="card"><p class="role">` + html.EscapeString(sf.Role) + `</p><h2>` +

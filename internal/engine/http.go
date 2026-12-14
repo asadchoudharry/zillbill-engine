@@ -286,8 +286,14 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
 	})
 	// Caddy forward_auth gate for the POS surfaces served on tenant
-	// hosts: only a real tenant whose access is currently allowed
-	// (not suspended/expired) may open them. Loopback only.
+	// hosts. Owner ruling 2026-12-14: POS par bhi Zill Bill ka apna
+	// login chalega, Rektrs/Keycloak login nahi. Surface sirf tab
+	// khule jab tenant allowed ho AUR (tenant owner/master admin ka
+	// zillbill_session ho YA is tenant ka staff PIN session ho).
+	// Baghair login browser hosted Zill Bill login/launcher PIN par
+	// jata hai. POS API calls jin par POS ka apna Bearer token hai wo
+	// POS khud validate karta hai, gate unhen nahi rokta; public
+	// customer-ordering paths bhi khule rehte hain. Loopback only.
 	mux.HandleFunc("GET /internal/tenant-gate", func(w http.ResponseWriter, r *http.Request) {
 		if !isLoopbackRequest(r) {
 			writeJSON(w, 403, map[string]string{"error": "forbidden"})
@@ -300,7 +306,38 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 			writeJSON(w, 403, map[string]string{"error": "tenant access not allowed"})
 			return
 		}
-		writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
+		uri := r.Header.Get("X-Forwarded-Uri")
+		if uri == "" {
+			uri = r.URL.Query().Get("uri")
+		}
+		path := uri
+		if i := strings.Index(path, "?"); i >= 0 {
+			path = path[:i]
+		}
+		// Public customer ordering + POS's own PIN login endpoint:
+		// POS API validates those itself.
+		if strings.HasPrefix(path, "/api/v1/public/") || path == "/api/v1/auth/pin" {
+			writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
+			return
+		}
+		if tenantSurfaceAccess(s, auth, slug, r) {
+			writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
+			return
+		}
+		// POS API call carrying the POS's own bearer session: let the
+		// POS API validate it (staff already PIN-logged-in inside POS).
+		if strings.HasPrefix(path, "/api/") && strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
+			return
+		}
+		if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/bridge/") {
+			writeJSON(w, 401, map[string]string{"error": "sign in with your Zill Bill account or staff PIN"})
+			return
+		}
+		// Browser surface: hosted Zill Bill login/launcher on the
+		// tenant address itself, never Rektrs/Keycloak.
+		w.Header().Set("Location", "https://"+slug+"."+TenantDomain+"/?returnTo="+path)
+		w.WriteHeader(http.StatusFound)
 	})
 	// Tenant host root: the role launcher (Cashier/Chef/Waiter/Payments/
 	// Owner cards). Unknown tenant hosts 404.
