@@ -30,7 +30,7 @@ func TestAuthCallbackExchange(t *testing.T) {
 		pay, _ := json.Marshal(map[string]any{
 			"iss": issuer, "sub": "u-42", "aud": "zillbill-engine",
 			"exp":   time.Now().Add(5 * time.Minute).Unix(),
-			"email": "owner@restaurant.example", "name": "Test Owner", "nonce": nonce,
+			"email": "owner@restaurant.example", "email_verified": true, "name": "Test Owner", "nonce": nonce,
 		})
 		unsigned := b64(hdr) + "." + b64(pay)
 		sum := sha256.Sum256([]byte(unsigned))

@@ -32,17 +32,20 @@ type AuthUser struct {
 	FailedAttempts int        `json:"failed_attempts,omitempty"`
 	LockedUntil    *time.Time `json:"locked_until,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
+	EmailVerified bool `json:"email_verified"`
+	Provider string `json:"provider,omitempty"`
 }
 
 var (
 	errAuthExists   = errors.New("account already exists")
 	errAuthInvalid  = errors.New("invalid credentials")
 	errAuthLocked   = errors.New("account temporarily locked")
-	errWeakPassword = errors.New("password must be at least 10 characters with upper, lower and a number")
+	errWeakPassword = errors.New("password must be 10 to 256 characters with upper, lower and a number")
+	errInvalidIdentity = errors.New("name and a valid email are required")
 )
 
 func validOwnPassword(pw string) bool {
-	if len(pw) < 10 {
+	if len(pw) < 10 || len(pw) > 256 {
 		return false
 	}
 	var upper, lower, digit bool
@@ -70,7 +73,10 @@ func (s *Store) RegisterAuthUser(name, email, phone, password string, now time.T
 	email = normalizeEmail(email)
 	name = strings.TrimSpace(name)
 	if name == "" || !validEmail(email) {
-		return nil, errors.New("name and a valid email are required")
+		return nil, errInvalidIdentity
+	}
+	if IsMasterAdmin(email) {
+		return nil, errAuthExists
 	}
 	if !validOwnPassword(password) {
 		return nil, errWeakPassword
@@ -80,12 +86,12 @@ func (s *Store) RegisterAuthUser(name, email, phone, password string, now time.T
 		return nil, err
 	}
 	u := &AuthUser{ID: newID(), Email: email, Name: name, Phone: strings.TrimSpace(phone),
-		PasswordHash: hash, CreatedAt: now}
+		PasswordHash: hash, CreatedAt: now, Provider: "local"}
 	if s.pg != nil {
 		ctx := context.Background()
 		var exists bool
 		if err := s.pg.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM auth_users WHERE email=$1)
-			OR EXISTS(SELECT 1 FROM accounts WHERE email=$1)`, email).Scan(&exists); err != nil {
+			OR EXISTS(SELECT 1 FROM accounts WHERE lower(email)=$1)`, email).Scan(&exists); err != nil {
 			return nil, err
 		}
 		if exists {
@@ -111,7 +117,7 @@ func (s *Store) RegisterAuthUser(name, email, phone, password string, now time.T
 		}
 	}
 	for _, a := range s.Accounts {
-		if a.Email == email {
+		if normalizeEmail(a.Email) == email {
 			return nil, errAuthExists
 		}
 	}
@@ -224,11 +230,10 @@ func (s *Store) SetOwnPassword(email, name, password string, now time.Time) erro
 		return err
 	}
 	if s.pg != nil {
-		_, err := s.pg.Exec(context.Background(), `INSERT INTO auth_users(id,email,name,phone,password_hash,created_at)
-			VALUES($1,$2,$3,'',$4,$5)
-			ON CONFLICT(email) DO UPDATE SET password_hash=EXCLUDED.password_hash,
-			failed_attempts=0, locked_until=NULL`,
+		tag, err := s.pg.Exec(context.Background(), `INSERT INTO auth_users(id,email,name,phone,password_hash,created_at)
+			VALUES($1,$2,$3,'',$4,$5) ON CONFLICT(email) DO NOTHING`,
 			newID(), email, strings.TrimSpace(name), hash, now)
+		if err == nil && tag.RowsAffected() == 0 { return errAuthExists }
 		return err
 	}
 	s.mu.Lock()
@@ -238,14 +243,11 @@ func (s *Store) SetOwnPassword(email, name, password string, now time.Time) erro
 	}
 	for _, u := range s.AuthUsers {
 		if u.Email == email {
-			u.PasswordHash = hash
-			u.FailedAttempts = 0
-			u.LockedUntil = nil
-			return s.save()
+			return errAuthExists
 		}
 	}
 	u := &AuthUser{ID: newID(), Email: email, Name: strings.TrimSpace(name),
-		PasswordHash: hash, CreatedAt: now}
+		PasswordHash: hash, CreatedAt: now, Provider: "local"}
 	s.AuthUsers[u.ID] = u
 	return s.save()
 }
@@ -282,10 +284,9 @@ func (a *authService) createSession(w http.ResponseWriter, email, name string, t
 	id := base64.RawURLEncoding.EncodeToString(raw)
 	sess := &session{Subject: "own:" + email, Email: email, Name: name,
 		MasterAdmin: IsMasterAdmin(email), ExpiresAt: expires, Durable: true}
-	a.mu.Lock()
-	a.sessions[id] = sess
-	a.mu.Unlock()
-	a.persistSession(id, sess)
+	if err := a.persistSession(id, sess); err != nil {
+		return nil, err
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookieName, Value: id, Path: "/", Domain: "." + TenantDomain,
 		Expires: expires, MaxAge: int(ttl.Seconds()),
@@ -321,18 +322,21 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			Email    string `json:"email"`
 			Phone    string `json:"phone"`
 			Password string `json:"password"`
+			TurnstileToken string `json:"turnstile_token"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 			writeJSON(w, 400, map[string]string{"error": "invalid request"})
 			return
 		}
-		u, err := s.RegisterAuthUser(in.Name, in.Email, in.Phone, in.Password, time.Now().UTC())
+		if !auth.checkTurnstile(w, r, in.TurnstileToken) { return }
+		u, err := s.RegisterAuthUser(in.Name, in.Email, in.Phone, in.Password, auth.now().UTC())
 		if errors.Is(err, errAuthExists) {
+			s.auditAuth(in.Email, "register", "rejected", auth.now())
 			writeJSON(w, 409, map[string]string{"error": "An account with this email already exists. Please log in."})
 			return
 		}
 		if err != nil {
-			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			if errors.Is(err, errWeakPassword) || errors.Is(err, errInvalidIdentity) { writeJSON(w, 400, map[string]string{"error": err.Error()}) } else { writeJSON(w, 503, map[string]string{"error": "Could not create account. Please retry."}) }
 			return
 		}
 		sess, err := auth.createSession(w, u.Email, u.Name, 0)
@@ -340,7 +344,10 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			writeJSON(w, 500, map[string]string{"error": "could not create session"})
 			return
 		}
-		writeJSON(w, 201, sessionView(sess))
+		s.auditAuth(u.Email, "register", "success", auth.now())
+		view := auth.authSessionView(sess)
+		view["verification_email_sent"] = auth.issueAndSend(u.Email, "verify")
+		writeJSON(w, 201, view)
 	}))
 	mux.HandleFunc("POST /api/v1/auth/login", rateLimited(loginRL, func(w http.ResponseWriter, r *http.Request) {
 		if !ownEnabled(w) {
@@ -350,18 +357,22 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			Email    string `json:"email"`
 			Password string `json:"password"`
 			Remember bool   `json:"remember"`
+			TurnstileToken string `json:"turnstile_token"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil ||
 			in.Email == "" || in.Password == "" {
 			writeJSON(w, 400, map[string]string{"error": "email and password are required"})
 			return
 		}
-		name, err := s.AuthenticateOwn(in.Email, in.Password, time.Now().UTC())
+		if !auth.checkTurnstile(w, r, in.TurnstileToken) { return }
+		name, err := s.AuthenticateOwn(in.Email, in.Password, auth.now().UTC())
 		if errors.Is(err, errAuthLocked) {
+			s.auditAuth(in.Email, "lockout", "rejected", auth.now())
 			writeJSON(w, 429, map[string]string{"error": "Too many wrong attempts. Please wait 15 minutes and try again."})
 			return
 		}
 		if err != nil {
+			s.auditAuth(in.Email, "login", "rejected", auth.now())
 			writeJSON(w, 401, map[string]string{"error": "Email or password is incorrect."})
 			return
 		}
@@ -374,11 +385,13 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			writeJSON(w, 500, map[string]string{"error": "could not create session"})
 			return
 		}
-		writeJSON(w, 200, sessionView(sess))
+		s.auditAuth(sess.Email, "login", "success", auth.now())
+		writeJSON(w, 200, auth.authSessionView(sess))
 	}))
 	// Migration: a session that arrived via Rektrs ID can set an own
 	// password, after which the hosted login works for that email.
-	mux.HandleFunc("POST /api/v1/auth/set-password", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/v1/auth/set-password", rateLimited(loginRL, func(w http.ResponseWriter, r *http.Request) {
+		if !ownEnabled(w) { return }
 		sess := auth.sessionFromRequest(r)
 		if sess == nil {
 			writeJSON(w, 401, map[string]string{"error": "login required"})
@@ -391,20 +404,25 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			writeJSON(w, 400, map[string]string{"error": "invalid request"})
 			return
 		}
-		if err := s.SetOwnPassword(sess.Email, sess.Name, in.Password, time.Now().UTC()); err != nil {
-			writeJSON(w, 400, map[string]string{"error": err.Error()})
+		if err := s.SetOwnPassword(sess.Email, sess.Name, in.Password, auth.now().UTC()); err != nil {
+			if errors.Is(err, errWeakPassword) { writeJSON(w, 400, map[string]string{"error": err.Error()}) } else if errors.Is(err, errAuthExists) { writeJSON(w, 409, map[string]string{"error": "Password already set. Use password reset to change it."}) } else { writeJSON(w, 503, map[string]string{"error": "Could not set password. Please retry."}) }
 			return
 		}
+		s.auditAuth(sess.Email, "set_password", "success", auth.now())
 		writeJSON(w, 200, map[string]any{"ok": true})
-	})
+	}))
 	mux.HandleFunc("GET /api/v1/auth/mode", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]string{"mode": auth.authMode()})
+		view := map[string]string{"mode": auth.authMode()}
+		if auth.turnstileEnabled() { view["turnstile_site_key"] = auth.cfg.TurnstileSiteKey }
+		writeJSON(w, 200, view)
 	})
+	registerAuthRecoveryRoutes(mux, auth, ownEnabled)
 }
 
 // StoredSession is the durable form of a login session. Only the
 // SHA-256 of the cookie value is stored, never the cookie itself.
 type StoredSession struct {
+	Subject string `json:"subject,omitempty"`
 	Email       string    `json:"email"`
 	Name        string    `json:"name"`
 	MasterAdmin bool      `json:"master_admin"`
@@ -416,18 +434,18 @@ func sessionIDHash(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (a *authService) persistSession(id string, sess *session) {
+func (a *authService) persistSession(id string, sess *session) error {
 	if a.store == nil {
-		return
+		return errors.New("session store unavailable")
 	}
-	stored := &StoredSession{Email: sess.Email, Name: sess.Name,
+	stored := &StoredSession{Subject: sess.Subject, Email: sess.Email, Name: sess.Name,
 		MasterAdmin: sess.MasterAdmin, ExpiresAt: sess.ExpiresAt}
 	s := a.store
 	if s.pg != nil {
-		_, _ = s.pg.Exec(context.Background(), `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at)
-			VALUES($1,$2,$3,$4,$5) ON CONFLICT(id_hash) DO UPDATE SET expires_at=EXCLUDED.expires_at`,
-			sessionIDHash(id), stored.Email, stored.Name, stored.MasterAdmin, stored.ExpiresAt)
-		return
+		_, err := s.pg.Exec(context.Background(), `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject)
+			VALUES($1,$2,$3,$4,$5,$6)`,
+			sessionIDHash(id), stored.Email, stored.Name, stored.MasterAdmin, stored.ExpiresAt, stored.Subject)
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -435,7 +453,11 @@ func (a *authService) persistSession(id string, sess *session) {
 		s.Sessions = map[string]*StoredSession{}
 	}
 	s.Sessions[sessionIDHash(id)] = stored
-	_ = s.save()
+	if err := s.save(); err != nil {
+		delete(s.Sessions, sessionIDHash(id))
+		return err
+	}
+	return nil
 }
 
 func (a *authService) loadStoredSession(id string) *session {
@@ -446,9 +468,9 @@ func (a *authService) loadStoredSession(id string) *session {
 	var stored *StoredSession
 	if s.pg != nil {
 		st := &StoredSession{}
-		err := s.pg.QueryRow(context.Background(), `SELECT email,name,master_admin,expires_at
+		err := s.pg.QueryRow(context.Background(), `SELECT email,name,master_admin,expires_at,subject
 			FROM auth_sessions WHERE id_hash=$1`, sessionIDHash(id)).
-			Scan(&st.Email, &st.Name, &st.MasterAdmin, &st.ExpiresAt)
+			Scan(&st.Email, &st.Name, &st.MasterAdmin, &st.ExpiresAt, &st.Subject)
 		if err != nil {
 			return nil
 		}
@@ -458,27 +480,35 @@ func (a *authService) loadStoredSession(id string) *session {
 		stored = s.Sessions[sessionIDHash(id)]
 		s.mu.Unlock()
 	}
-	if stored == nil || a.now().After(stored.ExpiresAt) {
+	if stored == nil || !a.now().Before(stored.ExpiresAt) {
 		if stored != nil {
 			a.deleteStoredSession(id)
 		}
 		return nil
 	}
-	return &session{Subject: "own:" + stored.Email, Email: stored.Email, Name: stored.Name,
-		MasterAdmin: stored.MasterAdmin, ExpiresAt: stored.ExpiresAt, Durable: true}
+	subject := stored.Subject
+	if subject == "" { subject = "own:" + stored.Email }
+	return &session{Subject: subject, Email: stored.Email, Name: stored.Name,
+		MasterAdmin: stored.MasterAdmin && IsMasterAdmin(stored.Email), ExpiresAt: stored.ExpiresAt, Durable: true}
 }
 
-func (a *authService) deleteStoredSession(id string) {
+func (a *authService) deleteStoredSession(id string) error {
 	if a.store == nil {
-		return
+		return errors.New("session store unavailable")
 	}
 	s := a.store
 	if s.pg != nil {
-		_, _ = s.pg.Exec(context.Background(), `DELETE FROM auth_sessions WHERE id_hash=$1`, sessionIDHash(id))
-		return
+		_, err := s.pg.Exec(context.Background(), `DELETE FROM auth_sessions WHERE id_hash=$1`, sessionIDHash(id))
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.Sessions, sessionIDHash(id))
-	_ = s.save()
+	key := sessionIDHash(id)
+	previous := s.Sessions[key]
+	delete(s.Sessions, key)
+	if err := s.save(); err != nil {
+		if previous != nil { s.Sessions[key] = previous }
+		return err
+	}
+	return nil
 }

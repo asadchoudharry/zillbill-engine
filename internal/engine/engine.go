@@ -243,6 +243,8 @@ type Store struct {
 	Reminders    map[string]*Reminder      `json:"reminders"`
 	AuthUsers    map[string]*AuthUser      `json:"auth_users,omitempty"`
 	Sessions     map[string]*StoredSession `json:"sessions,omitempty"`
+	AuthTokens   map[string]*AuthToken `json:"auth_tokens,omitempty"`
+	AuthAudit    []AuthAuditEvent `json:"auth_audit,omitempty"`
 }
 
 func NewStore(path string) (*Store, error) {

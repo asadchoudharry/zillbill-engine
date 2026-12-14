@@ -189,7 +189,7 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	admin := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if sess := auth.sessionFromRequest(r); sess != nil {
-				if !sess.MasterAdmin {
+				if !sess.MasterAdmin || !IsMasterAdmin(sess.Email) {
 					writeJSON(w, 403, map[string]string{"error": "master admin only"})
 					return
 				}
@@ -210,12 +210,12 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 						writeJSON(w, 401, map[string]string{"error": "invalid token"})
 						return
 					}
-					if !IsMasterAdmin(claims.Email) {
+					if !claims.EmailVerified || !IsMasterAdmin(claims.Email) {
 						writeJSON(w, 403, map[string]string{"error": "master admin only"})
 						return
 					}
 				}
-			} else if !IsMasterAdmin(r.Header.Get("X-Admin-Email")) {
+			} else if !(cfg.AllowHeaderAdmin && IsMasterAdmin(r.Header.Get("X-Admin-Email"))) {
 				writeJSON(w, 403, map[string]string{"error": "master admin only"})
 				return
 			}
@@ -245,6 +245,7 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	mux.HandleFunc("POST /api/v1/admin/billing/run", admin(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.RunBilling(time.Now().UTC()))
 	}))
+	mux.HandleFunc("GET /api/v1/admin/auth-audit", admin(auth.handleAuthAudit))
 	registerAdminRoutes(mux, s, admin)
 	mux.HandleFunc("POST /api/v1/admin/invoices/{id}/mark-paid", admin(func(w http.ResponseWriter, r *http.Request) {
 		inv, err := s.MarkInvoicePaid(r.PathValue("id"), time.Now().UTC())
@@ -310,7 +311,7 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		}
 		writeJSON(w, 200, map[string]string{"service": "zillbill-engine", "status": "ok"})
 	})
-	return corsMiddleware(mux)
+	return corsMiddleware(authRequestSafety(mux))
 }
 
 // corsMiddleware allows the public website/app origins to call the API

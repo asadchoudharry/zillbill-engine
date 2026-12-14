@@ -6,8 +6,8 @@ package engine
 // redirect_uri, nonce} here; the engine exchanges the code server-side
 // with the client secret, verifies the id_token + access_token with the
 // existing JWKS verifier, and sets a secure httpOnly session cookie.
-// Tokens never reach browser JavaScript. Sessions live in memory:
-// an engine restart logs everyone out (re-login), logout revokes at once.
+// Tokens never reach browser JavaScript. Owner sessions are durable and
+// are checked against the store on every request.
 
 import (
 	"crypto/rand"
@@ -184,7 +184,12 @@ func (a *authService) handleCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]string{"error": "nonce mismatch"})
 		return
 	}
-	if _, err := a.verifier.Verify(accessToken); err != nil {
+	if !validEmail(normalizeEmail(idClaims.Email)) || !idClaims.EmailVerified {
+		writeJSON(w, 401, map[string]string{"error": "Verify your Rektrs ID email before signing in."})
+		return
+	}
+	accessClaims, err := a.verifier.Verify(accessToken)
+	if err != nil || accessClaims.Subject != idClaims.Subject {
 		writeJSON(w, 401, map[string]string{"error": "invalid access token"})
 		return
 	}
@@ -205,18 +210,19 @@ func (a *authService) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := base64.RawURLEncoding.EncodeToString(raw)
-	sess := &session{Subject: idClaims.Subject, Email: idClaims.Email, Name: name,
+	sess := &session{Subject: idClaims.Subject, Email: normalizeEmail(idClaims.Email), Name: name,
 		MasterAdmin: IsMasterAdmin(idClaims.Email), ExpiresAt: expires, Durable: true}
-	a.mu.Lock()
-	a.sessions[id] = sess
-	a.mu.Unlock()
-	a.persistSession(id, sess)
+	if err := a.persistSession(id, sess); err != nil {
+		writeJSON(w, 503, map[string]string{"error": "could not create session"})
+		return
+	}
+	a.store.auditAuth(sess.Email, "login", "success", a.now())
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookieName, Value: id, Path: "/", Domain: "." + TenantDomain,
-		Expires: expires, MaxAge: int(time.Until(expires).Seconds()),
+		Expires: expires, MaxAge: int(ttl.Seconds()),
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
-	writeJSON(w, 200, sessionView(sess))
+	writeJSON(w, 200, a.authSessionView(sess))
 }
 
 func sessionView(s *session) map[string]any {
@@ -239,9 +245,6 @@ func (a *authService) sessionFromRequest(r *http.Request) *session {
 	// memory-only session was the redirect-loop cause: IdP session
 	// alive, app session forgotten after every deploy).
 	if stored := a.loadStoredSession(c.Value); stored != nil {
-		a.mu.Lock()
-		a.sessions[c.Value] = stored
-		a.mu.Unlock()
 		return stored
 	}
 	a.mu.Lock()
@@ -256,16 +259,21 @@ func (a *authService) handleMe(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]any{"authenticated": false})
 		return
 	}
-	writeJSON(w, 200, sessionView(sess))
+	writeJSON(w, 200, a.authSessionView(sess))
 }
 
 func (a *authService) handleLogout(w http.ResponseWriter, r *http.Request) {
+	sess := a.sessionFromRequest(r)
 	if c, err := r.Cookie(sessionCookieName); err == nil {
+		if err := a.deleteStoredSession(c.Value); err != nil {
+			writeJSON(w, 503, map[string]string{"error": "Could not log out. Please retry."})
+			return
+		}
 		a.mu.Lock()
 		delete(a.sessions, c.Value)
 		a.mu.Unlock()
-		a.deleteStoredSession(c.Value)
 	}
+	if sess != nil { a.store.auditAuth(sess.Email, "logout", "success", a.now()) }
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookieName, Value: "", Path: "/", Domain: "." + TenantDomain, MaxAge: -1,
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,

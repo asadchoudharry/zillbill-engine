@@ -51,6 +51,7 @@ func main() {
 	} else {
 		log.Printf("zillbill reminder mailer: not configured, reminders stay queued")
 	}
+	cfg.AuthMailer = mailer
 	go func() {
 		for {
 			res := store.RunBilling(time.Now().UTC())

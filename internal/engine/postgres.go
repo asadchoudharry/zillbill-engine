@@ -106,6 +106,33 @@ CREATE TABLE IF NOT EXISTS auth_users (
 	locked_until    TIMESTAMPTZ,
 	created_at      TIMESTAMPTZ NOT NULL
 );
+ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE auth_users ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'local';
+CREATE TABLE IF NOT EXISTS auth_sessions (
+	id_hash TEXT PRIMARY KEY,
+	email TEXT NOT NULL,
+	name TEXT NOT NULL,
+	master_admin BOOLEAN NOT NULL DEFAULT FALSE,
+	expires_at TIMESTAMPTZ NOT NULL
+);
+ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS subject TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS auth_sessions_email_idx ON auth_sessions(email);
+CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS auth_tokens (
+	email TEXT NOT NULL REFERENCES auth_users(email) ON DELETE CASCADE,
+	purpose TEXT NOT NULL CHECK (purpose IN ('reset','verify')),
+	token_hash TEXT NOT NULL UNIQUE,
+	expires_at TIMESTAMPTZ NOT NULL,
+	PRIMARY KEY(email,purpose)
+);
+CREATE TABLE IF NOT EXISTS auth_audit (
+	id TEXT PRIMARY KEY,
+	email TEXT NOT NULL,
+	action TEXT NOT NULL,
+	outcome TEXT NOT NULL,
+	created_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS auth_audit_created_idx ON auth_audit(created_at DESC);
 `
 
 // NewPostgresStore connects, pings and applies idempotent migrations.
