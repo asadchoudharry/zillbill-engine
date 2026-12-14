@@ -36,13 +36,14 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		}
 		return v
 	}
-	_ = newRateLimiter(limit(cfg.SignupRateLimit, 10), time.Hour) // signup endpoint gone; limiter kept for config compat
+	signupRL := newRateLimiter(limit(cfg.SignupRateLimit, 10), time.Hour)
 	demoRL := newRateLimiter(limit(cfg.DemoRateLimit, 10), time.Hour)
 	loginRL := newRateLimiter(limit(cfg.LoginRateLimit, 30), 10*time.Minute)
 	auth := injected
 	if auth == nil {
 		auth = newAuthService(cfg, verifier)
 	}
+	auth.store = s
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"status": "ok", "service": "zillbill-engine"})
@@ -158,7 +159,14 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	// Login callback (BFF): browser posts code+verifier, engine exchanges
 	// server-side with the confidential client secret and sets an
 	// httpOnly session cookie. Tokens never reach browser JS (auth.go).
-	mux.HandleFunc("POST /api/v1/auth/callback", rateLimited(loginRL, auth.handleCallback))
+	mux.HandleFunc("POST /api/v1/auth/callback", rateLimited(loginRL, func(w http.ResponseWriter, r *http.Request) {
+		if auth.authMode() == "own" {
+			writeJSON(w, 503, map[string]string{"error": "Rektrs ID login is disabled; use the Zill Bill login"})
+			return
+		}
+		auth.handleCallback(w, r)
+	}))
+	registerOwnAuthRoutes(mux, s, auth, loginRL, signupRL)
 	mux.HandleFunc("GET /api/v1/auth/me", auth.handleMe)
 	mux.HandleFunc("POST /api/v1/auth/logout", auth.handleLogout)
 	registerOnboardingRoutes(mux, s, auth)

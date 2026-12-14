@@ -33,6 +33,9 @@ type session struct {
 	Name        string
 	MasterAdmin bool
 	ExpiresAt   time.Time
+	// Durable sessions are backed by the store; revocation there
+	// (logout/reset) must win over this process's cache.
+	Durable bool
 }
 
 type staffSession struct {
@@ -41,6 +44,7 @@ type staffSession struct {
 }
 
 type authService struct {
+	store    *Store
 	cfg      OIDCConfig
 	verifier *oidcVerifier
 	mu       sync.Mutex
@@ -202,10 +206,11 @@ func (a *authService) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	id := base64.RawURLEncoding.EncodeToString(raw)
 	sess := &session{Subject: idClaims.Subject, Email: idClaims.Email, Name: name,
-		MasterAdmin: IsMasterAdmin(idClaims.Email), ExpiresAt: expires}
+		MasterAdmin: IsMasterAdmin(idClaims.Email), ExpiresAt: expires, Durable: true}
 	a.mu.Lock()
 	a.sessions[id] = sess
 	a.mu.Unlock()
+	a.persistSession(id, sess)
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookieName, Value: id, Path: "/", Domain: "." + TenantDomain,
 		Expires: expires, MaxAge: int(time.Until(expires).Seconds()),
@@ -225,13 +230,24 @@ func (a *authService) sessionFromRequest(r *http.Request) *session {
 		return nil
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	sess := a.sessions[c.Value]
-	if sess == nil || a.now().After(sess.ExpiresAt) {
-		delete(a.sessions, c.Value)
-		return nil
+	a.mu.Unlock()
+	if sess != nil && !a.now().After(sess.ExpiresAt) && !sess.Durable {
+		return sess
 	}
-	return sess
+	// Durable fallback: sessions survive engine restarts (the old
+	// memory-only session was the redirect-loop cause: IdP session
+	// alive, app session forgotten after every deploy).
+	if stored := a.loadStoredSession(c.Value); stored != nil {
+		a.mu.Lock()
+		a.sessions[c.Value] = stored
+		a.mu.Unlock()
+		return stored
+	}
+	a.mu.Lock()
+	delete(a.sessions, c.Value)
+	a.mu.Unlock()
+	return nil
 }
 
 func (a *authService) handleMe(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +264,7 @@ func (a *authService) handleLogout(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		delete(a.sessions, c.Value)
 		a.mu.Unlock()
+		a.deleteStoredSession(c.Value)
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookieName, Value: "", Path: "/", Domain: "." + TenantDomain, MaxAge: -1,

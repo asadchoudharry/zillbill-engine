@@ -94,6 +94,18 @@ CREATE TABLE IF NOT EXISTS reminders (
 	created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS reminders_status_idx ON reminders(status);
+-- Own hosted login identities (2026-12-14). Tenant accounts stay in
+-- accounts; onboarding links them by email after signup.
+CREATE TABLE IF NOT EXISTS auth_users (
+	id              TEXT PRIMARY KEY,
+	email           TEXT NOT NULL UNIQUE,
+	name            TEXT NOT NULL,
+	phone           TEXT NOT NULL DEFAULT '',
+	password_hash   TEXT NOT NULL,
+	failed_attempts INT NOT NULL DEFAULT 0,
+	locked_until    TIMESTAMPTZ,
+	created_at      TIMESTAMPTZ NOT NULL
+);
 `
 
 // NewPostgresStore connects, pings and applies idempotent migrations.
@@ -117,7 +129,7 @@ func NewPostgresStore(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("migrate postgres: %w", err)
 	}
-	return &Store{pg: pool, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}, Reminders: map[string]*Reminder{}}, nil
+	return &Store{pg: pool, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}, Reminders: map[string]*Reminder{}, AuthUsers: map[string]*AuthUser{}, Sessions: map[string]*StoredSession{}}, nil
 }
 
 // Close releases the Postgres pool (no-op for the JSON store).

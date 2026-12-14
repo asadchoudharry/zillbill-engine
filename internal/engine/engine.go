@@ -234,17 +234,19 @@ type DemoRequest struct {
 type Store struct {
 	mu           sync.Mutex
 	path         string
-	pg           pgPool                   // non-nil => Postgres-backed (postgres.go); nil => JSON/dev store
-	Accounts     map[string]*Account      `json:"accounts"`
-	Subs         map[string]*Subscription `json:"subscriptions"`
-	Invoices     map[string]*Invoice      `json:"invoices"`
-	Tenants      map[string]*Tenant       `json:"tenants"`
-	DemoRequests map[string]*DemoRequest  `json:"demo_requests"`
-	Reminders    map[string]*Reminder     `json:"reminders"`
+	pg           pgPool                    // non-nil => Postgres-backed (postgres.go); nil => JSON/dev store
+	Accounts     map[string]*Account       `json:"accounts"`
+	Subs         map[string]*Subscription  `json:"subscriptions"`
+	Invoices     map[string]*Invoice       `json:"invoices"`
+	Tenants      map[string]*Tenant        `json:"tenants"`
+	DemoRequests map[string]*DemoRequest   `json:"demo_requests"`
+	Reminders    map[string]*Reminder      `json:"reminders"`
+	AuthUsers    map[string]*AuthUser      `json:"auth_users,omitempty"`
+	Sessions     map[string]*StoredSession `json:"sessions,omitempty"`
 }
 
 func NewStore(path string) (*Store, error) {
-	s := &Store{path: path, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}, Reminders: map[string]*Reminder{}}
+	s := &Store{path: path, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}, Reminders: map[string]*Reminder{}, AuthUsers: map[string]*AuthUser{}, Sessions: map[string]*StoredSession{}}
 	if path != "" {
 		if b, err := os.ReadFile(path); err == nil {
 			if err := json.Unmarshal(b, s); err != nil {
@@ -267,6 +269,12 @@ func NewStore(path string) (*Store, error) {
 			}
 			if s.Reminders == nil {
 				s.Reminders = map[string]*Reminder{}
+			}
+			if s.AuthUsers == nil {
+				s.AuthUsers = map[string]*AuthUser{}
+			}
+			if s.Sessions == nil {
+				s.Sessions = map[string]*StoredSession{}
 			}
 		}
 	}
