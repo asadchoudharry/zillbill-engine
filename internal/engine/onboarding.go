@@ -137,27 +137,30 @@ type Surface struct {
 	Role    string `json:"role"`
 	Product string `json:"product"`
 	Path    string `json:"path"`
-	// ExternalPath is the route on the existing restaurant management
-	// system (pos.rektrs.com). Owner ruling 2026-12-14: the restaurant
-	// system stays the one already built; Zill Bill only links to it.
-	ExternalPath string `json:"external_path"`
-	Description  string `json:"description"`
+	// SystemPath is the route of the existing restaurant management
+	// system served on the tenant host itself (Caddy reverse-proxies
+	// the production POS frontend/API under <slug>.zillbill.com).
+	// Owner ruling 2026-12-14: the restaurant system and repo stay
+	// the ones already built, and the customer always stays on the
+	// zillbill.com domain — never a redirect to pos.rektrs.com.
+	SystemPath  string `json:"system_path"`
+	Description string `json:"description"`
 }
 
-// RestaurantSystemURL is the existing production restaurant system.
-// Zill Bill never forks or replaces it; role links open it directly.
-const RestaurantSystemURL = "https://pos.rektrs.com"
-
-func (sf Surface) ExternalURL(slug string) string {
-	return RestaurantSystemURL + sf.ExternalPath + "?tenant=" + slug
+// URL is the customer-facing role link: always on the tenant's own
+// zillbill.com subdomain. The existing POS system is served behind
+// that address by host routing; its own domain never reaches the
+// customer.
+func (sf Surface) URL(slug string) string {
+	return "https://" + slug + "." + TenantDomain + sf.Path
 }
 
 var Surfaces = []Surface{
-	{ID: "pos", Role: "Cashier", Product: "Zill Bill POS", Path: "/pos", ExternalPath: "/pos/", Description: "Counter till — take orders and settle bills."},
-	{ID: "kitchen", Role: "Chef / Kitchen", Product: "Zill Bill Kitchen", Path: "/kitchen", ExternalPath: "/kds/", Description: "Kitchen display — tickets oldest first."},
-	{ID: "waiter", Role: "Waiter / Service", Product: "Zill Bill Connect", Path: "/waiter", ExternalPath: "/kds/", Description: "Table ordering from the floor."},
-	{ID: "pay", Role: "Payments", Product: "Zill Bill Pay", Path: "/pay", ExternalPath: "/pos/", Description: "Checkout, split billing and settlement."},
-	{ID: "owner", Role: "Owner / Manager", Product: "Zill Bill Insights", Path: "/owner", ExternalPath: "/admin/", Description: "Sales, stock and live orders at a glance."},
+	{ID: "pos", Role: "Cashier", Product: "Zill Bill POS", Path: "/pos", SystemPath: "/pos/", Description: "Counter till — take orders and settle bills."},
+	{ID: "kitchen", Role: "Chef / Kitchen", Product: "Zill Bill Kitchen", Path: "/kitchen", SystemPath: "/kds/", Description: "Kitchen display — tickets oldest first."},
+	{ID: "waiter", Role: "Waiter / Service", Product: "Zill Bill Connect", Path: "/waiter", SystemPath: "/kds/", Description: "Table ordering from the floor."},
+	{ID: "pay", Role: "Payments", Product: "Zill Bill Pay", Path: "/pay", SystemPath: "/pos/", Description: "Checkout, split billing and settlement."},
+	{ID: "owner", Role: "Owner / Manager", Product: "Zill Bill Insights", Path: "/owner", SystemPath: "/admin/", Description: "Sales, stock and live orders at a glance."},
 }
 
 func surfaceByPath(path string) *Surface {
@@ -193,7 +196,7 @@ func dashboardView(sess *session, ws *Workspace, now time.Time) map[string]any {
 	for _, sf := range Surfaces {
 		surfaces = append(surfaces, map[string]any{
 			"id": sf.ID, "role": sf.Role, "product": sf.Product, "description": sf.Description,
-			"url": sf.ExternalURL(ws.Tenant.Slug),
+			"url": sf.URL(ws.Tenant.Slug),
 		})
 	}
 	view["account"] = ws.Account.Public()
@@ -305,9 +308,10 @@ func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, auth *aut
 		return
 	}
 	if surface != nil {
-		// No mini restaurant system here: the role link opens the
-		// existing restaurant management system directly.
-		http.Redirect(w, r, surface.ExternalURL(slug), http.StatusFound)
+		// Same-host redirect to the existing restaurant system's
+		// surface route, served on this tenant address by Caddy.
+		// The customer never leaves zillbill.com.
+		http.Redirect(w, r, surface.SystemPath, http.StatusFound)
 		return
 	}
 	restaurant := slug
@@ -381,8 +385,8 @@ func launcherHTML(restaurant string, ten *Tenant, surface *Surface, access bool,
 	for _, sf := range Surfaces {
 		cards += `<article class="card"><p class="role">` + html.EscapeString(sf.Role) + `</p><h2>` +
 			html.EscapeString(sf.Product) + `</h2><p>` + html.EscapeString(sf.Description) + `</p>` +
-			`<a class="btn" href="` + sf.ExternalURL(ten.Slug) + `">Open</a>` +
-			`<button class="btn ghost" type="button" data-copy="` + sf.ExternalURL(ten.Slug) + `">Copy link</button></article>`
+			`<a class="btn" href="` + sf.URL(ten.Slug) + `">Open</a>` +
+			`<button class="btn ghost" type="button" data-copy="` + sf.URL(ten.Slug) + `">Copy link</button></article>`
 	}
 	return head + `
 <h1>` + name + `</h1>

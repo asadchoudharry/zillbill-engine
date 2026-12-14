@@ -91,13 +91,14 @@ func TestPackagesAPIListsThreePlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	h2 := Handler(st2)
-	// Launcher on tenant root; role paths redirect to the existing
-	// restaurant management system (owner ruling 2026-12-14).
+	// Launcher on tenant root; role paths redirect same-host to the
+	// existing system's routes (owner ruling 2026-12-14: customer
+	// always stays on zillbill.com).
 	req2 := httptest.NewRequest("GET", "/", nil)
 	req2.Host = ws.Tenant.Slug + ".zillbill.com"
 	rec2 := httptest.NewRecorder()
 	h2.ServeHTTP(rec2, req2)
-	if rec2.Code != 200 || !strings.Contains(rec2.Body.String(), "Launcher Diner") {
+	if rec2.Code != 200 || !strings.Contains(rec2.Body.String(), "Launcher Diner") || strings.Contains(rec2.Body.String(), "pos.rektrs.com") {
 		t.Fatalf("tenant launcher: %d", rec2.Code)
 	}
 	for _, path := range []string{"/pos", "/kitchen", "/waiter", "/pay", "/owner"} {
@@ -105,7 +106,7 @@ func TestPackagesAPIListsThreePlans(t *testing.T) {
 		req.Host = ws.Tenant.Slug + ".zillbill.com"
 		rec := httptest.NewRecorder()
 		h2.ServeHTTP(rec, req)
-		if rec.Code != 302 || !strings.HasPrefix(rec.Header().Get("Location"), "https://pos.rektrs.com/") {
+		if rec.Code != 302 || strings.Contains(rec.Header().Get("Location"), "rektrs.com") || !strings.HasPrefix(rec.Header().Get("Location"), "/") {
 			t.Fatalf("tenant %s: %d %q", path, rec.Code, rec.Header().Get("Location"))
 		}
 	}

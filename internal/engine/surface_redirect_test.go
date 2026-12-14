@@ -7,10 +7,11 @@ import (
 	"time"
 )
 
-// Owner ruling 2026-12-14: no new restaurant system in Zill Bill.
-// Role links open the existing restaurant management system
-// (pos.rektrs.com) directly; tenant surface paths redirect there.
-func TestSurfaceLinksOpenExistingRestaurantSystem(t *testing.T) {
+// Owner ruling 2026-12-14: no new restaurant system in Zill Bill,
+// and the customer always stays on zillbill.com. Role links point at
+// the tenant subdomain; surface paths redirect same-host to the
+// existing system's routes served there by Caddy.
+func TestSurfaceLinksStayOnTenantDomain(t *testing.T) {
 	s, err := NewStore("")
 	if err != nil {
 		t.Fatal(err)
@@ -22,11 +23,11 @@ func TestSurfaceLinksOpenExistingRestaurantSystem(t *testing.T) {
 	}
 	h := handlerWithAuth(s, OIDCConfig{}, newAuthService(OIDCConfig{}, nil))
 	want := map[string]string{
-		"/pos":     "https://pos.rektrs.com/pos/?tenant=demo-diner",
-		"/kitchen": "https://pos.rektrs.com/kds/?tenant=demo-diner",
-		"/waiter":  "https://pos.rektrs.com/kds/?tenant=demo-diner",
-		"/pay":     "https://pos.rektrs.com/pos/?tenant=demo-diner",
-		"/owner":   "https://pos.rektrs.com/admin/?tenant=demo-diner",
+		"/pos":     "/pos/",
+		"/kitchen": "/kds/",
+		"/waiter":  "/kds/",
+		"/pay":     "/pos/",
+		"/owner":   "/admin/",
 	}
 	for path, loc := range want {
 		req := httptest.NewRequest("GET", path, nil)
@@ -35,6 +36,16 @@ func TestSurfaceLinksOpenExistingRestaurantSystem(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusFound || rec.Header().Get("Location") != loc {
 			t.Fatalf("%s: got %d %q want 302 %q", path, rec.Code, rec.Header().Get("Location"), loc)
+		}
+	}
+}
+
+func TestDashboardSurfaceURLsOnTenantDomain(t *testing.T) {
+	for _, sf := range Surfaces {
+		u := sf.URL("demo-diner")
+		want := "https://demo-diner.zillbill.com" + sf.Path
+		if u != want {
+			t.Fatalf("%s: got %q want %q", sf.ID, u, want)
 		}
 	}
 }

@@ -276,6 +276,23 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		}
 		writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
 	})
+	// Caddy forward_auth gate for the POS surfaces served on tenant
+	// hosts: only a real tenant whose access is currently allowed
+	// (not suspended/expired) may open them. Loopback only.
+	mux.HandleFunc("GET /internal/tenant-gate", func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackRequest(r) {
+			writeJSON(w, 403, map[string]string{"error": "forbidden"})
+			return
+		}
+		domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
+		slug := TenantSlugFromHost(domain)
+		allowed, _, _, found := s.TenantAccess(slug, time.Now().UTC())
+		if slug == "" || !found || !allowed {
+			writeJSON(w, 403, map[string]string{"error": "tenant access not allowed"})
+			return
+		}
+		writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
+	})
 	// Tenant host root: the role launcher (Cashier/Chef/Waiter/Payments/
 	// Owner cards). Unknown tenant hosts 404.
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
