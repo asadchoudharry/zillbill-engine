@@ -133,19 +133,31 @@ func (s *Store) Onboard(email, name, restaurant, planID string, sendqon bool, ob
 
 // Surfaces are the role entry points on the tenant subdomain.
 type Surface struct {
-	ID          string `json:"id"`
-	Role        string `json:"role"`
-	Product     string `json:"product"`
-	Path        string `json:"path"`
-	Description string `json:"description"`
+	ID      string `json:"id"`
+	Role    string `json:"role"`
+	Product string `json:"product"`
+	Path    string `json:"path"`
+	// ExternalPath is the route on the existing restaurant management
+	// system (pos.rektrs.com). Owner ruling 2026-12-14: the restaurant
+	// system stays the one already built; Zill Bill only links to it.
+	ExternalPath string `json:"external_path"`
+	Description  string `json:"description"`
+}
+
+// RestaurantSystemURL is the existing production restaurant system.
+// Zill Bill never forks or replaces it; role links open it directly.
+const RestaurantSystemURL = "https://pos.rektrs.com"
+
+func (sf Surface) ExternalURL(slug string) string {
+	return RestaurantSystemURL + sf.ExternalPath + "?tenant=" + slug
 }
 
 var Surfaces = []Surface{
-	{ID: "pos", Role: "Cashier", Product: "Zill Bill POS", Path: "/pos", Description: "Counter till — take orders and settle bills."},
-	{ID: "kitchen", Role: "Chef / Kitchen", Product: "Zill Bill Kitchen", Path: "/kitchen", Description: "Kitchen display — tickets oldest first."},
-	{ID: "waiter", Role: "Waiter / Service", Product: "Zill Bill Connect", Path: "/waiter", Description: "Table ordering from the floor."},
-	{ID: "pay", Role: "Payments", Product: "Zill Bill Pay", Path: "/pay", Description: "Checkout, split billing and settlement."},
-	{ID: "owner", Role: "Owner / Manager", Product: "Zill Bill Insights", Path: "/owner", Description: "Sales, stock and live orders at a glance."},
+	{ID: "pos", Role: "Cashier", Product: "Zill Bill POS", Path: "/pos", ExternalPath: "/pos/", Description: "Counter till — take orders and settle bills."},
+	{ID: "kitchen", Role: "Chef / Kitchen", Product: "Zill Bill Kitchen", Path: "/kitchen", ExternalPath: "/kds/", Description: "Kitchen display — tickets oldest first."},
+	{ID: "waiter", Role: "Waiter / Service", Product: "Zill Bill Connect", Path: "/waiter", ExternalPath: "/kds/", Description: "Table ordering from the floor."},
+	{ID: "pay", Role: "Payments", Product: "Zill Bill Pay", Path: "/pay", ExternalPath: "/pos/", Description: "Checkout, split billing and settlement."},
+	{ID: "owner", Role: "Owner / Manager", Product: "Zill Bill Insights", Path: "/owner", ExternalPath: "/admin/", Description: "Sales, stock and live orders at a glance."},
 }
 
 func surfaceByPath(path string) *Surface {
@@ -181,7 +193,7 @@ func dashboardView(sess *session, ws *Workspace, now time.Time) map[string]any {
 	for _, sf := range Surfaces {
 		surfaces = append(surfaces, map[string]any{
 			"id": sf.ID, "role": sf.Role, "product": sf.Product, "description": sf.Description,
-			"url": "https://" + ws.Tenant.Slug + "." + TenantDomain + sf.Path,
+			"url": sf.ExternalURL(ws.Tenant.Slug),
 		})
 	}
 	view["account"] = ws.Account.Public()
@@ -292,6 +304,12 @@ func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, auth *aut
 		writeJSON(w, 404, map[string]string{"error": "tenant not found"})
 		return
 	}
+	if surface != nil {
+		// No mini restaurant system here: the role link opens the
+		// existing restaurant management system directly.
+		http.Redirect(w, r, surface.ExternalURL(slug), http.StatusFound)
+		return
+	}
 	restaurant := slug
 	if ws := s.workspaceByTenant(ten); ws != nil && ws.Account != nil && ws.Account.Restaurant != "" {
 		restaurant = ws.Account.Restaurant
@@ -342,7 +360,6 @@ func (s *Store) workspaceByTenant(ten *Tenant) *Workspace {
 func launcherHTML(restaurant string, ten *Tenant, surface *Surface, access bool, who string) string {
 	name := html.EscapeString(restaurant)
 	branch := html.EscapeString(ten.Branch)
-	base := "https://" + ten.Slug + "." + TenantDomain
 	head := `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>` + name + ` — Zill Bill</title>
@@ -360,38 +377,12 @@ func launcherHTML(restaurant string, ten *Tenant, surface *Surface, access bool,
 :focus-visible{outline:3px solid #101820;outline-offset:2px}
 </style></head><body><div class="wrap">
 <p class="brand">Zill<span>Bill</span></p>`
-	if surface != nil {
-		if access {
-			return head + surfaceWorkspaceHTML(restaurant, ten, surface, who)
-		}
-		loginURL := "https://app." + TenantDomain + "/?login=1&return=" + base + surface.Path
-		return head + `
-<h1>` + html.EscapeString(surface.Product) + `</h1>
-<p class="lede"><strong>` + name + `</strong> · ` + branch + ` — ` + html.EscapeString(surface.Role) + ` surface. Enter the staff PIN set during setup, or sign in with the owner account. You will stay on this surface.</p>
-<div class="grid"><article class="card"><p class="role">` + html.EscapeString(surface.Role) + `</p>
-<h2>Staff PIN</h2>
-<form id="pinForm"><label for="pin">PIN</label>
-<input id="pin" name="pin" inputmode="numeric" autocomplete="off" maxlength="6" style="display:block;width:100%;min-height:48px;margin:10px 0 14px;padding:10px 14px;border:1px solid #CBD5C0;border-radius:14px;font:inherit;font-size:20px;letter-spacing:.3em">
-<button class="btn" type="submit">Open ` + html.EscapeString(surface.Product) + `</button>
-<p id="pinError" role="alert" style="color:#B42318;margin-top:12px" hidden></p></form>
-<p style="margin-top:18px"><a class="text-link" href="` + loginURL + `">Owner sign-in</a> · <a class="text-link" href="` + base + `/">All surfaces</a></p></article></div>
-<p class="foot">Every Order. One System.</p>
-</div><script>
-document.getElementById("pinForm").addEventListener("submit",function(e){e.preventDefault();
-var pin=document.getElementById("pin").value.trim();
-fetch("/api/v1/tenant/pin",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin})})
-.then(function(r){return r.json().catch(function(){return{}}).then(function(d){
-if(r.ok&&d.authenticated){window.location.reload();return;}
-var el=document.getElementById("pinError");el.textContent=d.error||"Wrong PIN — try again.";el.hidden=false;});})
-.catch(function(){var el=document.getElementById("pinError");el.textContent="Network error — try again.";el.hidden=false;});});
-</script></body></html>`
-	}
 	cards := ""
 	for _, sf := range Surfaces {
 		cards += `<article class="card"><p class="role">` + html.EscapeString(sf.Role) + `</p><h2>` +
 			html.EscapeString(sf.Product) + `</h2><p>` + html.EscapeString(sf.Description) + `</p>` +
-			`<a class="btn" href="` + base + sf.Path + `">Open</a>` +
-			`<button class="btn ghost" type="button" data-copy="` + base + sf.Path + `">Copy link</button></article>`
+			`<a class="btn" href="` + sf.ExternalURL(ten.Slug) + `">Open</a>` +
+			`<button class="btn ghost" type="button" data-copy="` + sf.ExternalURL(ten.Slug) + `">Copy link</button></article>`
 	}
 	return head + `
 <h1>` + name + `</h1>

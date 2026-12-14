@@ -91,20 +91,29 @@ func TestPackagesAPIListsThreePlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	h2 := Handler(st2)
-	for _, path := range []string{"/", "/pos", "/kitchen", "/waiter", "/pay", "/owner"} {
+	// Launcher on tenant root; role paths redirect to the existing
+	// restaurant management system (owner ruling 2026-12-14).
+	req2 := httptest.NewRequest("GET", "/", nil)
+	req2.Host = ws.Tenant.Slug + ".zillbill.com"
+	rec2 := httptest.NewRecorder()
+	h2.ServeHTTP(rec2, req2)
+	if rec2.Code != 200 || !strings.Contains(rec2.Body.String(), "Launcher Diner") {
+		t.Fatalf("tenant launcher: %d", rec2.Code)
+	}
+	for _, path := range []string{"/pos", "/kitchen", "/waiter", "/pay", "/owner"} {
 		req := httptest.NewRequest("GET", path, nil)
 		req.Host = ws.Tenant.Slug + ".zillbill.com"
 		rec := httptest.NewRecorder()
 		h2.ServeHTTP(rec, req)
-		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Launcher Diner") {
-			t.Fatalf("tenant %s: %d %s", path, rec.Code, rec.Body.String()[:120])
+		if rec.Code != 302 || !strings.HasPrefix(rec.Header().Get("Location"), "https://pos.rektrs.com/") {
+			t.Fatalf("tenant %s: %d %q", path, rec.Code, rec.Header().Get("Location"))
 		}
 	}
-	req := httptest.NewRequest("GET", "/", nil)
-	req.Host = "ghost-diner.zillbill.com"
-	rec = httptest.NewRecorder()
-	h2.ServeHTTP(rec, req)
-	if rec.Code != 404 {
-		t.Fatalf("ghost tenant want 404 got %d", rec.Code)
+	req3 := httptest.NewRequest("GET", "/", nil)
+	req3.Host = "ghost-diner.zillbill.com"
+	rec3 := httptest.NewRecorder()
+	h2.ServeHTTP(rec3, req3)
+	if rec3.Code != 404 {
+		t.Fatalf("ghost tenant want 404 got %d", rec3.Code)
 	}
 }
