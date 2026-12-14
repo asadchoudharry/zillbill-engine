@@ -245,6 +245,7 @@ type Store struct {
 	Sessions     map[string]*StoredSession `json:"sessions,omitempty"`
 	AuthTokens   map[string]*AuthToken     `json:"auth_tokens,omitempty"`
 	AuthAudit    []AuthAuditEvent          `json:"auth_audit,omitempty"`
+	PlanChanges  map[string]*PlanChangeRequest `json:"plan_changes,omitempty"`
 }
 
 func NewStore(path string) (*Store, error) {

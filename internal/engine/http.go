@@ -171,6 +171,7 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	mux.HandleFunc("GET /api/v1/auth/me", auth.handleMe)
 	mux.HandleFunc("POST /api/v1/auth/logout", auth.handleLogout)
 	registerOnboardingRoutes(mux, s, auth)
+	registerCustomerRoutes(mux, s, auth)
 	// Tenant access gate for subdomain routing (ZB-4): allowed only while
 	// the tenant is provisioned and its subscription is in period.
 	mux.HandleFunc("GET /api/v1/tenant/{slug}/access", func(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +249,7 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	}))
 	mux.HandleFunc("GET /api/v1/admin/auth-audit", admin(auth.handleAuthAudit))
 	registerAdminRoutes(mux, s, admin)
+	registerPlanReviewRoutes(mux, s, admin)
 	mux.HandleFunc("POST /api/v1/admin/invoices/{id}/mark-paid", admin(func(w http.ResponseWriter, r *http.Request) {
 		inv, err := s.MarkInvoicePaid(r.PathValue("id"), time.Now().UTC())
 		if err != nil {
