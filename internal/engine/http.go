@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -75,6 +76,72 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 			return
 		}
 		writeJSON(w, 201, map[string]string{"id": created.ID, "status": created.Status})
+	}))
+	// Website lead webhook (owner website server.ts LEAD_WEBHOOK_URL):
+	// Bearer-token authenticated, maps the website inquiry payload onto a
+	// stored DemoRequest. Token unset = endpoint disabled (503), wrong
+	// token = 401. 201 only when the lead is really stored.
+	mux.HandleFunc("POST /api/v1/lead-webhook", rateLimited(demoRL, func(w http.ResponseWriter, r *http.Request) {
+		if cfg.LeadWebhookToken == "" {
+			writeJSON(w, 503, map[string]string{"error": "lead webhook not configured"})
+			return
+		}
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(cfg.LeadWebhookToken)) != 1 {
+			writeJSON(w, 401, map[string]string{"error": "unauthorized"})
+			return
+		}
+		var in struct {
+			ReferenceID     string   `json:"referenceId"`
+			InquiryType     string   `json:"inquiryType"`
+			FullName        string   `json:"fullName"`
+			WorkEmail       string   `json:"workEmail"`
+			Phone           string   `json:"phone"`
+			BusinessName    string   `json:"businessName"`
+			CityCountry     string   `json:"cityCountry"`
+			BusinessType    string   `json:"businessType"`
+			BranchCount     string   `json:"branchCount"`
+			SelectedPlan    string   `json:"selectedPlan"`
+			SelectedModules []string `json:"selectedModules"`
+			Message         string   `json:"message"`
+			SourcePath      string   `json:"sourcePath"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err := dec.Decode(&in); err != nil {
+			writeJSON(w, 400, map[string]string{"error": "invalid json"})
+			return
+		}
+		locations := 1
+		if parts := strings.FieldsFunc(in.BranchCount, func(c rune) bool { return c < '0' || c > '9' }); len(parts) > 0 {
+			if n, err := strconv.Atoi(parts[0]); err == nil && n > 0 {
+				locations = n
+			}
+		}
+		phone := strings.TrimSpace(in.Phone)
+		if phone == "" {
+			phone = "not provided"
+		}
+		msg := strings.TrimSpace(strings.Join([]string{
+			"Website inquiry " + in.ReferenceID + " (" + in.InquiryType + ")",
+			"Plan: " + in.SelectedPlan,
+			"Modules: " + strings.Join(in.SelectedModules, ", "),
+			"Source: " + in.SourcePath,
+			in.Message,
+		}, "\n"))
+		created, err := s.CreateDemoRequest(DemoRequest{
+			FullName: in.FullName, BusinessEmail: in.WorkEmail, Phone: phone,
+			RestaurantName: in.BusinessName, BusinessType: in.BusinessType,
+			Locations: locations, Country: in.CityCountry, Message: msg,
+		}, time.Now().UTC())
+		if err != nil {
+			if errors.Is(err, ErrInvalidDemoRequest) {
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+			} else {
+				writeJSON(w, 500, map[string]string{"error": "could not store lead"})
+			}
+			return
+		}
+		writeJSON(w, 201, map[string]string{"id": created.ID, "status": created.Status, "referenceId": in.ReferenceID})
 	}))
 	// Engine password login is gone too: Keycloak is the only login.
 	mux.HandleFunc("POST /api/v1/login", func(w http.ResponseWriter, r *http.Request) {

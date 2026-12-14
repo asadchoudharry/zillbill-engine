@@ -51,6 +51,9 @@ type OIDCConfig struct {
 	SignupRateLimit int
 	DemoRateLimit   int
 	LoginRateLimit  int
+	// LeadWebhookToken authenticates the public website lead webhook
+	// (LEAD_WEBHOOK_AUTH_TOKEN on the website server). Empty = endpoint off.
+	LeadWebhookToken string
 }
 
 func OIDCConfigFromEnv() OIDCConfig {
@@ -66,7 +69,8 @@ func OIDCConfigFromEnv() OIDCConfig {
 		AllowHeaderAdmin: os.Getenv("ZILLBILL_ALLOW_HEADER_ADMIN") == "1",
 		// Internal deployments may fetch JWKS over loopback while the
 		// issuer claim stays the public URL (ZB-2: realm not yet public).
-		JWKSURL: os.Getenv("ZILLBILL_OIDC_JWKS_URL"),
+		JWKSURL:          os.Getenv("ZILLBILL_OIDC_JWKS_URL"),
+		LeadWebhookToken: os.Getenv("ZILLBILL_LEAD_WEBHOOK_TOKEN"),
 	}
 }
 
