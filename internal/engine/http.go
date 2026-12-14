@@ -24,6 +24,11 @@ func Handler(s *Store) http.Handler {
 }
 
 func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
+	return handlerWithAuth(s, cfg, nil)
+}
+
+// handlerWithAuth lets tests inject an auth service with live sessions.
+func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handler {
 	verifier := newOIDCVerifier(cfg)
 	limit := func(v, def int) int {
 		if v == 0 {
@@ -34,7 +39,10 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 	_ = newRateLimiter(limit(cfg.SignupRateLimit, 10), time.Hour) // signup endpoint gone; limiter kept for config compat
 	demoRL := newRateLimiter(limit(cfg.DemoRateLimit, 10), time.Hour)
 	loginRL := newRateLimiter(limit(cfg.LoginRateLimit, 30), 10*time.Minute)
-	auth := newAuthService(cfg, verifier)
+	auth := injected
+	if auth == nil {
+		auth = newAuthService(cfg, verifier)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"status": "ok", "service": "zillbill-engine"})
@@ -165,17 +173,27 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 		writeJSON(w, 200, map[string]any{"slug": r.PathValue("slug"), "allowed": allowed,
 			"tenant_status": tenantStatus, "subscription_status": subStatus})
 	})
-	// Super admin only. With an OIDC issuer configured, a Keycloak JWT
-	// (Bearer) whose email claim is the master admin is required; the
-	// X-Admin-Email header is honoured only in dev/header mode (oidc.go).
+	// Super admin only. Accepted credentials, in order: the BFF session
+	// cookie of a master-admin login (the /admin panel), a Keycloak JWT
+	// (Bearer) whose email claim is the master admin, and — dev/header
+	// mode only — the X-Admin-Email header (oidc.go). A logged-in
+	// non-master session is a clean 403; no credentials is a 401.
 	admin := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
+			if sess := auth.sessionFromRequest(r); sess != nil {
+				if !sess.MasterAdmin {
+					writeJSON(w, 403, map[string]string{"error": "master admin only"})
+					return
+				}
+				next(w, r)
+				return
+			}
 			if cfg.Issuer != "" {
-				auth := r.Header.Get("Authorization")
-				token, ok := strings.CutPrefix(auth, "Bearer ")
+				authz := r.Header.Get("Authorization")
+				token, ok := strings.CutPrefix(authz, "Bearer ")
 				if !ok || token == "" {
 					if !(cfg.AllowHeaderAdmin && IsMasterAdmin(r.Header.Get("X-Admin-Email"))) {
-						writeJSON(w, 401, map[string]string{"error": "bearer token required"})
+						writeJSON(w, 401, map[string]string{"error": "login required"})
 						return
 					}
 				} else {
@@ -219,6 +237,7 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/billing/run", admin(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.RunBilling(time.Now().UTC()))
 	}))
+	registerAdminRoutes(mux, s, admin)
 	mux.HandleFunc("POST /api/v1/admin/invoices/{id}/mark-paid", admin(func(w http.ResponseWriter, r *http.Request) {
 		inv, err := s.MarkInvoicePaid(r.PathValue("id"), time.Now().UTC())
 		if err != nil {

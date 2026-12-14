@@ -25,7 +25,9 @@ var ReservedSlugs = map[string]bool{
 	"mail": true, "smtp": true, "imap": true, "pop": true, "ftp": true,
 	"cdn": true, "static": true, "assets": true, "status": true,
 	"demo": true, "test": true, "staging": true, "stage": true,
-	"dev": true, "internal": true, "zillbill": true, "rektrs": true,
+	"dev": true, "internal": true, "zillbill": true,
+	// "rektrs" is deliberately NOT reserved: owner order 2026-12-14
+	// provisions the demo tenant at rektrs.zillbill.com.
 	"pos": true, "kds": true, "kitchen": true, "pay": true,
 	"connect": true, "insights": true, "platform": true, "portal": true,
 	"console": true, "dashboard": true, "onboarding": true, "signup": true,
