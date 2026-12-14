@@ -29,17 +29,93 @@ api.zillbill.com {
 	reverse_proxy 127.0.0.1:18100
 }
 
-# Tenant workspaces: <slug>.zillbill.com -> engine host resolution.
-# Unknown/reserved slugs 404 in the engine and never get a certificate
-# (ask gate). Exact hosts above take precedence over this wildcard.
+# Tenant workspaces: <slug>.zillbill.com. Owner ruling 2026-12-14:
+# the restaurant system stays the existing production POS (same repo,
+# same frontend/API), but the customer always stays on zillbill.com —
+# the POS surfaces are served on the tenant address by host routing,
+# never a redirect to pos.rektrs.com. Zill Bill settings (launcher,
+# tenant resolve/PIN) stay with the engine; everything else is the
+# existing system. Unknown slugs never get a certificate (ask gate);
+# suspended/expired tenants are stopped by the engine forward_auth gate.
 *.zillbill.com {
-	tls {
-		on_demand
-	}
-	encode zstd gzip
-	header {
-		X-Content-Type-Options nosniff
-		Referrer-Policy strict-origin-when-cross-origin
-	}
-	reverse_proxy 127.0.0.1:18100
+\ttls {
+\t\ton_demand
+\t}
+\tencode zstd gzip
+\theader {
+\t\tX-Content-Type-Options nosniff
+\t\tReferrer-Policy strict-origin-when-cross-origin
+\t}
+\troot * /srv/rektrs-restaurant-production
+
+\t# SPA index kabhi cache na ho, hashed assets immutable (pos block jaisa).
+\t@spa not path */assets/*
+\theader @spa Cache-Control "no-cache, must-revalidate"
+\t@assets path */assets/*
+\theader @assets Cache-Control "public, max-age=31536000, immutable"
+
+\troute {
+\t\t# Zill Bill engine tenant endpoints (resolve, staff PIN).
+\t\t@engineApi path /api/v1/tenant /api/v1/tenant/*
+\t\thandle @engineApi {
+\t\t\treverse_proxy 127.0.0.1:18100
+\t\t}
+
+\t\t# Existing restaurant system API (relative /api/v1 in the bundle).
+\t\t@posApi path /api/* /auth/*
+\t\thandle @posApi {
+\t\t\tforward_auth 127.0.0.1:18100 {
+\t\t\t\turi /internal/tenant-gate?domain={host}
+\t\t\t}
+\t\t\treverse_proxy 127.0.0.1:18092
+\t\t}
+
+\t\t@bridge path /bridge/*
+\t\thandle @bridge {
+\t\t\tforward_auth 127.0.0.1:18100 {
+\t\t\t\turi /internal/tenant-gate?domain={host}
+\t\t\t}
+\t\t\treverse_proxy 127.0.0.1:18089
+\t\t}
+
+\t\thandle_path /media/* {
+\t\t\troot * /srv/rektrs-media
+\t\t\tfile_server
+\t\t}
+
+\t\t# Existing POS/KDS/admin frontends, served on the tenant host.
+\t\t@pos path /pos /pos/*
+\t\thandle @pos {
+\t\t\tforward_auth 127.0.0.1:18100 {
+\t\t\t\turi /internal/tenant-gate?domain={host}
+\t\t\t}
+\t\t\ttry_files {path} /pos/index.html
+\t\t\tfile_server
+\t\t}
+
+\t\t@kds path /kds /kds/*
+\t\thandle @kds {
+\t\t\tforward_auth 127.0.0.1:18100 {
+\t\t\t\turi /internal/tenant-gate?domain={host}
+\t\t\t}
+\t\t\ttry_files {path} /kds/index.html
+\t\t\tfile_server
+\t\t}
+
+\t\t@admin path /admin /admin/*
+\t\thandle @admin {
+\t\t\tforward_auth 127.0.0.1:18100 {
+\t\t\t\turi /internal/tenant-gate?domain={host}
+\t\t\t}
+\t\t\ttry_files {path} /admin/index.html
+\t\t\tfile_server
+\t\t}
+
+\t\t# Launcher root + role entry paths (/kitchen, /waiter, /pay,
+\t\t# /owner redirect same-host inside the engine).
+\t\thandle {
+\t\t\treverse_proxy 127.0.0.1:18100
+\t\t}
+\t}
 }
+
