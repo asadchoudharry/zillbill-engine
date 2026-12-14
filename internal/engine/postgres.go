@@ -133,6 +133,23 @@ CREATE TABLE IF NOT EXISTS auth_audit (
 	created_at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS auth_audit_created_idx ON auth_audit(created_at DESC);
+CREATE TABLE IF NOT EXISTS customer_plan_changes (
+	id TEXT PRIMARY KEY,
+	account_id TEXT NOT NULL REFERENCES accounts(id),
+	from_plan TEXT NOT NULL,
+	to_plan TEXT NOT NULL,
+	quoted_monthly_paisa BIGINT NOT NULL,
+	status TEXT NOT NULL CHECK(status IN ('pending','withdrawn','declined')),
+	created_at TIMESTAMPTZ NOT NULL,
+	resolved_at TIMESTAMPTZ,
+	resolution TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS customer_plan_changes_pending_idx
+	ON customer_plan_changes(account_id) WHERE status='pending';
+CREATE INDEX IF NOT EXISTS customer_plan_changes_created_idx
+	ON customer_plan_changes(created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS customer_invoices_history_idx
+	ON invoices(account_id,created_at DESC,id DESC);
 `
 
 // NewPostgresStore connects, pings and applies idempotent migrations.

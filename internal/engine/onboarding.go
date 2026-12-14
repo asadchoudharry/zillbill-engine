@@ -88,10 +88,13 @@ func (s *Store) workspaceByEmailPG(email string) *Workspace {
 		ws.Subscription = sub
 	}
 	ten := &Tenant{}
+	var menuJSON []byte
 	if err := s.pg.QueryRow(ctx,
-		`SELECT id,account_id,slug,status,branch_name,tables_count FROM tenants WHERE account_id=$1 ORDER BY created_at DESC LIMIT 1`, acc.ID).
-		Scan(&ten.ID, &ten.AccountID, &ten.Slug, &ten.Status, &ten.Branch, &ten.TablesCount); err == nil {
-		ws.Tenant = ten
+		`SELECT id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash FROM tenants WHERE account_id=$1 ORDER BY created_at DESC LIMIT 1`, acc.ID).
+		Scan(&ten.ID, &ten.AccountID, &ten.Slug, &ten.Status, &ten.Branch, &ten.TablesCount, &menuJSON, &ten.StaffPINHash); err == nil {
+		if json.Unmarshal(menuJSON, &ten.MenuItems) == nil {
+			ws.Tenant = ten
+		}
 	}
 	inv := &Invoice{}
 	if err := s.pg.QueryRow(ctx,
@@ -178,14 +181,15 @@ func dashboardView(sess *session, ws *Workspace, now time.Time) map[string]any {
 		"user":          map[string]any{"email": sess.Email, "name": sess.Name, "master_admin": sess.MasterAdmin},
 		"onboarded":     ws != nil && ws.Tenant != nil,
 	}
-	if ws == nil || ws.Tenant == nil {
+	if ws == nil || ws.Tenant == nil || ws.Subscription == nil {
+		view["onboarded"] = false
 		return view
 	}
 	plan, _ := PlanByID(ws.Subscription.PlanID)
 	trialDaysLeft := 0
 	if ws.Subscription.Status == "trial" {
-		trialDaysLeft = int(time.Until(ws.Subscription.TrialEndsAt).Hours() / 24)
-		if time.Until(ws.Subscription.TrialEndsAt) > 0 && trialDaysLeft < 1 {
+		trialDaysLeft = int(ws.Subscription.TrialEndsAt.Sub(now).Hours() / 24)
+		if ws.Subscription.TrialEndsAt.After(now) && trialDaysLeft < 1 {
 			trialDaysLeft = 1
 		}
 		if trialDaysLeft < 0 {

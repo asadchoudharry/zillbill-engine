@@ -473,7 +473,7 @@ func (a *authService) checkTurnstile(w http.ResponseWriter, r *http.Request, tok
 // not a CSRF guard. Non-browser clients and same-origin app calls remain.
 func authRequestSafety(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/v1/auth/") || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/auth/") || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/customer/") {
 			w.Header().Set("Cache-Control", "no-store")
 			if r.Method == http.MethodPost {
 				origin := r.Header.Get("Origin")
