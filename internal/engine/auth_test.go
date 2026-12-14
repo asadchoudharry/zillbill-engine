@@ -119,7 +119,7 @@ func TestAuthCallbackExchange(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("callback want 200 got %d body %s", rec.Code, rec.Body)
 	}
-	setCookie := rec.Header().Get("Set-Cookie")
+	setCookie := strings.Join(rec.Header().Values("Set-Cookie"), "\n")
 	for _, want := range []string{"zillbill_session=", "HttpOnly", "Secure", "SameSite=Lax", "Path=/"} {
 		if !strings.Contains(setCookie, want) {
 			t.Fatalf("cookie missing %q in %q", want, setCookie)
@@ -133,7 +133,7 @@ func TestAuthCallbackExchange(t *testing.T) {
 	if view["authenticated"] != true || view["email"] != "owner@restaurant.example" || view["name"] != "Test Owner" {
 		t.Fatalf("bad session view %v", view)
 	}
-	cookie := strings.Split(setCookie, ";")[0]
+	cookie := "zillbill_session=" + sessionCookieValue(t, rec)
 	if rec := call("/api/v1/auth/me", nil, cookie); rec.Code != 200 {
 		t.Fatalf("me want 200 got %d", rec.Code)
 	}

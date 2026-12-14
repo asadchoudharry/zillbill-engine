@@ -25,7 +25,7 @@ func ownAuthCall(t *testing.T, h http.Handler, method, path, body, cookie string
 func sessionCookieValue(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == sessionCookieName {
+		if c.Name == sessionCookieName && c.Value != "" {
 			if !c.HttpOnly || !c.Secure || c.Domain != "zillbill.com" {
 				t.Fatalf("cookie flags wrong: %+v", c)
 			}
@@ -149,5 +149,43 @@ func TestAuthModeGates(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &mode)
 	if mode["mode"] != "own" {
 		t.Fatalf("mode want own got %v", mode)
+	}
+}
+
+// Regression 2026-12-14: owner browser carried a stale legacy host-only
+// zillbill_session cookie (app.zillbill.com, pre-domain-cookie era) ahead of
+// the valid Domain=.zillbill.com cookie. Guard read only the first cookie,
+// got 401, and bounced signed-in users to /login forever.
+func TestStaleDuplicateSessionCookieDoesNotShadowValid(t *testing.T) {
+	store, _ := NewStore("")
+	h := HandlerWithConfig(store, OIDCConfig{AuthMode: "both", LoginRateLimit: -1, SignupRateLimit: -1})
+	pw := "Str0ngPassw0rd"
+	rec := ownAuthCall(t, h, "POST", "/api/v1/auth/register",
+		`{"name":"Dup Owner","email":"dup@test.pk","phone":"0300","password":"`+pw+`"}`, "")
+	if rec.Code != 201 {
+		t.Fatalf("register want 201 got %d %s", rec.Code, rec.Body.String())
+	}
+	valid := sessionCookieValue(t, rec)
+	// Login response must expire the legacy host-only cookie too.
+	clearsHostOnly := false
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == sessionCookieName && c.Value == "" && c.Domain == "" && c.MaxAge < 0 {
+			clearsHostOnly = true
+		}
+	}
+	if !clearsHostOnly {
+		t.Fatal("login must expire legacy host-only session cookie")
+	}
+	for _, header := range []string{
+		"zillbill_session=stale-invalid; zillbill_session=" + valid,
+		"zillbill_session=" + valid + "; zillbill_session=stale-invalid",
+	} {
+		req := httptest.NewRequest("GET", "/api/v1/dashboard", nil)
+		req.Header.Set("Cookie", header)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"onboarded":false`) {
+			t.Fatalf("dashboard with duplicate cookie %q want 200 onboarded:false got %d %s", header, rec.Code, rec.Body.String())
+		}
 	}
 }

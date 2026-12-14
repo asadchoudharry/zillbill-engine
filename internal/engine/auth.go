@@ -217,11 +217,7 @@ func (a *authService) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.store.auditAuth(sess.Email, "login", "success", a.now())
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookieName, Value: id, Path: "/", Domain: "." + TenantDomain,
-		Expires: expires, MaxAge: int(ttl.Seconds()),
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
-	})
+	setSessionCookie(w, id, expires, ttl)
 	writeJSON(w, 200, a.authSessionView(sess))
 }
 
@@ -230,26 +226,58 @@ func sessionView(s *session) map[string]any {
 		"master_admin": s.MasterAdmin, "expires_at": s.ExpiresAt.UTC().Format(time.RFC3339)}
 }
 
+// setSessionCookie writes the domain-wide session cookie and first expires
+// any legacy host-only cookie of the same name. Browsers that visited
+// app.zillbill.com before the Domain=.zillbill.com cookie existed carry
+// BOTH cookies; the stale host-only one is sent first and shadowed the
+// valid session, bouncing signed-in users back to /login forever while
+// zillbill.com (which only receives the domain cookie) saw them signed in.
+func setSessionCookie(w http.ResponseWriter, id string, expires time.Time, ttl time.Duration) {
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookieName, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookieName, Value: id, Path: "/", Domain: "." + TenantDomain,
+		Expires: expires, MaxAge: int(ttl.Seconds()),
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func clearSessionCookies(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookieName, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookieName, Value: "", Path: "/", Domain: "." + TenantDomain, MaxAge: -1,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	})
+}
+
 func (a *authService) sessionFromRequest(r *http.Request) *session {
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil || c.Value == "" {
-		return nil
+	// Try EVERY cookie with the session name, not just the first: a stale
+	// legacy host-only cookie must not shadow the valid domain cookie.
+	for _, c := range r.Cookies() {
+		if c.Name != sessionCookieName || c.Value == "" {
+			continue
+		}
+		a.mu.Lock()
+		sess := a.sessions[c.Value]
+		a.mu.Unlock()
+		if sess != nil && !a.now().After(sess.ExpiresAt) && !sess.Durable {
+			return sess
+		}
+		// Durable fallback: sessions survive engine restarts (the old
+		// memory-only session was the redirect-loop cause: IdP session
+		// alive, app session forgotten after every deploy).
+		if stored := a.loadStoredSession(c.Value); stored != nil {
+			return stored
+		}
+		a.mu.Lock()
+		delete(a.sessions, c.Value)
+		a.mu.Unlock()
 	}
-	a.mu.Lock()
-	sess := a.sessions[c.Value]
-	a.mu.Unlock()
-	if sess != nil && !a.now().After(sess.ExpiresAt) && !sess.Durable {
-		return sess
-	}
-	// Durable fallback: sessions survive engine restarts (the old
-	// memory-only session was the redirect-loop cause: IdP session
-	// alive, app session forgotten after every deploy).
-	if stored := a.loadStoredSession(c.Value); stored != nil {
-		return stored
-	}
-	a.mu.Lock()
-	delete(a.sessions, c.Value)
-	a.mu.Unlock()
 	return nil
 }
 
@@ -264,7 +292,10 @@ func (a *authService) handleMe(w http.ResponseWriter, r *http.Request) {
 
 func (a *authService) handleLogout(w http.ResponseWriter, r *http.Request) {
 	sess := a.sessionFromRequest(r)
-	if c, err := r.Cookie(sessionCookieName); err == nil {
+	for _, c := range r.Cookies() {
+		if c.Name != sessionCookieName || c.Value == "" {
+			continue
+		}
 		if err := a.deleteStoredSession(c.Value); err != nil {
 			writeJSON(w, 503, map[string]string{"error": "Could not log out. Please retry."})
 			return
@@ -276,10 +307,7 @@ func (a *authService) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if sess != nil {
 		a.store.auditAuth(sess.Email, "logout", "success", a.now())
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookieName, Value: "", Path: "/", Domain: "." + TenantDomain, MaxAge: -1,
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
-	})
+	clearSessionCookies(w)
 	writeJSON(w, 200, map[string]any{"authenticated": false})
 }
 

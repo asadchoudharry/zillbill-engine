@@ -289,11 +289,7 @@ func (a *authService) createSession(w http.ResponseWriter, email, name string, t
 	if err := a.persistSession(id, sess); err != nil {
 		return nil, err
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookieName, Value: id, Path: "/", Domain: "." + TenantDomain,
-		Expires: expires, MaxAge: int(ttl.Seconds()),
-		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
-	})
+	setSessionCookie(w, id, expires, ttl)
 	return sess, nil
 }
 
