@@ -14,56 +14,49 @@ func zb5Handler(s *Store) http.Handler {
 	return HandlerWithConfig(s, OIDCConfig{AllowHeaderAdmin: true, SignupRateLimit: -1, DemoRateLimit: -1, LoginRateLimit: -1})
 }
 
-// Onboarding wizard details are saved with the tenant; the staff PIN is
-// stored only as a hash and never appears in any API response.
+// Onboarding details are saved with the tenant; the staff PIN is stored
+// only as a hash and never appears in any API response. Identity comes
+// from the Keycloak session email (single flow).
 func TestOnboardingSavedAndPINHashed(t *testing.T) {
 	s, err := NewStore("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := zb5Handler(s)
-	body := `{"email":"owner@zb5.example.com","password":"password123","restaurant_name":"ZB5 Diner","sendqon_addon":true,
-		"onboarding":{"owner_name":"Test Owner","branch_name":"Gulberg Branch","tables_count":14,
-		"menu_items":[{"name":"Chicken Karahi","price_paisa":245000},{"name":"Naan","price_paisa":6000},{"name":"  "}],
-		"staff_pin":"1234"}}`
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/signup", bytes.NewBufferString(body)))
-	if rec.Code != 201 {
-		t.Fatalf("signup %d %s", rec.Code, rec.Body.String())
+	ws, existed, err := s.Onboard("owner@zb5.example.com", "Test Owner", "ZB5 Diner", "growth", true, Onboarding{
+		OwnerName: "Test Owner", BranchName: "Gulberg Branch", TablesCount: 14,
+		MenuItems: []MenuItem{{Name: "Chicken Karahi", PricePaisa: 245000}, {Name: "Naan", PricePaisa: 6000}, {Name: "  "}},
+		StaffPIN:  "1234",
+	}, time.Now().UTC())
+	if err != nil || existed {
+		t.Fatalf("onboard err=%v existed=%v", err, existed)
 	}
-	if strings.Contains(rec.Body.String(), "1234") && !strings.Contains(rec.Body.String(), "245000") {
-		t.Fatalf("staff PIN leaked in response: %s", rec.Body.String())
+	view := dashboardView(&session{Email: "owner@zb5.example.com", Name: "Test Owner"}, ws, time.Now().UTC())
+	raw, _ := json.Marshal(view)
+	if strings.Contains(string(raw), "staff_pin_hash") || strings.Contains(string(raw), "pbkdf2") {
+		t.Fatalf("hash leaked in dashboard view: %s", raw)
 	}
-	var out struct {
-		Account struct {
-			OwnerName string `json:"owner_name"`
-		} `json:"account"`
-		Tenant TenantView `json:"tenant"`
+	ten := ws.Tenant.Public()
+	if ws.Account.OwnerName != "Test Owner" || ten.Branch != "Gulberg Branch" ||
+		ten.TablesCount != 14 || len(ten.MenuItems) != 2 || !ten.StaffPINSet {
+		t.Fatalf("onboarding not saved: %+v", ten)
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatal(err)
-	}
-	if out.Account.OwnerName != "Test Owner" || out.Tenant.Branch != "Gulberg Branch" ||
-		out.Tenant.TablesCount != 14 || len(out.Tenant.MenuItems) != 2 || !out.Tenant.StaffPINSet {
-		t.Fatalf("onboarding not saved in response: %+v", out)
-	}
-	for _, ten := range s.Tenants {
-		if ten.StaffPINHash == "" || ten.StaffPINHash == "1234" || !strings.HasPrefix(ten.StaffPINHash, "pbkdf2-sha256$") {
-			t.Fatalf("staff PIN not hashed at rest: %q", ten.StaffPINHash)
+	for _, t2 := range s.Tenants {
+		if t2.StaffPINHash == "" || t2.StaffPINHash == "1234" || !strings.HasPrefix(t2.StaffPINHash, "pbkdf2-sha256$") {
+			t.Fatalf("staff PIN not hashed at rest: %q", t2.StaffPINHash)
 		}
-		if ok, _ := verifyPassword(ten.StaffPINHash, "1234"); !ok {
+		if ok, _ := verifyPassword(t2.StaffPINHash, "1234"); !ok {
 			t.Fatal("staff PIN hash does not verify")
 		}
 	}
+	// Duplicate onboarding returns the existing workspace, never a second tenant.
+	ws2, existed, err := s.Onboard("owner@zb5.example.com", "Test Owner", "Another Name", "pro", false, Onboarding{}, time.Now().UTC())
+	if err != nil || !existed || ws2.Tenant.Slug != ws.Tenant.Slug || len(s.Tenants) != 1 {
+		t.Fatalf("duplicate onboarding: existed=%v err=%v tenants=%d", existed, err, len(s.Tenants))
+	}
 	// Bad PIN / tables rejected, nothing stored.
-	for _, bad := range []string{
-		`{"email":"a@b.example.com","password":"password123","restaurant_name":"X","onboarding":{"staff_pin":"12"}}`,
-		`{"email":"a@b.example.com","password":"password123","restaurant_name":"X","onboarding":{"tables_count":9999}}`,
-	} {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/signup", bytes.NewBufferString(bad)))
-		if rec.Code != 400 {
-			t.Fatalf("invalid onboarding accepted: %d %s", rec.Code, rec.Body.String())
+	for _, ob := range []Onboarding{{StaffPIN: "12"}, {TablesCount: 9999}} {
+		if _, _, err := s.Onboard("a@b.example.com", "A", "X", "growth", false, ob, time.Now().UTC()); err == nil {
+			t.Fatal("invalid onboarding accepted")
 		}
 	}
 	if len(s.Accounts) != 1 {

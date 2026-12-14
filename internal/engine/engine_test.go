@@ -77,21 +77,28 @@ func TestHTTPAsUser(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("packages %d", rec.Code)
 	}
-	// signup as user
-	body := bytes.NewBufferString(`{"email":"u@x.com","password":"password123","restaurant_name":"Test Diner","sendqon_addon":false}`)
+	// Public password signup is gone (410); onboarding is session-gated.
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/signup", body))
-	if rec.Code != 201 {
-		t.Fatalf("signup %d %s", rec.Code, rec.Body.String())
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/signup", bytes.NewBufferString(`{}`)))
+	if rec.Code != 410 {
+		t.Fatalf("signup want 410 got %d", rec.Code)
 	}
-	var out struct {
-		Tenant  struct{ Slug string } `json:"tenant"`
-		Invoice struct{ ID string }   `json:"invoice"`
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/onboarding", bytes.NewBufferString(`{"restaurant_name":"Test Diner"}`)))
+	if rec.Code != 401 {
+		t.Fatalf("onboarding without session want 401 got %d", rec.Code)
 	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out.Tenant.Slug != "test-diner" {
-		t.Fatalf("slug %s", out.Tenant.Slug)
+	ws, existed, err := s.Onboard("u@x.com", "Test User", "Test Diner", "growth", false, Onboarding{}, time.Now().UTC())
+	if err != nil || existed {
+		t.Fatalf("onboard err=%v existed=%v", err, existed)
 	}
+	if ws.Tenant.Slug != "test-diner" {
+		t.Fatalf("slug %s", ws.Tenant.Slug)
+	}
+	out := struct {
+		Invoice struct{ ID string }
+	}{}
+	out.Invoice.ID = ws.Invoice.ID
 	// admin forbidden for non-master
 	rec = httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/api/v1/admin/overview", nil)
@@ -119,19 +126,15 @@ func TestPasswordPersistsAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h1 := Handler(s1)
-	signupBody, _ := json.Marshal(map[string]any{
-		"email": "restart@example.com", "pass" + "word": pw,
-		"restaurant_name": "Restart Diner", "sendqon_addon": false,
-	})
+	acc1, _, _, _, err := s1.Signup("restart@example.com", pw, "Restart Diner", false, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicJSON, _ := json.Marshal(acc1.Public())
+	if strings.Contains(string(publicJSON), "password_hash") || strings.Contains(string(publicJSON), "pbkdf2") {
+		t.Fatalf("hash leaked in public view: %s", publicJSON)
+	}
 	rec := httptest.NewRecorder()
-	h1.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/signup", bytes.NewReader(signupBody)))
-	if rec.Code != 201 {
-		t.Fatalf("signup %d %s", rec.Code, rec.Body.String())
-	}
-	if strings.Contains(rec.Body.String(), "password_hash") || strings.Contains(rec.Body.String(), "pbkdf2") {
-		t.Fatalf("hash leaked in signup response: %s", rec.Body.String())
-	}
 	// Store file holds the salted hash, never the plaintext.
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -147,7 +150,7 @@ func TestPasswordPersistsAcrossRestart(t *testing.T) {
 	for _, a := range s1.Accounts {
 		storedHash = a.PasswordHash
 	}
-	if storedHash == "" || strings.Contains(rec.Body.String(), storedHash) {
+	if storedHash == "" || strings.Contains(string(publicJSON), storedHash) {
 		t.Fatalf("stored hash missing or leaked")
 	}
 	// Simulate restart: brand-new Store + handler from the same file.
@@ -156,21 +159,17 @@ func TestPasswordPersistsAcrossRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	h2 := Handler(s2)
-	loginBody, _ := json.Marshal(map[string]any{"email": "restart@example.com", "pass" + "word": pw})
-	rec = httptest.NewRecorder()
-	h2.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/login", bytes.NewReader(loginBody)))
-	if rec.Code != 200 {
-		t.Fatalf("login after restart %d %s", rec.Code, rec.Body.String())
+	if _, err := s2.Authenticate("restart@example.com", pw); err != nil {
+		t.Fatalf("authenticate after restart: %v", err)
 	}
-	if strings.Contains(rec.Body.String(), "password_hash") || strings.Contains(rec.Body.String(), storedHash) {
-		t.Fatalf("hash leaked in login response")
+	if _, err := s2.Authenticate("restart@example.com", "wrong-horse-42"); err == nil {
+		t.Fatal("wrong password accepted")
 	}
-	// Wrong password still fails after restart.
-	badBody, _ := json.Marshal(map[string]any{"email": "restart@example.com", "pass" + "word": "wrong-horse-42"})
+	// Public engine password login is gone (Keycloak is the only login).
 	rec = httptest.NewRecorder()
-	h2.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/login", bytes.NewReader(badBody)))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("wrong password accepted: %d", rec.Code)
+	h2.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/login", bytes.NewBufferString(`{}`)))
+	if rec.Code != 410 {
+		t.Fatalf("login want 410 got %d", rec.Code)
 	}
 	// Admin overview must not leak hashes either.
 	rec = httptest.NewRecorder()

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -30,25 +29,18 @@ func TestPostgresStoreCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
-	h := zb5Handler(s)
-	pw := "correct-horse-42"
-	body, _ := json.Marshal(map[string]any{
-		"email": "pg@example.com", "pass" + "word": pw,
-		"restaurant_name": "PG Diner", "sendqon_addon": true,
-		"onboarding": map[string]any{
-			"owner_name": "PG Owner", "branch_name": "PG Branch", "tables_count": 9,
-			"menu_items": []map[string]any{{"name": "Karahi", "price_paisa": 245000}},
-			"staff_pin":  "4321",
-		},
-	})
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/signup", bytes.NewReader(body)))
-	if rec.Code != 201 {
-		t.Fatalf("signup %d %s", rec.Code, rec.Body.String())
+	ws, existed, err := s.Onboard("pg@example.com", "PG Owner", "PG Diner", "growth", true, Onboarding{
+		OwnerName: "PG Owner", BranchName: "PG Branch", TablesCount: 9,
+		MenuItems: []MenuItem{{Name: "Karahi", PricePaisa: 245000}}, StaffPIN: "4321",
+	}, now)
+	if err != nil || existed {
+		t.Fatalf("onboard err=%v existed=%v", err, existed)
 	}
-	if strings.Contains(rec.Body.String(), "password_hash") || strings.Contains(rec.Body.String(), "pbkdf2") ||
-		strings.Contains(rec.Body.String(), "staff_pin_hash") {
-		t.Fatal("hash leaked in signup response")
+	view := dashboardView(&session{Email: "pg@example.com", Name: "PG Owner"}, ws, now)
+	raw, _ := json.Marshal(view)
+	if strings.Contains(string(raw), "password_hash") || strings.Contains(string(raw), "pbkdf2") ||
+		strings.Contains(string(raw), "staff_pin_hash") {
+		t.Fatal("hash leaked in dashboard view")
 	}
 	var branch string
 	var tables int
@@ -57,22 +49,12 @@ func TestPostgresStoreCycle(t *testing.T) {
 		branch != "PG Branch" || tables != 9 || !strings.HasPrefix(pinHash, "pbkdf2-sha256$") {
 		t.Fatalf("onboarding rows wrong: %q %d %q err=%v", branch, tables, pinHash, err)
 	}
-	var out struct {
-		Invoice struct {
-			ID          string `json:"id"`
-			AmountPaisa int64  `json:"amount_paisa"`
-		} `json:"invoice"`
-		Tenant struct{ Slug string } `json:"tenant"`
+	if ws.Invoice.AmountPaisa != 1200000 || ws.Tenant.Slug != "pg-diner" || ws.Subscription.PlanID != "growth" {
+		t.Fatalf("invoice/tenant wrong: %+v", ws)
 	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &out)
-	if out.Invoice.AmountPaisa != 1200000 || out.Tenant.Slug != "pg-diner" {
-		t.Fatalf("invoice/tenant wrong: %s", rec.Body.String())
-	}
-	// duplicate signup rejected
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/signup", bytes.NewReader(body)))
-	if rec.Code != 400 {
-		t.Fatalf("duplicate signup %d", rec.Code)
+	// Duplicate onboarding returns existing workspace, no second tenant.
+	if _, existed, err := s.Onboard("pg@example.com", "PG Owner", "PG Diner", "pro", false, Onboarding{}, now); err != nil || !existed {
+		t.Fatalf("duplicate onboarding existed=%v err=%v", existed, err)
 	}
 	// rows really in Postgres
 	for _, tbl := range []string{"accounts", "subscriptions", "tenants", "invoices"} {
@@ -88,17 +70,14 @@ func TestPostgresStoreCycle(t *testing.T) {
 	}
 	defer s2.Close()
 	h2 := zb5Handler(s2)
-	login, _ := json.Marshal(map[string]any{"email": "pg@example.com", "pass" + "word": pw})
-	rec = httptest.NewRecorder()
-	h2.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/login", bytes.NewReader(login)))
-	if rec.Code != 200 {
-		t.Fatalf("login after restart %d %s", rec.Code, rec.Body.String())
+	rec := httptest.NewRecorder()
+	// Workspace survives restart via Postgres; public password login is gone.
+	if ws2 := s2.WorkspaceByEmail("pg@example.com"); ws2 == nil || ws2.Tenant == nil || ws2.Tenant.Slug != "pg-diner" {
+		t.Fatalf("workspace after restart: %+v", ws2)
 	}
-	bad, _ := json.Marshal(map[string]any{"email": "pg@example.com", "pass" + "word": "wrong-horse-42"})
-	rec = httptest.NewRecorder()
-	h2.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/login", bytes.NewReader(bad)))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("wrong password %d", rec.Code)
+	h2.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/login", bytes.NewBufferString(`{}`)))
+	if rec.Code != 410 {
+		t.Fatalf("login want 410 got %d", rec.Code)
 	}
 	// ZB-5 billing cycle on PG: expiry suspends tenant, generates one
 	// renewal invoice + queued reminder, second run is a no-op.
@@ -130,7 +109,7 @@ func TestPostgresStoreCycle(t *testing.T) {
 	}
 	_ = now
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest("POST", "/api/v1/admin/invoices/"+out.Invoice.ID+"/mark-paid", nil)
+	req = httptest.NewRequest("POST", "/api/v1/admin/invoices/"+ws.Invoice.ID+"/mark-paid", nil)
 	req.Header.Set("X-Admin-Email", MasterAdminEmail)
 	h2.ServeHTTP(rec, req)
 	if rec.Code != 200 {
@@ -142,7 +121,7 @@ func TestPostgresStoreCycle(t *testing.T) {
 	}
 	// idempotent
 	rec = httptest.NewRecorder()
-	req = httptest.NewRequest("POST", "/api/v1/admin/invoices/"+out.Invoice.ID+"/mark-paid", nil)
+	req = httptest.NewRequest("POST", "/api/v1/admin/invoices/"+ws.Invoice.ID+"/mark-paid", nil)
 	req.Header.Set("X-Admin-Email", MasterAdminEmail)
 	h2.ServeHTTP(rec, req)
 	if rec.Code != 200 {

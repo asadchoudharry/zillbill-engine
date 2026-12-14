@@ -71,22 +71,40 @@ func TestPackagesAPIListsThreePlans(t *testing.T) {
 			t.Fatalf("plan %s=%d want %d", p.ID, p.MonthlyPaisa, want[p.ID])
 		}
 	}
-	// Signup over HTTP with a chosen plan carries that plan's amount.
+	// Public password signup is gone; onboarding without a session is 401.
 	rec = httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/api/v1/signup", strings.NewReader(
-		`{"email":"pro@example.com","password":"password123","restaurant_name":"Pro Diner","plan":"pro","sendqon_addon":true}`))
-	h.ServeHTTP(rec, req)
-	if rec.Code != 201 {
-		t.Fatalf("signup %d %s", rec.Code, rec.Body.String())
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/signup", strings.NewReader(
+		`{"email":"pro@example.com","password":"password123","restaurant_name":"Pro Diner","plan":"pro"}`)))
+	if rec.Code != 410 {
+		t.Fatalf("signup want 410 got %d %s", rec.Code, rec.Body.String())
 	}
-	var signup struct {
-		Subscription Subscription `json:"subscription"`
-		Invoice      Invoice      `json:"invoice"`
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/onboarding", strings.NewReader(
+		`{"restaurant_name":"Pro Diner","plan":"pro"}`)))
+	if rec.Code != 401 {
+		t.Fatalf("onboarding without session want 401 got %d", rec.Code)
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &signup); err != nil {
+	// Tenant launcher + surface entry pages on the tenant host.
+	st2, _ := NewStore("")
+	ws, _, err := st2.Onboard("chef@example.com", "Chef", "Launcher Diner", "growth", false, Onboarding{}, time.Now().UTC())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if signup.Subscription.PlanID != "pro" || signup.Invoice.AmountPaisa != 2400000 {
-		t.Fatalf("signup plan wrong: %+v invoice %+v", signup.Subscription, signup.Invoice)
+	h2 := Handler(st2)
+	for _, path := range []string{"/", "/pos", "/kitchen", "/waiter", "/pay", "/owner"} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Host = ws.Tenant.Slug + ".zillbill.com"
+		rec := httptest.NewRecorder()
+		h2.ServeHTTP(rec, req)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Launcher Diner") {
+			t.Fatalf("tenant %s: %d %s", path, rec.Code, rec.Body.String()[:120])
+		}
+	}
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Host = "ghost-diner.zillbill.com"
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, req)
+	if rec.Code != 404 {
+		t.Fatalf("ghost tenant want 404 got %d", rec.Code)
 	}
 }

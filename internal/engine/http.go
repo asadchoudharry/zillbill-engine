@@ -30,7 +30,7 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 		}
 		return v
 	}
-	signupRL := newRateLimiter(limit(cfg.SignupRateLimit, 10), time.Hour)
+	_ = newRateLimiter(limit(cfg.SignupRateLimit, 10), time.Hour) // signup endpoint gone; limiter kept for config compat
 	demoRL := newRateLimiter(limit(cfg.DemoRateLimit, 10), time.Hour)
 	loginRL := newRateLimiter(limit(cfg.LoginRateLimit, 30), 10*time.Minute)
 	auth := newAuthService(cfg, verifier)
@@ -48,31 +48,12 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 			"integrations": []map[string]any{{"name": "Sendqon", "description": "SMS and WhatsApp customer messaging through your own Sendqon account", "website": "https://sendqon.rektrs.com"}},
 		})
 	})
-	mux.HandleFunc("POST /api/v1/signup", rateLimited(signupRL, func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Email      string     `json:"email"`
-			Password   string     `json:"password"`
-			Restaurant string     `json:"restaurant_name"`
-			Plan       string     `json:"plan"`
-			PlanID     string     `json:"plan_id"`
-			Sendqon    bool       `json:"sendqon_addon"`
-			Onboarding Onboarding `json:"onboarding"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&in); err != nil {
-			writeJSON(w, 400, map[string]string{"error": "invalid json"})
-			return
-		}
-		planID := in.Plan
-		if planID == "" {
-			planID = in.PlanID
-		}
-		acc, sub, ten, inv, err := s.SignupPlan(in.Email, in.Password, in.Restaurant, planID, in.Sendqon, in.Onboarding, time.Now().UTC())
-		if err != nil {
-			writeJSON(w, 400, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, 201, map[string]any{"account": acc.Public(), "subscription": sub, "tenant": ten.Public(), "invoice": inv})
-	}))
+	// Website password signup is gone (single flow, owner correction
+	// 2026-12-14): register in Keycloak, then POST /api/v1/onboarding
+	// with the session cookie. 410 so old clients fail loudly, not silently.
+	mux.HandleFunc("POST /api/v1/signup", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 410, map[string]string{"error": "signup has moved: register first, then complete onboarding from your dashboard"})
+	})
 	// Public Book-a-Demo lead capture for the landing form. Real storage
 	// only: 201 means the row/map entry exists, bad input is a 400.
 	mux.HandleFunc("POST /api/v1/demo-requests", rateLimited(demoRL, func(w http.ResponseWriter, r *http.Request) {
@@ -95,25 +76,17 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 		}
 		writeJSON(w, 201, map[string]string{"id": created.ID, "status": created.Status})
 	}))
-	mux.HandleFunc("POST /api/v1/login", rateLimited(loginRL, func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Email    string `json:"email"`
-			Password string `json:"password"`
-		}
-		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in)
-		acc, err := s.Authenticate(in.Email, in.Password)
-		if err != nil {
-			writeJSON(w, 401, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, 200, map[string]any{"account": acc.Public(), "master_admin": IsMasterAdmin(acc.Email)})
-	}))
+	// Engine password login is gone too: Keycloak is the only login.
+	mux.HandleFunc("POST /api/v1/login", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 410, map[string]string{"error": "login has moved to the Zill Bill sign-in page"})
+	})
 	// Login callback (BFF): browser posts code+verifier, engine exchanges
 	// server-side with the confidential client secret and sets an
 	// httpOnly session cookie. Tokens never reach browser JS (auth.go).
 	mux.HandleFunc("POST /api/v1/auth/callback", rateLimited(loginRL, auth.handleCallback))
 	mux.HandleFunc("GET /api/v1/auth/me", auth.handleMe)
 	mux.HandleFunc("POST /api/v1/auth/logout", auth.handleLogout)
+	registerOnboardingRoutes(mux, s, auth)
 	// Tenant access gate for subdomain routing (ZB-4): allowed only while
 	// the tenant is provisioned and its subscription is in period.
 	mux.HandleFunc("GET /api/v1/tenant/{slug}/access", func(w http.ResponseWriter, r *http.Request) {
@@ -217,21 +190,11 @@ func HandlerWithConfig(s *Store, cfg OIDCConfig) http.Handler {
 		}
 		writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
 	})
-	// Tenant host root: identifies the tenant workspace. The POS app
-	// shell lands here in a later slice; unknown tenant hosts 404.
+	// Tenant host root: the role launcher (Cashier/Chef/Waiter/Payments/
+	// Owner cards). Unknown tenant hosts 404.
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		if slug := TenantSlugFromHost(r.Host); slug != "" {
-			ten := s.TenantBySlug(slug)
-			if ten == nil {
-				writeJSON(w, 404, map[string]string{"error": "tenant not found"})
-				return
-			}
-			writeJSON(w, 200, map[string]any{
-				"service": "zillbill-tenant",
-				"tenant":  tenantPublicView(ten),
-				"app":     "https://app." + TenantDomain,
-				"login":   "https://login.rektrs.com/realms/zillbill",
-			})
+		if TenantSlugFromHost(r.Host) != "" {
+			serveTenantPage(w, r, s, nil)
 			return
 		}
 		writeJSON(w, 200, map[string]string{"service": "zillbill-engine", "status": "ok"})
