@@ -167,6 +167,7 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		auth.handleCallback(w, r)
 	}))
 	registerOwnAuthRoutes(mux, s, auth, loginRL, signupRL)
+	registerOIDCIssuerRoutes(mux, auth)
 	mux.HandleFunc("GET /api/v1/auth/me", auth.handleMe)
 	mux.HandleFunc("POST /api/v1/auth/logout", auth.handleLogout)
 	registerOnboardingRoutes(mux, s, auth)
