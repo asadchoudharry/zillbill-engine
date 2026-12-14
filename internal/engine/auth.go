@@ -273,7 +273,9 @@ func (a *authService) handleLogout(w http.ResponseWriter, r *http.Request) {
 		delete(a.sessions, c.Value)
 		a.mu.Unlock()
 	}
-	if sess != nil { a.store.auditAuth(sess.Email, "logout", "success", a.now()) }
+	if sess != nil {
+		a.store.auditAuth(sess.Email, "logout", "success", a.now())
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookieName, Value: "", Path: "/", Domain: "." + TenantDomain, MaxAge: -1,
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,

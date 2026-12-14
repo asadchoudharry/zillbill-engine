@@ -56,9 +56,9 @@ type OIDCConfig struct {
 	LeadWebhookToken string
 	// AuthMode: own | both | keycloak (ZILLBILL_AUTH_MODE). Default both:
 	// hosted login first, Rektrs ID optional. keycloak = rollback.
-	AuthMode string
-	AuthMailer Mailer
-	TurnstileSiteKey string
+	AuthMode           string
+	AuthMailer         Mailer
+	TurnstileSiteKey   string
 	TurnstileSecretKey string
 	TurnstileVerifyURL string // test override only; production uses Cloudflare
 }
@@ -76,10 +76,10 @@ func OIDCConfigFromEnv() OIDCConfig {
 		AllowHeaderAdmin: os.Getenv("ZILLBILL_ALLOW_HEADER_ADMIN") == "1",
 		// Internal deployments may fetch JWKS over loopback while the
 		// issuer claim stays the public URL (ZB-2: realm not yet public).
-		JWKSURL:          os.Getenv("ZILLBILL_OIDC_JWKS_URL"),
-		LeadWebhookToken: os.Getenv("ZILLBILL_LEAD_WEBHOOK_TOKEN"),
-		AuthMode:         envOr("ZILLBILL_AUTH_MODE", os.Getenv("AUTH_MODE")),
-		TurnstileSiteKey: os.Getenv("ZILLBILL_TURNSTILE_SITE_KEY"),
+		JWKSURL:            os.Getenv("ZILLBILL_OIDC_JWKS_URL"),
+		LeadWebhookToken:   os.Getenv("ZILLBILL_LEAD_WEBHOOK_TOKEN"),
+		AuthMode:           envOr("ZILLBILL_AUTH_MODE", os.Getenv("AUTH_MODE")),
+		TurnstileSiteKey:   os.Getenv("ZILLBILL_TURNSTILE_SITE_KEY"),
 		TurnstileSecretKey: os.Getenv("ZILLBILL_TURNSTILE_SECRET_KEY"),
 	}
 }

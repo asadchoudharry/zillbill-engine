@@ -59,7 +59,9 @@ func (m SMTPMailer) Send(to, subject, htmlBody, textBody string) error {
 		return fmt.Errorf("smtp dial: %w", err)
 	}
 	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil { return err }
+	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return err
+	}
 	c, err := smtp.NewClient(conn, m.Cfg.Host)
 	if err != nil {
 		return fmt.Errorf("smtp client: %w", err)

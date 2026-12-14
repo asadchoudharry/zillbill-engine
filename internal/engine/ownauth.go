@@ -32,15 +32,15 @@ type AuthUser struct {
 	FailedAttempts int        `json:"failed_attempts,omitempty"`
 	LockedUntil    *time.Time `json:"locked_until,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
-	EmailVerified bool `json:"email_verified"`
-	Provider string `json:"provider,omitempty"`
+	EmailVerified  bool       `json:"email_verified"`
+	Provider       string     `json:"provider,omitempty"`
 }
 
 var (
-	errAuthExists   = errors.New("account already exists")
-	errAuthInvalid  = errors.New("invalid credentials")
-	errAuthLocked   = errors.New("account temporarily locked")
-	errWeakPassword = errors.New("password must be 10 to 256 characters with upper, lower and a number")
+	errAuthExists      = errors.New("account already exists")
+	errAuthInvalid     = errors.New("invalid credentials")
+	errAuthLocked      = errors.New("account temporarily locked")
+	errWeakPassword    = errors.New("password must be 10 to 256 characters with upper, lower and a number")
 	errInvalidIdentity = errors.New("name and a valid email are required")
 )
 
@@ -233,7 +233,9 @@ func (s *Store) SetOwnPassword(email, name, password string, now time.Time) erro
 		tag, err := s.pg.Exec(context.Background(), `INSERT INTO auth_users(id,email,name,phone,password_hash,created_at)
 			VALUES($1,$2,$3,'',$4,$5) ON CONFLICT(email) DO NOTHING`,
 			newID(), email, strings.TrimSpace(name), hash, now)
-		if err == nil && tag.RowsAffected() == 0 { return errAuthExists }
+		if err == nil && tag.RowsAffected() == 0 {
+			return errAuthExists
+		}
 		return err
 	}
 	s.mu.Lock()
@@ -318,17 +320,19 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			return
 		}
 		var in struct {
-			Name     string `json:"name"`
-			Email    string `json:"email"`
-			Phone    string `json:"phone"`
-			Password string `json:"password"`
+			Name           string `json:"name"`
+			Email          string `json:"email"`
+			Phone          string `json:"phone"`
+			Password       string `json:"password"`
 			TurnstileToken string `json:"turnstile_token"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
 			writeJSON(w, 400, map[string]string{"error": "invalid request"})
 			return
 		}
-		if !auth.checkTurnstile(w, r, in.TurnstileToken) { return }
+		if !auth.checkTurnstile(w, r, in.TurnstileToken) {
+			return
+		}
 		u, err := s.RegisterAuthUser(in.Name, in.Email, in.Phone, in.Password, auth.now().UTC())
 		if errors.Is(err, errAuthExists) {
 			s.auditAuth(in.Email, "register", "rejected", auth.now())
@@ -336,7 +340,11 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			return
 		}
 		if err != nil {
-			if errors.Is(err, errWeakPassword) || errors.Is(err, errInvalidIdentity) { writeJSON(w, 400, map[string]string{"error": err.Error()}) } else { writeJSON(w, 503, map[string]string{"error": "Could not create account. Please retry."}) }
+			if errors.Is(err, errWeakPassword) || errors.Is(err, errInvalidIdentity) {
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+			} else {
+				writeJSON(w, 503, map[string]string{"error": "Could not create account. Please retry."})
+			}
 			return
 		}
 		sess, err := auth.createSession(w, u.Email, u.Name, 0)
@@ -354,9 +362,9 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			return
 		}
 		var in struct {
-			Email    string `json:"email"`
-			Password string `json:"password"`
-			Remember bool   `json:"remember"`
+			Email          string `json:"email"`
+			Password       string `json:"password"`
+			Remember       bool   `json:"remember"`
 			TurnstileToken string `json:"turnstile_token"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil ||
@@ -364,7 +372,9 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			writeJSON(w, 400, map[string]string{"error": "email and password are required"})
 			return
 		}
-		if !auth.checkTurnstile(w, r, in.TurnstileToken) { return }
+		if !auth.checkTurnstile(w, r, in.TurnstileToken) {
+			return
+		}
 		name, err := s.AuthenticateOwn(in.Email, in.Password, auth.now().UTC())
 		if errors.Is(err, errAuthLocked) {
 			s.auditAuth(in.Email, "lockout", "rejected", auth.now())
@@ -391,7 +401,9 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 	// Migration: a session that arrived via Rektrs ID can set an own
 	// password, after which the hosted login works for that email.
 	mux.HandleFunc("POST /api/v1/auth/set-password", rateLimited(loginRL, func(w http.ResponseWriter, r *http.Request) {
-		if !ownEnabled(w) { return }
+		if !ownEnabled(w) {
+			return
+		}
 		sess := auth.sessionFromRequest(r)
 		if sess == nil {
 			writeJSON(w, 401, map[string]string{"error": "login required"})
@@ -405,7 +417,13 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			return
 		}
 		if err := s.SetOwnPassword(sess.Email, sess.Name, in.Password, auth.now().UTC()); err != nil {
-			if errors.Is(err, errWeakPassword) { writeJSON(w, 400, map[string]string{"error": err.Error()}) } else if errors.Is(err, errAuthExists) { writeJSON(w, 409, map[string]string{"error": "Password already set. Use password reset to change it."}) } else { writeJSON(w, 503, map[string]string{"error": "Could not set password. Please retry."}) }
+			if errors.Is(err, errWeakPassword) {
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+			} else if errors.Is(err, errAuthExists) {
+				writeJSON(w, 409, map[string]string{"error": "Password already set. Use password reset to change it."})
+			} else {
+				writeJSON(w, 503, map[string]string{"error": "Could not set password. Please retry."})
+			}
 			return
 		}
 		s.auditAuth(sess.Email, "set_password", "success", auth.now())
@@ -413,7 +431,9 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 	}))
 	mux.HandleFunc("GET /api/v1/auth/mode", func(w http.ResponseWriter, r *http.Request) {
 		view := map[string]string{"mode": auth.authMode()}
-		if auth.turnstileEnabled() { view["turnstile_site_key"] = auth.cfg.TurnstileSiteKey }
+		if auth.turnstileEnabled() {
+			view["turnstile_site_key"] = auth.cfg.TurnstileSiteKey
+		}
 		writeJSON(w, 200, view)
 	})
 	registerAuthRecoveryRoutes(mux, auth, ownEnabled)
@@ -422,7 +442,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 // StoredSession is the durable form of a login session. Only the
 // SHA-256 of the cookie value is stored, never the cookie itself.
 type StoredSession struct {
-	Subject string `json:"subject,omitempty"`
+	Subject     string    `json:"subject,omitempty"`
 	Email       string    `json:"email"`
 	Name        string    `json:"name"`
 	MasterAdmin bool      `json:"master_admin"`
@@ -487,7 +507,9 @@ func (a *authService) loadStoredSession(id string) *session {
 		return nil
 	}
 	subject := stored.Subject
-	if subject == "" { subject = "own:" + stored.Email }
+	if subject == "" {
+		subject = "own:" + stored.Email
+	}
 	return &session{Subject: subject, Email: stored.Email, Name: stored.Name,
 		MasterAdmin: stored.MasterAdmin && IsMasterAdmin(stored.Email), ExpiresAt: stored.ExpiresAt, Durable: true}
 }
@@ -507,7 +529,9 @@ func (a *authService) deleteStoredSession(id string) error {
 	previous := s.Sessions[key]
 	delete(s.Sessions, key)
 	if err := s.save(); err != nil {
-		if previous != nil { s.Sessions[key] = previous }
+		if previous != nil {
+			s.Sessions[key] = previous
+		}
 		return err
 	}
 	return nil
