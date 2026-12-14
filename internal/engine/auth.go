@@ -25,6 +25,7 @@ import (
 )
 
 const sessionCookieName = "zillbill_session"
+const staffCookieName = "zillbill_staff"
 
 type session struct {
 	Subject     string
@@ -34,11 +35,17 @@ type session struct {
 	ExpiresAt   time.Time
 }
 
+type staffSession struct {
+	Slug      string
+	ExpiresAt time.Time
+}
+
 type authService struct {
 	cfg      OIDCConfig
 	verifier *oidcVerifier
 	mu       sync.Mutex
 	sessions map[string]*session
+	staff    map[string]*staffSession
 	// SHA-256 of authorization codes already exchanged (replay guard;
 	// Keycloak codes are single-use too, this rejects before exchange).
 	usedCodes map[string]time.Time
@@ -46,7 +53,7 @@ type authService struct {
 
 func newAuthService(cfg OIDCConfig, verifier *oidcVerifier) *authService {
 	return &authService{cfg: cfg, verifier: verifier,
-		sessions: map[string]*session{}, usedCodes: map[string]time.Time{}}
+		sessions: map[string]*session{}, staff: map[string]*staffSession{}, usedCodes: map[string]time.Time{}}
 }
 
 func (a *authService) configured() bool {
@@ -200,7 +207,7 @@ func (a *authService) handleCallback(w http.ResponseWriter, r *http.Request) {
 	a.sessions[id] = sess
 	a.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookieName, Value: id, Path: "/",
+		Name: sessionCookieName, Value: id, Path: "/", Domain: "." + TenantDomain,
 		Expires: expires, MaxAge: int(time.Until(expires).Seconds()),
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
@@ -243,8 +250,46 @@ func (a *authService) handleLogout(w http.ResponseWriter, r *http.Request) {
 		a.mu.Unlock()
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookieName, Value: "", Path: "/", MaxAge: -1,
+		Name: sessionCookieName, Value: "", Path: "/", Domain: "." + TenantDomain, MaxAge: -1,
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
 	})
 	writeJSON(w, 200, map[string]any{"authenticated": false})
+}
+
+// Staff PIN sessions: one tenant-scoped cookie so cashier/chef/waiter
+// links open their surface without bouncing back to the dashboard.
+func (a *authService) createStaffSession(w http.ResponseWriter, slug string) error {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return err
+	}
+	id := base64.RawURLEncoding.EncodeToString(raw)
+	expires := a.now().Add(12 * time.Hour)
+	a.mu.Lock()
+	if a.staff == nil {
+		a.staff = map[string]*staffSession{}
+	}
+	a.staff[id] = &staffSession{Slug: slug, ExpiresAt: expires}
+	a.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{
+		Name: staffCookieName, Value: id, Path: "/", Domain: "." + TenantDomain,
+		Expires: expires, MaxAge: int(time.Until(expires).Seconds()),
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	})
+	return nil
+}
+
+func (a *authService) staffSlug(r *http.Request) string {
+	c, err := r.Cookie(staffCookieName)
+	if err != nil || c.Value == "" {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ss := a.staff[c.Value]
+	if ss == nil || a.now().After(ss.ExpiresAt) {
+		delete(a.staff, c.Value)
+		return ""
+	}
+	return ss.Slug
 }

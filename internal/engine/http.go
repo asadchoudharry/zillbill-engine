@@ -280,7 +280,7 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	// Owner cards). Unknown tenant hosts 404.
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if TenantSlugFromHost(r.Host) != "" {
-			serveTenantPage(w, r, s, nil)
+			serveTenantPage(w, r, s, auth, nil)
 			return
 		}
 		writeJSON(w, 200, map[string]string{"service": "zillbill-engine", "status": "ok"})

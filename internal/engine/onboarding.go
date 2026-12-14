@@ -246,16 +246,46 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 	for _, sf := range Surfaces {
 		sf := sf
 		mux.HandleFunc("GET "+sf.Path, func(w http.ResponseWriter, r *http.Request) {
-			serveTenantPage(w, r, s, &sf)
+			serveTenantPage(w, r, s, auth, &sf)
 		})
 	}
+	// Staff PIN entry on the tenant host: correct PIN sets a tenant-scoped
+	// staff cookie so role links open their surface directly.
+	mux.HandleFunc("POST /api/v1/tenant/pin", func(w http.ResponseWriter, r *http.Request) {
+		slug := TenantSlugFromHost(r.Host)
+		ten := s.TenantBySlug(slug)
+		if slug == "" || ten == nil {
+			writeJSON(w, 404, map[string]string{"error": "tenant not found"})
+			return
+		}
+		var in struct {
+			PIN string `json:"pin"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil || in.PIN == "" {
+			writeJSON(w, 400, map[string]string{"error": "enter your staff PIN"})
+			return
+		}
+		if ten.StaffPINHash == "" {
+			writeJSON(w, 403, map[string]string{"error": "staff PIN is not set for this restaurant — sign in with your Zill Bill account"})
+			return
+		}
+		if ok, _ := verifyPassword(ten.StaffPINHash, in.PIN); !ok {
+			writeJSON(w, 401, map[string]string{"error": "wrong PIN"})
+			return
+		}
+		if err := auth.createStaffSession(w, slug); err != nil {
+			writeJSON(w, 500, map[string]string{"error": "could not start staff session"})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"authenticated": true, "slug": slug})
+	})
 }
 
 // serveTenantPage renders the launcher (surface=nil) or one surface entry
 // page. Honest scope: this is the tenant's entry/launcher — the live
 // POS/KDS application wiring lands behind these same links; the page
 // never claims a surface is running when it is only the entry point.
-func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, surface *Surface) {
+func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, auth *authService, surface *Surface) {
 	slug := TenantSlugFromHost(r.Host)
 	ten := s.TenantBySlug(slug)
 	if slug == "" || ten == nil {
@@ -266,9 +296,26 @@ func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, surface *
 	if ws := s.workspaceByTenant(ten); ws != nil && ws.Account != nil && ws.Account.Restaurant != "" {
 		restaurant = ws.Account.Restaurant
 	}
+	// Who may open a surface: the tenant owner session (cookie is scoped
+	// to .zillbill.com so it arrives on the tenant host too), the master
+	// admin, or a staff PIN session for this tenant.
+	access := false
+	who := ""
+	if auth != nil {
+		if sess := auth.sessionFromRequest(r); sess != nil {
+			if ws := s.workspaceByTenant(ten); sess.MasterAdmin || (ws != nil && ws.Account != nil && strings.EqualFold(ws.Account.Email, sess.Email)) {
+				access = true
+				who = sess.Email
+			}
+		}
+		if !access && auth.staffSlug(r) == slug {
+			access = true
+			who = "staff"
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write([]byte(launcherHTML(restaurant, ten, surface)))
+	_, _ = w.Write([]byte(launcherHTML(restaurant, ten, surface, access, who)))
 }
 
 // workspaceByTenant finds the account behind a tenant (for display name).
@@ -292,7 +339,7 @@ func (s *Store) workspaceByTenant(ten *Tenant) *Workspace {
 	return nil
 }
 
-func launcherHTML(restaurant string, ten *Tenant, surface *Surface) string {
+func launcherHTML(restaurant string, ten *Tenant, surface *Surface, access bool, who string) string {
 	name := html.EscapeString(restaurant)
 	branch := html.EscapeString(ten.Branch)
 	base := "https://" + ten.Slug + "." + TenantDomain
@@ -314,16 +361,30 @@ func launcherHTML(restaurant string, ten *Tenant, surface *Surface) string {
 </style></head><body><div class="wrap">
 <p class="brand">Zill<span>Bill</span></p>`
 	if surface != nil {
+		if access {
+			return head + surfaceWorkspaceHTML(restaurant, ten, surface, who)
+		}
+		loginURL := "https://app." + TenantDomain + "/?login=1&return=" + base + surface.Path
 		return head + `
 <h1>` + html.EscapeString(surface.Product) + `</h1>
-<p class="lede"><strong>` + name + `</strong> · ` + branch + ` — ` + html.EscapeString(surface.Role) + ` entry point. ` + html.EscapeString(surface.Description) + `</p>
+<p class="lede"><strong>` + name + `</strong> · ` + branch + ` — ` + html.EscapeString(surface.Role) + ` surface. Enter the staff PIN set during setup, or sign in with the owner account. You will stay on this surface.</p>
 <div class="grid"><article class="card"><p class="role">` + html.EscapeString(surface.Role) + `</p>
-<h2>` + html.EscapeString(surface.Product) + `</h2>
-<p>Sign in with your Zill Bill account to open this surface. Staff use the PIN set during setup where prompted.</p>
-<a class="btn" href="https://app.` + TenantDomain + `/dashboard">Open dashboard</a>
-<a class="btn ghost" href="` + base + `/">All surfaces</a></article></div>
-<p class="foot">Every Order. One System. · <a href="https://app.` + TenantDomain + `">app.` + TenantDomain + `</a></p>
-</div></body></html>`
+<h2>Staff PIN</h2>
+<form id="pinForm"><label for="pin">PIN</label>
+<input id="pin" name="pin" inputmode="numeric" autocomplete="off" maxlength="6" style="display:block;width:100%;min-height:48px;margin:10px 0 14px;padding:10px 14px;border:1px solid #CBD5C0;border-radius:14px;font:inherit;font-size:20px;letter-spacing:.3em">
+<button class="btn" type="submit">Open ` + html.EscapeString(surface.Product) + `</button>
+<p id="pinError" role="alert" style="color:#B42318;margin-top:12px" hidden></p></form>
+<p style="margin-top:18px"><a class="text-link" href="` + loginURL + `">Owner sign-in</a> · <a class="text-link" href="` + base + `/">All surfaces</a></p></article></div>
+<p class="foot">Every Order. One System.</p>
+</div><script>
+document.getElementById("pinForm").addEventListener("submit",function(e){e.preventDefault();
+var pin=document.getElementById("pin").value.trim();
+fetch("/api/v1/tenant/pin",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin:pin})})
+.then(function(r){return r.json().catch(function(){return{}}).then(function(d){
+if(r.ok&&d.authenticated){window.location.reload();return;}
+var el=document.getElementById("pinError");el.textContent=d.error||"Wrong PIN — try again.";el.hidden=false;});})
+.catch(function(){var el=document.getElementById("pinError");el.textContent="Network error — try again.";el.hidden=false;});});
+</script></body></html>`
 	}
 	cards := ""
 	for _, sf := range Surfaces {

@@ -7,6 +7,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -76,12 +77,14 @@ func (s *Store) TenantBySlug(slug string) *Tenant {
 
 func (s *Store) tenantBySlugPG(slug string) *Tenant {
 	t := &Tenant{}
+	var menuJSON []byte
 	err := s.pg.QueryRow(context.Background(),
-		`SELECT id,account_id,slug,status,branch_name FROM tenants WHERE slug=$1`, slug).
-		Scan(&t.ID, &t.AccountID, &t.Slug, &t.Status, &t.Branch)
+		`SELECT id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash FROM tenants WHERE slug=$1`, slug).
+		Scan(&t.ID, &t.AccountID, &t.Slug, &t.Status, &t.Branch, &t.TablesCount, &menuJSON, &t.StaffPINHash)
 	if err != nil {
 		return nil
 	}
+	_ = json.Unmarshal(menuJSON, &t.MenuItems)
 	return t
 }
 
