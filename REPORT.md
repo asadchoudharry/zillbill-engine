@@ -1,3 +1,49 @@
+## CI run 49585773976 — second unit-test diagnosis and correction
+
+### Actual results from run 49585773976
+
+- Go 1.24 setup: PASS.
+- Changed-file formatting: PASS.
+- go vet: PASS.
+- Unit/PostgreSQL integration suite: FAIL.
+- Race suite: SKIPPED because unit/PostgreSQL step failed.
+
+### Exact remaining failures and fixes
+
+- `TestAdminListSnapshotPostgresParity`: PostgreSQL and JSON tenant values printed identically, but Go struct DeepEqual was too strict for the API parity contract. Replaced tenant and invoice parity assertions with JSON-marshaled representation comparisons and explicit marshal/query diagnostics.
+- `TestJSONCustomerProfileLinkedWritesRollbackTogether`: the rollback restored map entries by replacing pointers, leaving previously referenced AuthUser/session pointers mutated. Changed snapshots to retain original pointers and restore the original pointed-to values in place.
+- `TestPostgresProfileLinkedWriteFailureRollsBackWholeTransaction`: the test still passed invalid phone `222`; changed to valid `+1 (555) 123-4567` so it reaches the intended PostgreSQL transaction failure path.
+- Removed duplicate auth_session_plan_regression_test.go from the workflow gofmt list and added session_management.go, which now contains the production rollback correction.
+
+### New delivery
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/auth-session-ci-unit-failure-fixes-2-20261215-2145.
+Parent: 3fe9556a208dc8097c525bc069b129cd28ef5855.
+Implementation commit: 8fb2ee7ffadebdaa14838abeefb8165289553a9b.
+Tree: 593ab99f870e463bf05181db7777f8d0781ff715.
+
+Files changed:
+- internal/engine/admin_list_snapshot_test.go
+- internal/engine/session_management.go
+- internal/engine/auth_session_plan_regression_test.go
+- .github/workflows/zillbill-engine-regression.yml
+- REPORT.md — this evidence record.
+
+### Verification
+
+- Run 49585773976 Go 1.24 / formatter / vet: PASS.
+- Run 49585773976 unit/PostgreSQL integration: FAIL.
+- Run 49585773976 race: SKIPPED.
+- Evidence-backed corrections committed: PASS (source/commit verification).
+- New branch Go 1.24 / formatter / vet: NOT RUN at report update.
+- New branch unit/PostgreSQL integration: NOT RUN.
+- New branch race: NOT RUN.
+- Production acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed.
+
+Next: inspect this branch's Go 1.24 workflow. Fix any further logged test/compiler failures and continue until the full unit/PostgreSQL and race jobs have actual results. Only then advance to the next item in the reliability queue.
+
 ## Go 1.24 unit/PostgreSQL run 49583599057 — failures and evidence-backed test corrections
 
 ### Actual run result
