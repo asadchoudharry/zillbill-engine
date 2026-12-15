@@ -72,7 +72,11 @@ func (s *Store) WorkspaceByEmail(ctx context.Context, email string) (*Workspace,
 		return nil, nil
 	}
 
+	if account.ID == "" {
+		return nil, ErrWorkspaceStoreUnavailable
+	}
 	ws := &Workspace{Account: account}
+	subscriptionMatches := 0
 	for _, candidate := range s.Subs {
 		if ctx.Err() != nil || candidate == nil {
 			return nil, ErrWorkspaceStoreUnavailable
@@ -80,12 +84,18 @@ func (s *Store) WorkspaceByEmail(ctx context.Context, email string) (*Workspace,
 		if candidate.AccountID != account.ID {
 			continue
 		}
-		if ws.Subscription == nil || candidate.CreatedAt.After(ws.Subscription.CreatedAt) ||
-			(candidate.CreatedAt.Equal(ws.Subscription.CreatedAt) && candidate.ID > ws.Subscription.ID) {
-			copy := *candidate
-			ws.Subscription = &copy
+		subscriptionMatches++
+		if subscriptionMatches > 1 || candidate.ID == "" {
+			return nil, ErrWorkspaceStoreUnavailable
 		}
+		copy := *candidate
+		ws.Subscription = &copy
 	}
+	if subscriptionMatches != 1 || ws.Subscription == nil {
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+
+	tenantMatches := 0
 	for _, candidate := range s.Tenants {
 		if ctx.Err() != nil || candidate == nil {
 			return nil, ErrWorkspaceStoreUnavailable
@@ -93,14 +103,18 @@ func (s *Store) WorkspaceByEmail(ctx context.Context, email string) (*Workspace,
 		if candidate.AccountID != account.ID {
 			continue
 		}
-		if ws.Tenant == nil || candidate.CreatedAt.After(ws.Tenant.CreatedAt) ||
-			(candidate.CreatedAt.Equal(ws.Tenant.CreatedAt) && candidate.ID > ws.Tenant.ID) {
-			copy := *candidate
-			if candidate.MenuItems != nil {
-				copy.MenuItems = append([]MenuItem{}, candidate.MenuItems...)
-			}
-			ws.Tenant = &copy
+		tenantMatches++
+		if tenantMatches > 1 || candidate.ID == "" || candidate.Slug == "" {
+			return nil, ErrWorkspaceStoreUnavailable
 		}
+		copy := *candidate
+		if candidate.MenuItems != nil {
+			copy.MenuItems = append([]MenuItem{}, candidate.MenuItems...)
+		}
+		ws.Tenant = &copy
+	}
+	if tenantMatches != 1 || ws.Tenant == nil {
+		return nil, ErrWorkspaceStoreUnavailable
 	}
 	for _, candidate := range s.Invoices {
 		if ctx.Err() != nil || candidate == nil {
@@ -144,31 +158,63 @@ func (s *Store) workspaceByEmailPG(ctx context.Context, email string) (*Workspac
 	}
 	ws := &Workspace{Account: account}
 
-	sub := &Subscription{}
-	err = tx.QueryRow(ctx,
+	subRows, err := tx.Query(ctx,
 		`SELECT id,account_id,status,COALESCE(plan_id,'growth'),sendqon_addon,monthly_paisa,trial_ends_at,current_period_end
-		 FROM subscriptions WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, account.ID).
-		Scan(&sub.ID, &sub.AccountID, &sub.Status, &sub.PlanID, &sub.SendqonAddon, &sub.MonthlyPaisa, &sub.TrialEndsAt, &sub.CurrentPeriodEnd)
-	if err == nil {
-		ws.Subscription = sub
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+		 FROM subscriptions WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT 2`, account.ID)
+	if err != nil {
 		return nil, ErrWorkspaceStoreUnavailable
 	}
+	if !subRows.Next() {
+		_ = subRows.Err()
+		subRows.Close()
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	sub := &Subscription{}
+	if err := subRows.Scan(&sub.ID, &sub.AccountID, &sub.Status, &sub.PlanID, &sub.SendqonAddon, &sub.MonthlyPaisa, &sub.TrialEndsAt, &sub.CurrentPeriodEnd); err != nil {
+		subRows.Close()
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	if sub.ID == "" || sub.AccountID != account.ID || subRows.Next() {
+		subRows.Close()
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	if err := subRows.Err(); err != nil {
+		subRows.Close()
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	subRows.Close()
+	ws.Subscription = sub
 
+	tenantRows, err := tx.Query(ctx,
+		`SELECT id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash
+		 FROM tenants WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT 2`, account.ID)
+	if err != nil {
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	if !tenantRows.Next() {
+		_ = tenantRows.Err()
+		tenantRows.Close()
+		return nil, ErrWorkspaceStoreUnavailable
+	}
 	tenant := &Tenant{}
 	var menuJSON []byte
-	err = tx.QueryRow(ctx,
-		`SELECT id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash
-		 FROM tenants WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, account.ID).
-		Scan(&tenant.ID, &tenant.AccountID, &tenant.Slug, &tenant.Status, &tenant.Branch, &tenant.TablesCount, &menuJSON, &tenant.StaffPINHash)
-	if err == nil {
-		if err := json.Unmarshal(menuJSON, &tenant.MenuItems); err != nil {
-			return nil, ErrWorkspaceStoreUnavailable
-		}
-		ws.Tenant = tenant
-	} else if !errors.Is(err, pgx.ErrNoRows) {
+	if err := tenantRows.Scan(&tenant.ID, &tenant.AccountID, &tenant.Slug, &tenant.Status, &tenant.Branch, &tenant.TablesCount, &menuJSON, &tenant.StaffPINHash); err != nil {
+		tenantRows.Close()
 		return nil, ErrWorkspaceStoreUnavailable
 	}
+	if tenant.ID == "" || tenant.AccountID != account.ID || tenant.Slug == "" || tenantRows.Next() {
+		tenantRows.Close()
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	if err := tenantRows.Err(); err != nil {
+		tenantRows.Close()
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	tenantRows.Close()
+	if err := json.Unmarshal(menuJSON, &tenant.MenuItems); err != nil {
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	ws.Tenant = tenant
 
 	invoice := &Invoice{}
 	err = tx.QueryRow(ctx,
@@ -198,7 +244,7 @@ func (s *Store) Onboard(ctx context.Context, email, name, restaurant, planID str
 	if lookupErr != nil {
 		return nil, false, lookupErr
 	}
-	if existing != nil && existing.Tenant != nil {
+	if existing != nil {
 		return existing, true, nil
 	}
 	if ob.OwnerName == "" {
@@ -218,7 +264,7 @@ func (s *Store) Onboard(ctx context.Context, email, name, restaurant, planID str
 		if lookupErr != nil {
 			return nil, false, lookupErr
 		}
-		if existing != nil && existing.Tenant != nil {
+		if existing != nil {
 			return existing, true, nil
 		}
 		return nil, false, err
@@ -267,16 +313,22 @@ func surfaceByPath(path string) *Surface {
 	return nil
 }
 
-func dashboardView(sess *session, ws *Workspace, now time.Time) map[string]any {
+func dashboardView(sess *session, ws *Workspace, now time.Time) (map[string]any, error) {
 	view := map[string]any{
 		"authenticated": true,
 		"user":          map[string]any{"email": sess.Email, "name": sess.Name, "master_admin": sess.MasterAdmin},
-		"onboarded":     ws != nil && ws.Tenant != nil,
+		"onboarded":     false,
 	}
-	if ws == nil || ws.Tenant == nil || ws.Subscription == nil {
-		view["onboarded"] = false
-		return view
+	if ws == nil {
+		return view, nil
 	}
+	if ws.Account == nil || ws.Account.ID == "" ||
+		ws.Subscription == nil || ws.Subscription.ID == "" || ws.Subscription.AccountID != ws.Account.ID ||
+		ws.Tenant == nil || ws.Tenant.ID == "" || ws.Tenant.AccountID != ws.Account.ID || ws.Tenant.Slug == "" ||
+		(ws.Invoice != nil && ws.Invoice.AccountID != ws.Account.ID) {
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	view["onboarded"] = true
 	plan, _ := PlanByID(ws.Subscription.PlanID)
 	trialDaysLeft := 0
 	if ws.Subscription.Status == "trial" {
@@ -303,7 +355,7 @@ func dashboardView(sess *session, ws *Workspace, now time.Time) map[string]any {
 	view["trial_days_left"] = trialDaysLeft
 	view["tenant_url"] = "https://" + ws.Tenant.Slug + "." + TenantDomain
 	view["surfaces"] = surfaces
-	return view
+	return view, nil
 }
 
 var errNoSession = errors.New("login required")
@@ -347,7 +399,11 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 		if existed {
 			code = 200
 		}
-		view := dashboardView(sess, ws, time.Now().UTC())
+		view, viewErr := dashboardView(sess, ws, time.Now().UTC())
+		if viewErr != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "onboarding workspace unavailable; refresh before retrying"})
+			return
+		}
 		view["existed"] = existed
 		writeJSON(w, code, view)
 	})
@@ -364,7 +420,12 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "dashboard workspace unavailable; retry the request"})
 			return
 		}
-		writeJSON(w, 200, dashboardView(sess, ws, time.Now().UTC()))
+		view, viewErr := dashboardView(sess, ws, time.Now().UTC())
+		if viewErr != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "dashboard workspace unavailable; retry the request"})
+			return
+		}
+		writeJSON(w, 200, view)
 	})
 	// Tenant launcher + surface entry pages on <slug>.zillbill.com.
 	for _, sf := range Surfaces {

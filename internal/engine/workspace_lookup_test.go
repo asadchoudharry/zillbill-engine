@@ -202,3 +202,92 @@ func TestWorkspaceByEmailPostgresSnapshotMissingAndQueryFailures(t *testing.T) {
 		}
 	})
 }
+
+
+func TestWorkspaceByEmailJSONRequiresExactlyOneSubscriptionAndTenant(t *testing.T) {
+	tests := []struct {
+		name string
+		setup func(*Store, *Workspace)
+	}{
+		{name: "missing subscription", setup: func(s *Store, ws *Workspace) { delete(s.Subs, ws.Subscription.ID) }},
+		{name: "duplicate subscription", setup: func(s *Store, ws *Workspace) {
+			copy := *ws.Subscription
+			copy.ID = "duplicate-subscription"
+			s.Subs[copy.ID] = &copy
+		}},
+		{name: "missing tenant", setup: func(s *Store, ws *Workspace) { delete(s.Tenants, ws.Tenant.ID) }},
+		{name: "duplicate tenant", setup: func(s *Store, ws *Workspace) {
+			copy := *ws.Tenant
+			copy.ID = "duplicate-tenant"
+			copy.Slug = ws.Tenant.Slug + "-duplicate"
+			s.Tenants[copy.ID] = &copy
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := NewStore("")
+			if err != nil { t.Fatal(err) }
+			created, _, err := s.Onboard(context.Background(), "owner@example.test", "Owner", "Workspace Cafe", "growth", false, Onboarding{}, time.Now().UTC())
+			if err != nil { t.Fatal(err) }
+			beforeAccounts, beforeTenants := len(s.Accounts), len(s.Tenants)
+			tc.setup(s, created)
+			if _, err := s.WorkspaceByEmail(context.Background(), created.Account.Email); !errors.Is(err, ErrWorkspaceStoreUnavailable) {
+				t.Fatalf("workspace integrity error=%v, want ErrWorkspaceStoreUnavailable", err)
+			}
+			if _, _, err := s.Onboard(context.Background(), created.Account.Email, "Owner", "Second Workspace", "growth", false, Onboarding{}, time.Now().UTC()); !errors.Is(err, ErrWorkspaceStoreUnavailable) {
+				t.Fatalf("Onboard should reject uncertain existing workspace, got %v", err)
+			}
+			if len(s.Accounts) != beforeAccounts || len(s.Tenants) != beforeTenants {
+				t.Fatal("Onboard mutated records after detecting broken workspace relationships")
+			}
+		})
+	}
+}
+
+func TestDashboardProjectionRejectsIncompleteOrMismatchedWorkspace(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	created, _, err := s.Onboard(context.Background(), "owner@example.test", "Owner", "Workspace Cafe", "growth", false, Onboarding{}, time.Now().UTC())
+	if err != nil { t.Fatal(err) }
+	sess := &session{Email: created.Account.Email, Name: "Owner"}
+	notOnboarded, err := dashboardView(sess, nil, time.Now().UTC())
+	if err != nil || notOnboarded["onboarded"] != false {
+		t.Fatalf("genuinely absent workspace projection=%v err=%v", notOnboarded, err)
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*Workspace)
+	}{
+		{name: "missing subscription", edit: func(ws *Workspace) { ws.Subscription = nil }},
+		{name: "missing tenant", edit: func(ws *Workspace) { ws.Tenant = nil }},
+		{name: "subscription belongs to another account", edit: func(ws *Workspace) { ws.Subscription.AccountID = "other-account" }},
+		{name: "tenant belongs to another account", edit: func(ws *Workspace) { ws.Tenant.AccountID = "other-account" }},
+		{name: "invoice belongs to another account", edit: func(ws *Workspace) { ws.Invoice.AccountID = "other-account" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := *created
+			account, sub, tenant, invoice := *created.Account, *created.Subscription, *created.Tenant, *created.Invoice
+			ws.Account, ws.Subscription, ws.Tenant, ws.Invoice = &account, &sub, &tenant, &invoice
+			tc.edit(&ws)
+			if _, err := dashboardView(sess, &ws, time.Now().UTC()); !errors.Is(err, ErrWorkspaceStoreUnavailable) {
+				t.Fatalf("partial workspace projection error=%v, want ErrWorkspaceStoreUnavailable", err)
+			}
+		})
+	}
+}
+
+func TestWorkspaceByEmailJSONPreservesOptionalInvoice(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	created, _, err := s.Onboard(context.Background(), "owner@example.test", "Owner", "Workspace Cafe", "growth", false, Onboarding{}, time.Now().UTC())
+	if err != nil { t.Fatal(err) }
+	delete(s.Invoices, created.Invoice.ID)
+	ws, err := s.WorkspaceByEmail(context.Background(), created.Account.Email)
+	if err != nil || ws == nil || ws.Subscription == nil || ws.Tenant == nil || ws.Invoice != nil {
+		t.Fatalf("optional invoice semantics changed: workspace=%+v err=%v", ws, err)
+	}
+	view, err := dashboardView(&session{Email: created.Account.Email}, ws, time.Now().UTC())
+	if err != nil || view["onboarded"] != true || view["invoice"] != nil {
+		t.Fatalf("dashboard optional invoice projection=%v err=%v", view, err)
+	}
+}

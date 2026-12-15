@@ -36,7 +36,8 @@ func TestPostgresStoreCycle(t *testing.T) {
 	if err != nil || existed {
 		t.Fatalf("onboard err=%v existed=%v", err, existed)
 	}
-	view := dashboardView(&session{Email: "pg@example.com", Name: "PG Owner"}, ws, now)
+	view, viewErr := dashboardView(&session{Email: "pg@example.com", Name: "PG Owner"}, ws, now)
+	if viewErr != nil { t.Fatal(viewErr) }
 	raw, _ := json.Marshal(view)
 	if strings.Contains(string(raw), "password_hash") || strings.Contains(string(raw), "pbkdf2") ||
 		strings.Contains(string(raw), "staff_pin_hash") {
@@ -155,5 +156,54 @@ func TestPostgresStoreCycle(t *testing.T) {
 	h2.ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("mark paid idempotent %d", rec.Code)
+	}
+}
+
+
+func TestWorkspaceByEmailPostgresRequiresExactlyOneSubscriptionAndTenant(t *testing.T) {
+	tests := []struct {
+		name string
+		mutate func(*testing.T, *Store, billingFixture)
+	}{
+		{name: "missing subscription", mutate: func(t *testing.T, s *Store, f billingFixture) {
+			if _, err := s.pg.Exec(context.Background(), "DELETE FROM subscriptions WHERE account_id=$1", f.account); err != nil { t.Fatal(err) }
+		}},
+		{name: "duplicate subscription", mutate: func(t *testing.T, s *Store, f billingFixture) {
+			if _, err := s.pg.Exec(context.Background(), `INSERT INTO subscriptions(id,account_id,status,monthly_paisa,trial_ends_at,current_period_end)
+				VALUES($1,$2,'trial',1200000,$3,$3)`, newID(), f.account, f.end); err != nil { t.Fatal(err) }
+		}},
+		{name: "missing tenant", mutate: func(t *testing.T, s *Store, f billingFixture) {
+			if _, err := s.pg.Exec(context.Background(), "DELETE FROM tenants WHERE account_id=$1", f.account); err != nil { t.Fatal(err) }
+		}},
+		{name: "duplicate tenant", mutate: func(t *testing.T, s *Store, f billingFixture) {
+			if _, err := s.pg.Exec(context.Background(), `INSERT INTO tenants(id,account_id,slug,status,branch_name)
+				VALUES($1,$2,$3,'provisioned','Duplicate')`, newID(), f.account, f.slug+"-duplicate"); err != nil { t.Fatal(err) }
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, other := billingTestStores(t)
+			f := seedBillingFixture(t, s, "workspace-integrity", time.Now().UTC())
+			tc.mutate(t, s, f)
+			if _, err := other.WorkspaceByEmail(context.Background(), f.slug+"@example.test"); !errors.Is(err, ErrWorkspaceStoreUnavailable) {
+				t.Fatalf("workspace integrity error=%v, want ErrWorkspaceStoreUnavailable", err)
+			}
+		})
+	}
+}
+
+func TestWorkspaceByEmailPostgresKeepsInvoiceOptional(t *testing.T) {
+	s, other := billingTestStores(t)
+	f := seedBillingFixture(t, s, "workspace-no-invoice", time.Now().UTC())
+	if _, err := s.pg.Exec(context.Background(), "DELETE FROM invoices WHERE account_id=$1", f.account); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := other.WorkspaceByEmail(context.Background(), f.slug+"@example.test")
+	if err != nil || ws == nil || ws.Subscription == nil || ws.Tenant == nil || ws.Invoice != nil {
+		t.Fatalf("optional invoice semantics changed: workspace=%+v err=%v", ws, err)
+	}
+	view, err := dashboardView(&session{Email: f.slug+"@example.test"}, ws, time.Now().UTC())
+	if err != nil || view["onboarded"] != true || view["invoice"] != nil {
+		t.Fatalf("dashboard optional invoice projection=%v err=%v", view, err)
 	}
 }
