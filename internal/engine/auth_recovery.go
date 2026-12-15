@@ -33,6 +33,8 @@ type AuthAuditEvent struct {
 
 var errInvalidAuthToken = errors.New("invalid or expired link")
 
+var errAuthStoreUnavailable = errors.New("authentication store unavailable")
+
 // A single current token per purpose; only its SHA-256 is stored.
 func (s *Store) issueAuthToken(email, purpose string, now time.Time) (string, error) {
 	email = normalizeEmail(email)
@@ -58,7 +60,7 @@ func (s *Store) issueAuthToken(email, purpose string, now time.Time) (string, er
 			ON CONFLICT(email,purpose) DO UPDATE SET token_hash=EXCLUDED.token_hash, expires_at=EXCLUDED.expires_at`,
 			email, purpose, t.Hash, t.ExpiresAt)
 		if err != nil {
-			return "", err
+			return "", errAuthStoreUnavailable
 		}
 		if tag.RowsAffected() != 1 {
 			return "", errInvalidAuthToken
@@ -89,7 +91,7 @@ func (s *Store) issueAuthToken(email, purpose string, now time.Time) (string, er
 		} else {
 			s.AuthTokens[key] = old
 		}
-		return "", err
+		return "", errAuthStoreUnavailable
 	}
 	return token, nil
 }
@@ -237,22 +239,33 @@ func (a *authService) authSessionView(sess *session) map[string]any {
 }
 
 func (s *Store) auditAuth(email, action, outcome string, now time.Time) {
+	_ = s.recordAuthAudit(email, action, outcome, now)
+}
+
+func (s *Store) recordAuthAudit(email, action, outcome string, now time.Time) error {
 	email = normalizeEmail(email)
 	if !validEmail(email) || len(email) > 320 {
 		email = ""
 	}
 	event := AuthAuditEvent{ID: newID(), Email: email, Action: action, Outcome: outcome, CreatedAt: now.UTC()}
 	if s.pg != nil {
-		_, _ = s.pg.Exec(context.Background(), `INSERT INTO auth_audit(id,email,action,outcome,created_at) VALUES($1,$2,$3,$4,$5)`, event.ID, event.Email, event.Action, event.Outcome, event.CreatedAt)
-		return
+		if _, err := s.pg.Exec(context.Background(), `INSERT INTO auth_audit(id,email,action,outcome,created_at) VALUES($1,$2,$3,$4,$5)`, event.ID, event.Email, event.Action, event.Outcome, event.CreatedAt); err != nil {
+			return errAuthStoreUnavailable
+		}
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	before := append([]AuthAuditEvent(nil), s.AuthAudit...)
 	s.AuthAudit = append(s.AuthAudit, event)
 	if len(s.AuthAudit) > 10000 {
 		s.AuthAudit = s.AuthAudit[len(s.AuthAudit)-10000:]
 	}
-	_ = s.save()
+	if err := s.save(); err != nil {
+		s.AuthAudit = before
+		return errAuthStoreUnavailable
+	}
+	return nil
 }
 
 func (a *authService) handleAuthAudit(w http.ResponseWriter, r *http.Request) {
