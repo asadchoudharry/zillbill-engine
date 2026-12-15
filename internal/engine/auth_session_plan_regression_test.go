@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -760,7 +761,7 @@ func TestJSONDurableSessionPersistenceAndRevocationRollback(t *testing.T) {
 	t.Run("single revoke restores record after failed save", func(t *testing.T) {
 		s := newJSONSaveFailureStore(t)
 		s.Sessions["hash-one"] = &StoredSession{Email: "session@example.test", SessionID: "public-one", ExpiresAt: now.Add(time.Hour)}
-		if revoked, err := s.revokeManagedSession(ctx, "session@example.test", "public-one"); revoked || !errors.Is(err, errManagedSessionNotFound) && !errors.Is(err, errAuthStoreUnavailable) {
+		if revoked, err := s.revokeManagedSession(ctx, "session@example.test", "public-one"); revoked || !errors.Is(err, errAuthStoreUnavailable) {
 			// Failure is injected by save(); the exact public result must be
 			// an error and the original session must remain present.
 			t.Fatalf("revoke result=(%v,%v)", revoked, err)
