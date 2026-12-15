@@ -314,23 +314,32 @@ func (a *authService) authSessionView(ctx context.Context, sess *session) map[st
 	return view
 }
 
-func (s *Store) auditAuth(email, action, outcome string, now time.Time) {
+func (s *Store) auditAuth(email, action, outcome string, now time.Time) { _ = s.recordAuthAudit(email, action, outcome, now) }
+
+func (s *Store) recordAuthAudit(email, action, outcome string, now time.Time) error {
 	email = normalizeEmail(email)
 	if !validEmail(email) || len(email) > 320 {
 		email = ""
 	}
 	event := AuthAuditEvent{ID: newID(), Email: email, Action: action, Outcome: outcome, CreatedAt: now.UTC()}
 	if s.pg != nil {
-		_, _ = s.pg.Exec(context.Background(), `INSERT INTO auth_audit(id,email,action,outcome,created_at) VALUES($1,$2,$3,$4,$5)`, event.ID, event.Email, event.Action, event.Outcome, event.CreatedAt)
-		return
+		if _, err := s.pg.Exec(context.Background(), `INSERT INTO auth_audit(id,email,action,outcome,created_at) VALUES($1,$2,$3,$4,$5)`, event.ID, event.Email, event.Action, event.Outcome, event.CreatedAt); err != nil {
+			return errAuthStoreUnavailable
+		}
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	before := append([]AuthAuditEvent(nil), s.AuthAudit...)
 	s.AuthAudit = append(s.AuthAudit, event)
 	if len(s.AuthAudit) > 10000 {
 		s.AuthAudit = s.AuthAudit[len(s.AuthAudit)-10000:]
 	}
-	_ = s.save()
+	if err := s.save(); err != nil {
+		s.AuthAudit = before
+		return errAuthStoreUnavailable
+	}
+	return nil
 }
 
 func (a *authService) handleAuthAudit(w http.ResponseWriter, r *http.Request) {

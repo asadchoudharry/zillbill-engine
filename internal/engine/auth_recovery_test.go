@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"path/filepath"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -148,5 +151,44 @@ func TestTurnstileOwnLogin(t *testing.T) {
 	body = strings.TrimSuffix(body, "}") + `,"turnstile_token":"valid-test-token"}`
 	if rec = ownAuthCall(t, h, "POST", "/api/v1/auth/register", body, ""); rec.Code != 201 {
 		t.Fatalf("valid challenge %d %s", rec.Code, rec.Body)
+	}
+}
+
+
+func TestAuthAuditJSONPersistenceFailureRestoresSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth-state.json")
+	s, err := NewStore(path)
+	if err != nil { t.Fatal(err) }
+	if err := s.save(); err != nil { t.Fatal(err) }
+	before, err := os.ReadFile(path)
+	if err != nil { t.Fatal(err) }
+	s.path = filepath.Join(path, "blocked")
+	if err := os.Mkdir(s.path, 0700); err != nil { t.Fatal(err) }
+	if err := s.recordAuthAudit("audit@example.test", "login", "success", time.Now().UTC()); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("audit persistence error=%v, want errAuthStoreUnavailable", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil { t.Fatal(err) }
+	if !bytes.Equal(before, after) || len(s.AuthAudit) != 0 {
+		t.Fatal("failed audit persistence changed snapshot or retained unsaved event")
+	}
+}
+
+func TestAuthTokenIssueJSONPersistenceFailureRestoresPreviousToken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "token-state.json")
+	s, err := NewStore(path)
+	if err != nil { t.Fatal(err) }
+	s.AuthUsers["auth"] = &AuthUser{ID:"auth",Email:"token@example.test",Name:"Owner"}
+	if err := s.save(); err != nil { t.Fatal(err) }
+	old := &AuthToken{Email:"token@example.test",Purpose:"verify",Hash:"old",ExpiresAt:time.Now().Add(time.Hour)}
+	s.AuthTokens["verify:token@example.test"] = old
+	if err := s.save(); err != nil { t.Fatal(err) }
+	s.path = filepath.Join(path, "blocked")
+	if err := os.Mkdir(s.path, 0700); err != nil { t.Fatal(err) }
+	if _, err := s.issueAuthToken("token@example.test", "verify", time.Now().UTC()); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("token persistence error=%v, want errAuthStoreUnavailable", err)
+	}
+	if s.AuthTokens["verify:token@example.test"] != old {
+		t.Fatal("failed token persistence did not restore previous token")
 	}
 }
