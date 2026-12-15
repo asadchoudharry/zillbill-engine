@@ -484,7 +484,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 		}
 		u, err := s.RegisterAuthUser(r.Context(), in.Name, in.Email, in.Phone, in.Password, auth.now().UTC())
 		if errors.Is(err, errAuthExists) {
-			s.auditAuth(in.Email, "register", "rejected", auth.now())
+			s.auditAuthBestEffort(in.Email, "register", "rejected", auth.now())
 			writeJSON(w, 409, map[string]string{"error": "An account with this email already exists. Please log in."})
 			return
 		}
@@ -501,7 +501,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			writeJSON(w, 500, map[string]string{"error": "could not create session"})
 			return
 		}
-		s.auditAuth(u.Email, "register", "success", auth.now())
+		s.auditAuthBestEffort(u.Email, "register", "success", auth.now())
 		view := auth.authSessionView(r.Context(), sess)
 		view["verification_email_sent"] = auth.issueAndSend(u.Email, "verify")
 		writeJSON(w, 201, view)
@@ -526,7 +526,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 		}
 		name, err := s.AuthenticateOwn(r.Context(), in.Email, in.Password, auth.now().UTC())
 		if errors.Is(err, errAuthLocked) {
-			s.auditAuth(in.Email, "lockout", "rejected", auth.now())
+			s.auditAuthBestEffort(in.Email, "lockout", "rejected", auth.now())
 			writeJSON(w, 429, map[string]string{"error": "Too many wrong attempts. Please wait 15 minutes and try again."})
 			return
 		}
@@ -535,7 +535,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			return
 		}
 		if err != nil {
-			s.auditAuth(in.Email, "login", "rejected", auth.now())
+			s.auditAuthBestEffort(in.Email, "login", "rejected", auth.now())
 			writeJSON(w, 401, map[string]string{"error": "Email or password is incorrect."})
 			return
 		}
@@ -548,7 +548,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			writeJSON(w, 500, map[string]string{"error": "could not create session"})
 			return
 		}
-		s.auditAuth(sess.Email, "login", "success", auth.now())
+		s.auditAuthBestEffort(sess.Email, "login", "success", auth.now())
 		writeJSON(w, 200, auth.authSessionView(r.Context(), sess))
 	}))
 	// Migration: a session that arrived via Rektrs ID can set an own
@@ -579,7 +579,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			}
 			return
 		}
-		s.auditAuth(sess.Email, "set_password", "success", auth.now())
+		s.auditAuthBestEffort(sess.Email, "set_password", "success", auth.now())
 		writeJSON(w, 200, map[string]any{"ok": true})
 	}))
 	mux.HandleFunc("GET /api/v1/auth/mode", func(w http.ResponseWriter, r *http.Request) {

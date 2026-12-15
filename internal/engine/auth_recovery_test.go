@@ -3,14 +3,15 @@ package engine
 import (
 	"bytes"
 	"context"
-	"errors"
-	"path/filepath"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"sync"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -162,7 +163,7 @@ func TestAuthAuditJSONPersistenceFailureRestoresSnapshot(t *testing.T) {
 	if err := s.save(); err != nil { t.Fatal(err) }
 	before, err := os.ReadFile(path)
 	if err != nil { t.Fatal(err) }
-	s.path = filepath.Join(path, "blocked")
+	s.path = filepath.Join(t.TempDir(), "blocked-state")
 	if err := os.Mkdir(s.path, 0700); err != nil { t.Fatal(err) }
 	if err := s.recordAuthAudit("audit@example.test", "login", "success", time.Now().UTC()); !errors.Is(err, errAuthStoreUnavailable) {
 		t.Fatalf("audit persistence error=%v, want errAuthStoreUnavailable", err)
@@ -183,12 +184,102 @@ func TestAuthTokenIssueJSONPersistenceFailureRestoresPreviousToken(t *testing.T)
 	old := &AuthToken{Email:"token@example.test",Purpose:"verify",Hash:"old",ExpiresAt:time.Now().Add(time.Hour)}
 	s.AuthTokens["verify:token@example.test"] = old
 	if err := s.save(); err != nil { t.Fatal(err) }
-	s.path = filepath.Join(path, "blocked")
+	s.path = filepath.Join(t.TempDir(), "blocked-state")
 	if err := os.Mkdir(s.path, 0700); err != nil { t.Fatal(err) }
 	if _, err := s.issueAuthToken("token@example.test", "verify", time.Now().UTC()); !errors.Is(err, errAuthStoreUnavailable) {
 		t.Fatalf("token persistence error=%v, want errAuthStoreUnavailable", err)
 	}
 	if s.AuthTokens["verify:token@example.test"] != old {
 		t.Fatal("failed token persistence did not restore previous token")
+	}
+}
+
+
+func TestJSONAuthAuditReadSortsAndCapsEvents(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 105; i++ {
+		s.AuthAudit = append(s.AuthAudit, AuthAuditEvent{
+			ID: fmt.Sprintf("audit-%03d", i), Email: "audit@example.test",
+			Action: "login", Outcome: "success", CreatedAt: base.Add(time.Duration(i) * time.Second),
+		})
+	}
+	h := HandlerWithConfig(s, OIDCConfig{AllowHeaderAdmin: true})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/auth-audit", nil)
+	req.Header.Set("X-Admin-Email", MasterAdminEmail)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("audit read HTTP=%d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Events []AuthAuditEvent `json:"events"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Events) != 100 {
+		t.Fatalf("audit read returned %d events, want 100", len(payload.Events))
+	}
+	if payload.Events[0].ID != "audit-104" || payload.Events[99].ID != "audit-005" {
+		t.Fatalf("audit ordering/limit incorrect: first=%s last=%s", payload.Events[0].ID, payload.Events[99].ID)
+	}
+	if len(s.AuthAudit) != 105 {
+		t.Fatalf("read mutated audit history: retained %d events, want 105", len(s.AuthAudit))
+	}
+}
+
+func TestPostgresAuthTokenAndAuditStorageFailuresMapToUnavailable(t *testing.T) {
+	s, other := billingTestStores(t)
+	ctx := context.Background()
+	f := seedBillingFixture(t, s, "auth-audit-storage-failure", time.Now().UTC())
+	email := f.slug + "@example.test"
+	if _, err := s.pg.Exec(ctx, `INSERT INTO auth_users(id,email,name,phone,password_hash,created_at)
+		VALUES($1,$2,'Owner','',$3,now())`, newID(), email, "test-password-hash"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pg.Exec(ctx, "ALTER TABLE auth_tokens RENAME TO auth_tokens_unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.issueAuthToken(email, "reset", time.Now().UTC()); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("PostgreSQL token issuance error=%v, want errAuthStoreUnavailable", err)
+	}
+	if _, err := s.pg.Exec(ctx, "ALTER TABLE auth_tokens_unavailable RENAME TO auth_tokens"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pg.Exec(ctx, "ALTER TABLE auth_audit RENAME TO auth_audit_unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.recordAuthAudit(email, "login", "success", time.Now().UTC()); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("PostgreSQL audit write error=%v, want errAuthStoreUnavailable", err)
+	}
+	h := HandlerWithConfig(other, OIDCConfig{AllowHeaderAdmin: true})
+	read := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/auth-audit", nil)
+		req.Header.Set("X-Admin-Email", MasterAdminEmail)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := read()
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "Audit unavailable") ||
+		strings.Contains(rec.Body.String(), "auth_audit_unavailable") {
+		t.Fatalf("missing audit table HTTP=%d body=%s, want generic 503", rec.Code, rec.Body.String())
+	}
+	if _, err := s.pg.Exec(ctx, `CREATE TABLE auth_audit (
+		id TEXT NOT NULL, email TEXT NOT NULL, action TEXT NOT NULL, outcome TEXT NOT NULL, created_at BIGINT NOT NULL
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pg.Exec(ctx, `INSERT INTO auth_audit(id,email,action,outcome,created_at)
+		VALUES('scan-failure','audit@example.test','login','success',1)`); err != nil {
+		t.Fatal(err)
+	}
+	rec = read()
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "Audit unavailable") {
+		t.Fatalf("audit scan failure HTTP=%d body=%s, want generic 503", rec.Code, rec.Body.String())
 	}
 }
