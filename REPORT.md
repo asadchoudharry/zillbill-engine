@@ -1,3 +1,20 @@
+## Third Go vet failure — evidence and correction — 2026-12-15
+
+- Run 49580398125: FAIL. Go 1.24 setup and changed-file formatting passed. Go vet failed with exact diagnostic `internal/engine/customer_workspace_consistency_test.go:5:2: "encoding/json" imported and not used`. Unit/PostgreSQL and race steps were skipped.
+- Removed the unused standard-library encoding/json import from customer_workspace_consistency_test.go.
+- Added customer_workspace_consistency_test.go to the targeted gofmt command.
+- Fix branch: chatgpt/auth-session-ci-vet-fix-3-20261215-2055.
+- Parent: d4e472e929f8d263cd7a05e252c641f7267c8fba.
+- Implementation commit: 0d54b0266f3fa8b23d65831e34980180ccfb4075.
+- Tree: bbefbea688565326e4586d6c86438a949a109c83.
+- Files changed: internal/engine/customer_workspace_consistency_test.go; .github/workflows/zillbill-engine-regression.yml; REPORT.md.
+- Latest fix branch Go 1.24 workflow: NOT RUN at time of report update.
+- Vet, unit/PostgreSQL integration, race suite after this correction: NOT RUN.
+- Prior run 49580398125 remains FAIL; no green status inferred.
+- Muse gate/merge/deployment: PENDING; not performed.
+
+Next: inspect the CI run for this third fix branch, continue from exact diagnostics, and do not move to unrelated work until Go vet, unit/PostgreSQL integration and race jobs complete or a precise blocker is documented.
+
 ## Second Go vet failure — evidence and correction — 2026-12-15
 
 - Follow-up run 49574355999: FAIL. Changed-file formatting passed. Go vet failed with exact diagnostic `internal/engine/admin_demo_status_test.go:11:2: "time" imported and not used`. Unit/PostgreSQL and race steps were skipped.
