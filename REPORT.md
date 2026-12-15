@@ -1768,3 +1768,7 @@ Poll the race job; run the new acceptance tests on the exact next commit; correc
 
 ### Test import correction
 The new HTTP acceptance test references `pgxpool.New`; its missing import was detected during source review before the run for the new HEAD. This is corrected in the follow-up commit. The preceding run 49637265030 passed all workflow steps on its own exact HEAD 7c25877..., including race/PostgreSQL integration; it did not include the new acceptance test file changes.
+
+
+### Follow-up CI import fix — 2026-12-16
+Run 49639624027 tested HEAD dc7c5b6ac3f06f2e8b8c3eba757fef40c3de026b and failed at vet: `internal/engine/auth_session_plan_regression_test.go:855:15: undefined: pgxpool`. The newly added acceptance test used pgxpool without importing it. The test import is corrected in the next commit. Go 1.24 setup and formatting/diff-check: PASS; vet: FAIL; unit/PostgreSQL and race stages: SKIPPED. The subsequent commit 026e7c03774ece1e8f978d72d911964ea0af86ce adds the import, but its workflow result is pending; do not mark vet/tests PASS until observed.
