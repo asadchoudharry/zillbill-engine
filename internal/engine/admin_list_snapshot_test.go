@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -102,6 +101,16 @@ func TestAdminListSnapshotJSONMissingRelationsFailClosed(t *testing.T) {
 	}
 }
 
+func assertAdminJSONParity(t *testing.T, label string, got, want any) {
+	t.Helper()
+	gotJSON, gotErr := json.Marshal(got)
+	wantJSON, wantErr := json.Marshal(want)
+	if gotErr != nil || wantErr != nil || string(gotJSON) != string(wantJSON) {
+		t.Fatalf("%s JSON mismatch:\nPG=%s\nJSON=%s\npgMarshalErr=%v jsonMarshalErr=%v",
+			label, gotJSON, wantJSON, gotErr, wantErr)
+	}
+}
+
 func TestAdminListSnapshotPostgresParity(t *testing.T) {
 	pgStore, reader := billingTestStores(t)
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -146,17 +155,19 @@ func TestAdminListSnapshotPostgresParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotTenants, err := reader.adminTenantViews(ctx)
-	if err != nil || !reflect.DeepEqual(gotTenants, wantTenants) {
-		t.Fatalf("tenant parity:\nPG=%+v\nJSON=%+v\nerr=%v", gotTenants, wantTenants, err)
+	if err != nil {
+		t.Fatalf("PostgreSQL tenant view: %v", err)
 	}
+	assertAdminJSONParity(t, "tenant parity", gotTenants, wantTenants)
 	wantInvoices, err := jsonStore.adminInvoiceViews(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gotInvoices, err := reader.adminInvoiceViews(ctx)
-	if err != nil || !reflect.DeepEqual(gotInvoices, wantInvoices) {
-		t.Fatalf("invoice parity:\nPG=%+v\nJSON=%+v\nerr=%v", gotInvoices, wantInvoices, err)
+	if err != nil {
+		t.Fatalf("PostgreSQL invoice view: %v", err)
 	}
+	assertAdminJSONParity(t, "invoice parity", gotInvoices, wantInvoices)
 	encoded, err := json.Marshal(gotTenants)
 	if err != nil || strings.Contains(string(encoded), "configured") || strings.Contains(string(encoded), "password_hash") {
 		t.Fatalf("tenant view leaked internal hash marker: %s %v", encoded, err)

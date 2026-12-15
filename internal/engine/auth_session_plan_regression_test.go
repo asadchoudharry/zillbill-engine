@@ -388,7 +388,7 @@ func TestPostgresProfileLinkedWriteFailureRollsBackWholeTransaction(t *testing.T
 	if _, err := s.pg.Exec(ctx, "ALTER TABLE auth_sessions RENAME TO auth_sessions_unavailable"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := other.updateCustomerProfile(ctx, email, "After", "222", time.Now().UTC()); !errors.Is(err, errCustomerStoreUnavailable) {
+	if _, err := other.updateCustomerProfile(ctx, email, "After", "+1 (555) 123-4567", time.Now().UTC()); !errors.Is(err, errCustomerStoreUnavailable) {
 		t.Fatalf("linked profile write error=%v, want errCustomerStoreUnavailable", err)
 	}
 	var profiles int
