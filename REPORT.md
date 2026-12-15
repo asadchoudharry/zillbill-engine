@@ -1,5 +1,64 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Error-aware master-admin demo lead status mutations — source delivered, Muse gate pending
+
+Branch: chatgpt/demo-status-mutations.
+Preserved demo pagination parent: 864de3d2c236607119e0fe579e4ff1cb5556ebba.
+Implementation: dc85fcdc5cd3a9d81fcf61a13d7c4b50935cbe3d.
+Regression tests: a62d887376a269e1f71a79bc621985c85cffda7e.
+SQL/cache correction: 1a2993c58bc1b6ffd08b75cb9b4306d82bcdb259.
+Formatting commit: 9c86faca803921e4afdecd0700ed7825938db250.
+Paired website implementation/tests: asadchoudharry/zillbillwebsite@3b9b77ef1fef533d705f33bdfba7460b42599f07.
+
+### Delivered
+
+- Typed errors distinguish invalid status, absent lead and unavailable storage.
+- PostgreSQL uses one atomic UPDATE ... RETURNING with a ten-second timeout. pgx.ErrNoRows alone maps to 404; every other query/scan failure maps to a generic storage-unavailable error (503), never a false not-found.
+- JSON store updates under its mutex. A failed save restores the complete previous DemoRequest value before releasing the lock. Nil records fail closed.
+- Master-admin route maps invalid status / malformed JSON to 400, missing record to 404, storage failure to 503, and only returns HTTP 200 with {demo_request:..., confirmed:true} after successful persistence. Cache-Control no-store. Existing master-admin authorization retained. Database details are not exposed.
+- Website requires the explicit confirmation flag and matching lead ID/status before showing success. Distinct guidance for 400/404/503; unknown/502 outcomes remain unconfirmed. The current list is refreshed after every attempt, without optimistic status mutation. Existing local in-flight guard remains.
+- No public demo intake, lead contents, billing, POS, Keycloak or Operqon behavior changed. No production lead records read or modified.
+
+### Files changed
+
+Engine:
+- internal/engine/admin.go
+- internal/engine/admin_demo_status.go
+- internal/engine/admin_demo_status_test.go
+
+Website:
+- package.json
+- src/lib/admin-demo-page.ts
+- src/lib/api.ts
+- src/pages/admin/AdminDemoRequestsPage.tsx
+- tests/demo-status-mutation.test.mjs
+
+### Verification evidence
+
+- Remote feature branch, commit ancestry, source/test blobs and final refs: PASS.
+- Exact committed production source admin_demo_status.go hash bae9d22420a477c35b17bbfe29ae42bf326df0aa and test file hash a62b6aa767c5cfcfbb940d9e660a5c9c68af4f59 verified against local gofmt output.
+- Isolated Go 1.23.2 harness compiled the exact committed production method with minimal Store and pgx interface stubs; go test -race -v ./...: 2 PASS, 0 FAIL, 0 SKIP. Covered 30 concurrent JSON updates with per-call confirmed return values, invalid/missing status, failed file save and rollback. This is not full-engine execution.
+- gofmt -l on the committed production and regression Go files: PASS (no output).
+- Node v22.16.0: node --experimental-strip-types --test tests/admin-demo-page.test.mjs tests/demo-status-mutation.test.mjs: 5 PASS, 0 FAIL, 0 SKIP. Exact committed helper/test blob hashes matched local git hash-object: 7047e3bb4bc1cdfc6c858b8a484ce8653af4954e and fa13bbec568d03b68113a9cb6b151e7258e14da9. Existing pagination tests also passed.
+- TypeScript 5.8.3 strict helper check (tsc --noEmit --strict --noUnusedLocals --noUnusedParameters --target ES2022 --module ESNext --lib ES2022,DOM src/lib/admin-demo-page.ts): PASS.
+- Full engine compile, go vet, full go test, full engine race suite, HTTP integration against real Handler, PostgreSQL status/error/concurrency tests: NOT RUN. Repository requires Go 1.24; local Go 1.23.2. No configured disposable PostgreSQL instance or psql binary. Full checkout not attempted.
+- Full website type check/build/lint, live BFF/proxy, responsive/browser interaction: NOT RUN.
+- Production deployment: NOT RUN.
+
+### Limits and operational notes
+
+PostgreSQL and JSON updates serialize writes to the same record using their respective database row update and in-process mutex. Concurrent updates are last-committer-wins; each successful response contains the status returned by that specific write, not a guarantee it remains current after a later concurrent update. Website refreshes after mutation and does not optimistically overwrite the row. A network loss after a database commit can still make the caller uncertain; the UI therefore does not infer rollback and asks it to refresh before retrying. The ten-second DB timeout is an implementation default. JSON rollback covers in-memory state if save fails; this is not a cross-process JSON store.
+
+### Next queue
+
+Next independent item: error-aware master-admin tenant and invoice list retrieval. Existing adminListPG suppresses query/scan errors and returns partially populated or empty slices; GET /api/v1/admin/tenants and GET /api/v1/admin/invoices can therefore present incomplete data as valid. Add context-aware typed reads, fail the whole response with a generic 503 on any required query/scan error, and test JSON/PostgreSQL parity and failure propagation. Admin overview/other unrelated endpoints remain separate. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery history (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Master-admin demo-request pagination and retrieval errors — source delivered, Muse gate pending
 
 Branch: chatgpt/admin-demo-pagination.
