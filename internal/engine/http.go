@@ -265,32 +265,50 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	// Tenant resolution for <slug>.zillbill.com (ZB-4). Public and
 	// minimal: slug/status/branch only. Unknown or reserved slug: 404.
 	mux.HandleFunc("GET /api/v1/tenant/resolve", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		slug := r.URL.Query().Get("slug")
 		if slug == "" {
 			slug = TenantSlugFromHost(r.Host)
 		}
-		ten := s.TenantBySlug(slug)
-		if ten == nil {
-			writeJSON(w, 404, map[string]string{"error": "tenant not found"})
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		ten, err := s.TenantBySlug(ctx, slug)
+		if errors.Is(err, ErrTenantNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"tenant": tenantPublicView(ten)})
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant lookup unavailable; retry the request"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tenant": tenantPublicView(ten)})
 	})
 	// Caddy on-demand TLS gate (ZB-4): approve a certificate only for a
 	// real tenant hostname. Loopback only — Caddy's ask proxy is the
 	// sole caller; public callers get 403 even for real tenants.
 	mux.HandleFunc("GET /internal/tls-ask", func(w http.ResponseWriter, r *http.Request) {
 		if !isLoopbackRequest(r) {
-			writeJSON(w, 403, map[string]string{"error": "forbidden"})
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 			return
 		}
 		domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
 		slug := TenantSlugFromHost(domain)
-		if slug == "" || s.TenantBySlug(slug) == nil {
-			writeJSON(w, 403, map[string]string{"error": "not a tenant hostname"})
+		if slug == "" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "not a tenant hostname"})
 			return
 		}
-		writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		_, err := s.TenantBySlug(ctx, slug)
+		if errors.Is(err, ErrTenantNotFound) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "not a tenant hostname"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant lookup unavailable; retry the certificate check"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "slug": slug})
 	})
 	// Caddy forward_auth gate for the POS surfaces served on tenant
 	// hosts. Owner ruling 2026-12-14: POS par bhi Zill Bill ka apna
