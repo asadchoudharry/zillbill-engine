@@ -1,3 +1,16 @@
+## Final CI result — run 49594833710 — 2026-12-15
+
+- Run conclusion: SUCCESS.
+- Source commit tested: 4eb6b07b9b12d834b1da1226991d9568000bbcff.
+- Go 1.24.13 setup: PASS.
+- PostgreSQL service initialization: PASS.
+- Changed-file formatting: PASS.
+- go vet ./...: PASS.
+- go test -count=1 ./... (unit + PostgreSQL integration): PASS.
+- go test -race -count=1 ./...: PASS.
+- Cleanup: PASS.
+- This completes the requested Go 1.24, PostgreSQL and race gates for the auth/session/profile reliability slice. The prior run 49593252999 remains recorded as FAIL due to the unsynchronized test clock; the corrected run 49594833710 is the authoritative successful rerun.
+
 ## Race detector finding and test-clock correction — 2026-12-15
 
 ### CI run 49593252999 — completed result
