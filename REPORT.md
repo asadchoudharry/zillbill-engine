@@ -1,3 +1,21 @@
+## Go vet failure correction — run 49606457363
+
+- Run 49606457363: FAIL at go vet. Go 1.24 setup and formatting: PASS. Unit/PostgreSQL and race: SKIPPED.
+- Exact compiler/vet diagnostics: auditAuth undefined at customer.go lines 698, 708, 745 and session_management.go lines 691, 724, 739, 761, 766.
+- Cause: helper renamed to auditAuthBestEffort but all runtime call sites were not migrated.
+- Correction branch: chatgpt/auth-audit-callsite-vet-fix-20261215-2315.
+- Parent: 5ba4c260d5aca86ad1a7fef79dac93112022b59f.
+- Implementation commit: 5aa43cf03080f562729c96186608d2715455ceda.
+- Tree: af5ce6218216bbb36b3e9452d2fc5ca43c741b57.
+- Files: internal/engine/customer.go; internal/engine/session_management.go; .github/workflows/zillbill-engine-regression.yml; REPORT.md.
+- All remaining call sites changed to explicitly named best-effort audit helper; changed Go files added to formatter.
+- New Go 1.24, formatting, vet, unit/PostgreSQL and race: NOT RUN at report update.
+- Previous run 49606457363 remains FAIL. Muse gate/merge/deployment pending.
+
+Next: inspect this branch's Go 1.24 workflow and logs. Fix evidence-backed failures. Audit all auth audit call sites for explicit best-effort vs required durability and test the read endpoint's missing-table/scan-error behavior.
+
+---
+
 ## Auth recovery and audit read/persistence hardening — 2026-12-15
 
 Repository: asadchoudharry/zillbill-engine.
