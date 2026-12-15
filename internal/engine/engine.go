@@ -731,4 +731,3 @@ func (s *Store) CreateDemoRequest(in DemoRequest, now time.Time) (*DemoRequest, 
 	}
 	return &stored, nil
 }
-
