@@ -379,14 +379,34 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 		return 0, errCurrentSessionUnavailable
 	}
 	if s.pg != nil {
-		tag, err := s.pg.Exec(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND id_hash<>$2`, email, currentHash)
+		tx, err := s.pg.Begin(ctx)
 		if err != nil {
+			return 0, err
+		}
+		defer tx.Rollback(ctx)
+		var exists int
+		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE email=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&exists)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, errCurrentSessionUnavailable
+		}
+		if err != nil {
+			return 0, err
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND id_hash<>$2`, email, currentHash)
+		if err != nil {
+			return 0, err
+		}
+		if err = tx.Commit(ctx); err != nil {
 			return 0, err
 		}
 		return tag.RowsAffected(), nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	current := s.Sessions[currentHash]
+	if current == nil || current.Email != email {
+		return 0, errCurrentSessionUnavailable
+	}
 	removed := map[string]*StoredSession{}
 	for key, stored := range s.Sessions {
 		if stored.Email == email && key != currentHash {
@@ -421,6 +441,14 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 			return 0, err
 		}
 		defer tx.Rollback(ctx)
+		var currentSession int
+		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE email=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&currentSession)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, errCurrentSessionUnavailable
+		}
+		if err != nil {
+			return 0, err
+		}
 		var existing string
 		err = tx.QueryRow(ctx, `SELECT password_hash FROM auth_users WHERE email=$1 FOR UPDATE`, email).Scan(&existing)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -449,6 +477,10 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	current := s.Sessions[currentHash]
+	if current == nil || current.Email != email {
+		return 0, errCurrentSessionUnavailable
+	}
 	var user *AuthUser
 	for _, u := range s.AuthUsers {
 		if u.Email == email {
