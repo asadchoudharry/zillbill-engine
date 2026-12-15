@@ -1,5 +1,66 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Transactional PostgreSQL billing cycle — source delivered, Muse gate pending
+
+Branch: chatgpt/transactional-billing-cycle.
+Preserved reminder delivery parent: 32d65b562d6094acc955f17851b77d08bf65ebef.
+Implementation: 8bfd1f0f34c080f972d35e19d1f4653033cd5693.
+Regression tests: a70639e30b568a4de4b393b3cca7108f62848b8d.
+Website unchanged; paired reminder website head remains d2cfc33066a2ce92ac57482b9981b551bb8ee657.
+
+### Delivered source
+
+- PostgreSQL billing candidates are identities only. Acquire an account row lock in an explicit read-committed transaction and re-read current subscription status, price and period before acting.
+- Expiry, suspension, renewal invoice and eligible reminder are committed together, per subscription. A failed account does not roll back another account's completed transaction. Counts are accumulated only after acknowledged commit.
+- Existing unique renewal index and reminder dedupe key preserved. Reuse the actual existing renewal ID, avoid generating a payment reminder for a paid or void invoice, reject a conflicting reminder link instead of rewriting delivery history.
+- Invoice payment, trial extension and tenant activation/suspension use the same account-first lock protocol; admin operations changing multiple records now commit atomically. Existing pricing, one-month payment extension, trial duration, expiry timing and plan policy remain unchanged.
+- BillingResult.failed is an additive, omitted-when-zero field. Existing admin billing-run endpoint returns HTTP 503 plus committed counts and a generic error when work is unconfirmed; background worker logs only a failure count and retries eligible records at its next scheduled tick.
+- No schema migration or website change required. No production database, mail, POS repository, auth realm or commercial policy modification.
+
+### Files changed
+
+cmd/zillbill/main.go
+internal/engine/admin.go
+internal/engine/billing_transaction.go
+internal/engine/billing_transaction_test.go
+internal/engine/engine.go
+internal/engine/http.go
+internal/engine/postgres.go
+REPORT.md
+
+### Verification evidence
+
+- Remote implementation and test commits retrieved, parent chain verified from 32d65b562d6094acc955f17851b77d08bf65ebef: PASS.
+- Remote implementation file list and regression file list verified: PASS.
+- Committed blobs: billing_transaction.go a46f1c1725f5b9376b9f78a9e0bd03a687d3433b; billing_transaction_test.go 736b9313bcdae95d4eb0b99f763a76ea3704be9a. Five named PostgreSQL tests confirmed present. This is source inspection, not execution.
+- Local full checkout/build/gofmt/vet/go test/race: NOT RUN. Container go version reports go1.23.2; go.mod requires Go 1.24. getent hosts github.com returned no address. No full checkout was attempted. No psql, postgres or docker command was available in the container; no disposable PostgreSQL instance was supplied.
+- TestBillingTransactionPostgresRollbackAndRetry: NOT RUN.
+- TestBillingTransactionPostgresConcurrentExpiry: NOT RUN.
+- TestBillingTransactionPostgresStaleCandidate: NOT RUN.
+- TestBillingTransactionPostgresExistingRenewal: NOT RUN.
+- TestBillingTransactionPostgresPaymentAndExpiryRace: NOT RUN.
+- Existing regression suite, actual authenticated HTTP acceptance and production deployment: NOT RUN.
+- Website tests: NOT RUN (website unchanged).
+- Runtime tests executed this slice: 0. No runtime PASS asserted.
+
+### Muse gate
+
+Use Go 1.24 and an authorized disposable PostgreSQL database with ZILLBILL_TEST_DATABASE_URL. Run gofmt verification on the changed Go files, go vet ./..., go test ./..., and go test -race ./internal/engine -run '^TestBillingTransactionPostgres' -count=1 -v with the database variable present. Inspect named test output; a skipped integration test is not a pass. New tests create random isolated schemas and drop only those schemas; existing repository tests may truncate test tables, so never use production data. Verify actual admin authentication, 503 partial-failure semantics and old/new worker coordination before deployment.
+
+### Decisions and limitations
+
+Transactions are per subscription, not a global all-account transaction; ten-second transaction and thirty-second candidate-query timeouts are implementation defaults. An unacknowledged commit is reported as failed/unconfirmed rather than claiming rollback; existing database uniqueness and current-state rechecks make retry idempotent. The account lock coordinates upgraded engine writers; old-version writers do not participate, so Muse must stop old billing workers and coordinate rollout. If expiry wins a race before a payment, its then-valid renewal may exist; payment subsequently activates the tenant and the reminder dispatcher rechecks eligibility. Existing historical invoice settlement rules are not changed. Historical already-expired partial records are not automatically repaired, and the JSON development store's existing persistence behavior is unchanged. No destructive reconciliation or automatic invoice voiding added.
+
+### Next queue
+
+Next independent item: read-only legacy billing consistency diagnostics for already-expired subscriptions with missing renewal invoices/reminders or mismatched tenant state; surface discrepancies in master-admin with no payment, invoice or tenant mutations. Native POS SSO, verified login-email migration and automatic plan activation/proration remain contract-dependent. Muse retains merge/deploy authority.
+
+---
+
+## Previous delivery (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Billing reminder delivery reliability — source delivered, Muse gate pending
 
 Branch: chatgpt/billing-reminder-delivery.
