@@ -1,3 +1,41 @@
+## Auth recovery/audit CI failure correction — 2026-12-15
+
+### Run 49606457363
+- Go 1.24 setup: PASS.
+- Changed-file formatting: PASS.
+- go vet: FAIL — remaining auditAuth call sites in customer.go and session_management.go still used the removed method.
+- Unit/PostgreSQL: SKIPPED.
+- Race: SKIPPED.
+
+### Call-site fix and rerun 49607509602
+- Go 1.24 setup: PASS.
+- Formatting: PASS.
+- go vet: PASS.
+- Unit/PostgreSQL: FAIL.
+- Race: SKIPPED.
+- Exact failure: TestAuthTokenIssueJSONPersistenceFailureRestoresPreviousToken panicked on assignment to entry in nil map. The test fixture initialized AuthUsers but not AuthTokens before assigning its old token.
+
+### Latest fixture correction
+- Branch: chatgpt/auth-audit-callsite-vet-fix-20261215-2315.
+- Implementation commits: 5aa43cf03080f562729c96186608d2715455ceda; 4c28e81321eba0763f7668553399044b8266f20c4.
+- Parent for fixture correction: 8c89843d19c0ce9fa0651feba34148373593b25c.
+- Latest HEAD at report update: 4c28e81321eba0763f7668553399044b8266f20c.
+- Files in the call-site correction: customer.go, session_management.go, workflow YAML.
+- Fixture correction: auth_recovery_test.go now initializes AuthTokens before adding the prior token.
+- The full report history remains appended below and preserved.
+
+### Honest status
+- Source changes/commit verification: PASS.
+- Run 49606457363: FAIL (vet).
+- Run 49607509602: FAIL (unit test panic).
+- Latest Go 1.24/format/vet/unit/PostgreSQL/race after fixture correction: NOT RUN at report update.
+- Production acceptance: NOT RUN.
+- Muse merge/deployment: PENDING.
+
+Next: inspect the Go 1.24 run for the fixture correction. Fix only evidence-backed failures. Continue until all gates pass, then complete the full audit of audit write/read call sites. Do not claim tests green from source inspection.
+
+---
+
 ## Go vet failure correction — run 49606457363
 
 - Run 49606457363: FAIL at go vet. Go 1.24 setup and formatting: PASS. Unit/PostgreSQL and race: SKIPPED.
