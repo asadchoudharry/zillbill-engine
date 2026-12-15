@@ -326,9 +326,19 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		}
 		domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
 		slug := TenantSlugFromHost(domain)
-		allowed, _, _, found := s.TenantAccess(slug, time.Now().UTC())
-		if slug == "" || !found || !allowed {
-			writeJSON(w, 403, map[string]string{"error": "tenant access not allowed"})
+		if slug == "" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant access not allowed"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		allowed, _, _, err := s.TenantAccess(ctx, slug, time.Now().UTC())
+		if errors.Is(err, ErrTenantNotFound) || (err == nil && !allowed) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant access not allowed"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant access lookup unavailable; retry the request"})
 			return
 		}
 		uri := r.Header.Get("X-Forwarded-Uri")
@@ -345,8 +355,17 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 			writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
 			return
 		}
-		if tenantSurfaceAccess(s, auth, slug, r) {
-			writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
+		surfaceAllowed, surfaceErr := tenantSurfaceAccess(s, auth, slug, r)
+		if surfaceErr != nil {
+			if errors.Is(surfaceErr, ErrTenantNotFound) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant access not allowed"})
+			} else {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant identity lookup unavailable; retry the request"})
+			}
+			return
+		}
+		if surfaceAllowed {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "slug": slug})
 			return
 		}
 		// POS API call carrying the POS's own bearer session: let the

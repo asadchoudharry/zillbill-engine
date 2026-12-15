@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -618,28 +619,58 @@ func (s *Store) ExpireTrials(now time.Time) int {
 
 // TenantAccess reports whether a tenant slug may use the product right now:
 // provisioned tenant + trial/active subscription inside its period.
-func (s *Store) TenantAccess(slug string, now time.Time) (allowed bool, tenantStatus, subStatus string, found bool) {
+func (s *Store) TenantAccess(ctx context.Context, slug string, now time.Time) (allowed bool, tenantStatus, subStatus string, err error) {
+	slug = strings.ToLower(strings.TrimSpace(slug))
+	if slug == "" || IsReservedSlug(slug) {
+		return false, "", "", ErrTenantNotFound
+	}
+	if err := ctx.Err(); err != nil {
+		return false, "", "", err
+	}
 	if s.pg != nil {
-		return s.tenantAccessPG(slug, now)
+		return s.tenantAccessPG(ctx, slug, now)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, "", "", err
+	}
+	var tenant *Tenant
 	for _, ten := range s.Tenants {
-		if ten.Slug != slug {
+		if ten == nil {
+			return false, "", "", ErrTenantStoreUnavailable
+		}
+		if ten.Slug == slug {
+			if tenant != nil {
+				return false, "", "", ErrTenantStoreUnavailable
+			}
+			tenant = ten
+		}
+	}
+	if tenant == nil {
+		return false, "", "", ErrTenantNotFound
+	}
+	var latest *Subscription
+	for _, sub := range s.Subs {
+		if sub == nil {
+			return false, "", "", ErrTenantStoreUnavailable
+		}
+		if sub.AccountID != tenant.AccountID {
 			continue
 		}
-		tenantStatus = ten.Status
-		for _, sub := range s.Subs {
-			if sub.AccountID == ten.AccountID {
-				subStatus = sub.Status
-				allowed = ten.Status == "provisioned" &&
-					(sub.Status == "trial" || sub.Status == "active") &&
-					now.Before(sub.CurrentPeriodEnd)
-			}
+		if latest == nil || sub.CurrentPeriodEnd.After(latest.CurrentPeriodEnd) ||
+			(sub.CurrentPeriodEnd.Equal(latest.CurrentPeriodEnd) && sub.ID > latest.ID) {
+			latest = sub
 		}
-		return allowed, tenantStatus, subStatus, true
 	}
-	return false, "", "", false
+	tenantStatus = tenant.Status
+	if latest == nil {
+		return false, tenantStatus, "", nil
+	}
+	subStatus = latest.Status
+	allowed = tenant.Status == "provisioned" &&
+		(subStatus == "trial" || subStatus == "active") && now.Before(latest.CurrentPeriodEnd)
+	return allowed, tenantStatus, subStatus, nil
 }
 
 // ErrInvalidDemoRequest marks caller-input problems (HTTP 400), as opposed
