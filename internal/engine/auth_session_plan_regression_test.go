@@ -97,7 +97,7 @@ func TestJSONCustomerProfileLinkedWritesRollbackTogether(t *testing.T) {
 	s.CustomerProfiles[email] = profile
 	s.Sessions["session-1"] = storedSession
 
-	if _, err := s.updateCustomerProfile(context.Background(), email, "After", "222", time.Now().UTC()); !errors.Is(err, errCustomerStoreUnavailable) {
+	if _, err := s.updateCustomerProfile(context.Background(), email, "After", "+1 (555) 123-4567", time.Now().UTC()); !errors.Is(err, errCustomerStoreUnavailable) {
 		t.Fatalf("profile update error=%v, want errCustomerStoreUnavailable", err)
 	}
 	if account.OwnerName != "Before" || user.Name != "Before" || user.Phone != "111" ||
@@ -311,12 +311,18 @@ func runSetPasswordOnboardingRace(t *testing.T, signupStore, passwordStore *Stor
 	}
 }
 func TestJSONRegistrationAndPasswordMigrationSerializeWithOnboarding(t *testing.T) {
-	s, err := NewStore("")
+	registerStore, err := NewStore("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	runRegisterOnboardingRace(t, s, s, "json")
-	runSetPasswordOnboardingRace(t, s, s, "json")
+	runRegisterOnboardingRace(t, registerStore, registerStore, "json")
+	// Use a fresh store for the independent password-migration race so the
+	// first race's account/auth rows cannot contaminate absolute record counts.
+	passwordStore, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runSetPasswordOnboardingRace(t, passwordStore, passwordStore, "json")
 }
 
 func TestPostgresRegistrationAndPasswordMigrationSerializeWithOnboarding(t *testing.T) {
@@ -349,11 +355,11 @@ func TestPostgresAuthFailedAttemptWriteFailureReturnsUnavailable(t *testing.T) {
 	// Read the persisted state after both attempted writes. The trigger prevents
 	// mutation, so the original counters and expired lock remain unchanged.
 	var attempts int
-	var locked time.Time
+	var locked *time.Time
 	if err := s.pg.QueryRow(ctx, "SELECT failed_attempts,locked_until FROM auth_users WHERE email=$1", email).Scan(&attempts, &locked); err != nil {
 		t.Fatal(err)
 	}
-	if attempts != 0 || !locked.IsZero() {
+	if attempts != 0 || locked != nil {
 		t.Fatalf("failed-attempt update changed state: attempts=%d locked=%v", attempts, locked)
 	}
 
@@ -509,7 +515,7 @@ func TestJSONRegistrationAndProfileFailuresPreservePersistedFileSnapshot(t *test
 			t.Fatal(err)
 		}
 		breakJSONSaveWithoutChangingExistingSnapshot(s, path)
-		if _, err := s.updateCustomerProfile(context.Background(), email, "After", "222", time.Now().UTC()); !errors.Is(err, errCustomerStoreUnavailable) {
+		if _, err := s.updateCustomerProfile(context.Background(), email, "After", "+1 (555) 123-4567", time.Now().UTC()); !errors.Is(err, errCustomerStoreUnavailable) {
 			t.Fatalf("profile update failure=%v, want errCustomerStoreUnavailable", err)
 		}
 		after, err := os.ReadFile(path)
@@ -663,6 +669,7 @@ func TestPostgresPasswordResetTransactionRollsBackTokenPasswordAndSessions(t *te
 func regressionCustomerRoutes(t *testing.T, s *Store, email string) (http.Handler, string) {
 	t.Helper()
 	auth := newAuthService(OIDCConfig{AuthMode: "both"}, nil)
+	auth.store = s
 	rec := httptest.NewRecorder()
 	if _, err := auth.createSession(rec, email, "Regression Owner", 0); err != nil {
 		t.Fatal(err)

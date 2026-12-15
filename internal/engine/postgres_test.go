@@ -204,7 +204,8 @@ func TestWorkspaceByEmailPostgresKeepsInvoiceOptional(t *testing.T) {
 		t.Fatalf("optional invoice semantics changed: workspace=%+v err=%v", ws, err)
 	}
 	view, err := dashboardView(&session{Email: f.slug+"@example.test"}, ws, time.Now().UTC())
-	if err != nil || view["onboarded"] != true || view["invoice"] != nil {
+	invoice, invoiceTypeOK := view["invoice"].(*Invoice)
+	if err != nil || view["onboarded"] != true || !invoiceTypeOK || invoice != nil {
 		t.Fatalf("dashboard optional invoice projection=%v err=%v", view, err)
 	}
 }

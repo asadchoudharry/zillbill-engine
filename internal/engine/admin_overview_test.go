@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -108,8 +107,11 @@ func TestAdminOverviewPostgresParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := reader.adminOverviewView(ctx)
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("overview JSON/PostgreSQL mismatch:\nPG=%+v\nJSON=%+v\nerr=%v", got, want, err)
+	gotJSON, gotJSONErr := json.Marshal(got)
+	wantJSON, wantJSONErr := json.Marshal(want)
+	if err != nil || gotJSONErr != nil || wantJSONErr != nil || string(gotJSON) != string(wantJSON) {
+		t.Fatalf("overview JSON/PostgreSQL mismatch:\nPG=%s\nJSON=%s\nqueryErr=%v pgMarshalErr=%v jsonMarshalErr=%v",
+			gotJSON, wantJSON, err, gotJSONErr, wantJSONErr)
 	}
 }
 

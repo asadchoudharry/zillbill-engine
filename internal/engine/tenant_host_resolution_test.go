@@ -143,7 +143,7 @@ func TestTenantHostPostgresTenantAndAccountLookupFailuresReturn503(t *testing.T)
 
 	t.Run("account workspace lookup", func(t *testing.T) {
 		s, _ := billingTestStores(t)
-		f := seedBillingFixture(t, s, "tenant-host-account-down", time.Now().UTC())
+		f := seedBillingFixture(t, s, "tenant-host-account-down", time.Now().UTC().Add(24*time.Hour))
 		if _, err := s.pg.Exec(context.Background(), "ALTER TABLE accounts RENAME TO accounts_unavailable"); err != nil {
 			t.Fatal(err)
 		}

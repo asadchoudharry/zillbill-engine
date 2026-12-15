@@ -229,8 +229,8 @@ func TestWorkspaceByEmailJSONRequiresExactlyOneSubscriptionAndTenant(t *testing.
 			if err != nil { t.Fatal(err) }
 			created, _, err := s.Onboard(context.Background(), "owner@example.test", "Owner", "Workspace Cafe", "growth", false, Onboarding{}, time.Now().UTC())
 			if err != nil { t.Fatal(err) }
-			beforeAccounts, beforeTenants := len(s.Accounts), len(s.Tenants)
 			tc.setup(s, created)
+			beforeAccounts, beforeTenants := len(s.Accounts), len(s.Tenants)
 			if _, err := s.WorkspaceByEmail(context.Background(), created.Account.Email); !errors.Is(err, ErrWorkspaceStoreUnavailable) {
 				t.Fatalf("workspace integrity error=%v, want ErrWorkspaceStoreUnavailable", err)
 			}
@@ -287,7 +287,8 @@ func TestWorkspaceByEmailJSONPreservesOptionalInvoice(t *testing.T) {
 		t.Fatalf("optional invoice semantics changed: workspace=%+v err=%v", ws, err)
 	}
 	view, err := dashboardView(&session{Email: created.Account.Email}, ws, time.Now().UTC())
-	if err != nil || view["onboarded"] != true || view["invoice"] != nil {
+	invoice, invoiceTypeOK := view["invoice"].(*Invoice)
+	if err != nil || view["onboarded"] != true || !invoiceTypeOK || invoice != nil {
 		t.Fatalf("dashboard optional invoice projection=%v err=%v", view, err)
 	}
 }

@@ -107,6 +107,9 @@ func TestAdminListSnapshotPostgresParity(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	f := seedBillingFixture(t, pgStore, "snapshot-parity", now)
 	ctx := context.Background()
+	if _, err := pgStore.pg.Exec(ctx, "UPDATE accounts SET owner_name='Owner' WHERE id=$1", f.account); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pgStore.pg.Exec(ctx, `UPDATE tenants SET tables_count=8,menu_items=$1::jsonb,staff_pin_hash='configured' WHERE id=$2`,
 		`[{"name":"Tea","price_paisa":1200}]`, f.tenant); err != nil {
 		t.Fatal(err)
@@ -129,6 +132,7 @@ func TestAdminListSnapshotPostgresParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedAdminListJSON(t, jsonStore, f)
+	jsonStore.Accounts[f.account].Email = f.slug + "@example.test"
 	jsonStore.Subs[latestSubID] = &Subscription{ID: latestSubID, AccountID: f.account, Status: "active", PlanID: "pro",
 		MonthlyPaisa: 2400000, TrialEndsAt: latestEnd, CurrentPeriodEnd: latestEnd}
 	jsonStore.Tenants[f.tenant].TablesCount = 8
