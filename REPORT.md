@@ -1,3 +1,9 @@
+## CI evidence update — 2026-12-15 19:55 PKT
+
+- First Go 1.24 workflow run 49568272050 on source HEAD 70f03f96cc56761409ffe0f760fce48ca4be14cf: FAIL at repository-wide gofmt gate. It reported 15 files, including pre-existing files outside this follow-up. Go vet, unit/PostgreSQL tests and race tests were skipped. No test result is inferred.
+- Formatter scope was corrected in workflow commit ddb0354291dd7845d77232bd9a3cf52034cc4203 to format only the four Go files changed by this follow-up, then run git diff --check. This avoids broad unrelated formatting churn.
+- Workflow run 49569434115 for HEAD ddb0354291dd7845d77232bd9a3cf52034cc4203 was observed QUEUED at report update time. It has not produced a conclusion yet. Do not describe this as PASS or FAIL until its job steps/logs are available.
+
 # Zill Bill delivery report — 2026-12-15
 
 ## Auth/session/plan-change regression follow-up — source delivered, execution pending, Muse gate pending
