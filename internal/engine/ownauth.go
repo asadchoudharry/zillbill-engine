@@ -557,7 +557,11 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 		if !ownEnabled(w) {
 			return
 		}
-		sess := auth.sessionFromRequest(r)
+		sess, lookupErr := auth.sessionFromRequestResult(r)
+		if errors.Is(lookupErr, errAuthStoreUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Session service unavailable. Please retry."})
+			return
+		}
 		if sess == nil {
 			writeJSON(w, 401, map[string]string{"error": "login required"})
 			return
