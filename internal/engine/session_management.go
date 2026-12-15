@@ -353,7 +353,7 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 			cp := v.value
 			s.Sessions[v.key] = &cp
 		}
-		return CustomerProfile{}, err
+		return CustomerProfile{}, errCustomerStoreUnavailable
 	}
 	return *s.CustomerProfiles[email], nil
 }
