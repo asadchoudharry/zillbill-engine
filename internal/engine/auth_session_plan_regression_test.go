@@ -814,3 +814,53 @@ func TestJSONDurableSessionConcurrentCreateLookupAndRevoke(t *testing.T) {
 		t.Fatalf("concurrent create/delete left %d durable sessions", len(s.Sessions))
 	}
 }
+
+
+// HTTP authentication status and cookie invalidation acceptance for durable
+// JSON-backed sessions. Storage outage is injected by switching the auth
+// service to a closed PostgreSQL pool after handler construction.
+func TestDurableSessionHTTPStatusAndCookieInvalidation(t *testing.T) {
+ s,err:=NewStore(""); if err!=nil {t.Fatal(err)}
+ auth:=newAuthService(OIDCConfig{},nil)
+ h:=handlerWithAuth(s,OIDCConfig{},auth)
+ now:=time.Now().UTC()
+ // No cookie is genuinely unauthenticated.
+ req:=httptest.NewRequest(http.MethodGet,"/api/v1/auth/me",nil)
+ rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+ if rec.Code!=http.StatusUnauthorized {t.Fatalf("missing auth/me=%d want 401",rec.Code)}
+ // A logged-in non-master session is authenticated but forbidden at admin.
+ sess:=&session{Email:"regular@example.test",ExpiresAt:now.Add(time.Hour)}
+ auth.sessions["memory-session"]=sess
+ req=httptest.NewRequest(http.MethodGet,"/api/v1/admin/overview",nil)
+ req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:"memory-session"})
+ rec=httptest.NewRecorder();h.ServeHTTP(rec,req)
+ if rec.Code!=http.StatusForbidden {t.Fatalf("non-master admin=%d want 403",rec.Code)}
+ // A durable cookie plus unavailable PostgreSQL must return 503.
+ pool,err:=pgxpool.New(context.Background(),"postgres://test:test@127.0.0.1:1/zillbill?sslmode=disable&connect_timeout=1")
+ if err!=nil {t.Fatal(err)}
+ pool.Close()
+ auth.store=&Store{pg:pool}
+ req=httptest.NewRequest(http.MethodGet,"/api/v1/auth/me",nil)
+ req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:"durable-cookie"})
+ rec=httptest.NewRecorder();h.ServeHTTP(rec,req)
+ if rec.Code!=http.StatusServiceUnavailable {t.Fatalf("store outage auth/me=%d want 503",rec.Code)}
+}
+
+func TestLogoutClearsHostOnlyAndDomainCookiesAfterRevocation(t *testing.T) {
+ s,err:=NewStore("");if err!=nil{t.Fatal(err)}
+ auth:=newAuthService(OIDCConfig{},nil);auth.store=s
+ expires:=time.Now().Add(time.Hour)
+ for _,id:=range []string{"host-cookie","domain-cookie"} {
+  if err:=auth.persistSession(id,&session{Email:"owner@example.test",ExpiresAt:expires});err!=nil{t.Fatal(err)}
+ }
+ req:=httptest.NewRequest(http.MethodPost,"/api/v1/auth/logout",nil)
+ req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:"host-cookie"})
+ req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:"domain-cookie"})
+ rec:=httptest.NewRecorder();auth.handleLogout(rec,req)
+ if rec.Code!=http.StatusOK {t.Fatalf("logout=%d body=%s",rec.Code,rec.Body)}
+ if len(s.Sessions)!=0 {t.Fatalf("logout left %d persisted sessions",len(s.Sessions))}
+ cookies:=rec.Result().Cookies()
+ clears:=0
+ for _,c:=range cookies {if c.Name==sessionCookieName && c.MaxAge<0 {clears++}}
+ if clears!=2 {t.Fatalf("logout emitted %d session-cookie invalidations, want host-only and domain",clears)}
+}

@@ -1735,3 +1735,32 @@ The compatibility pointer-returning `sessionFromRequest` helper remains only as 
 
 ### Next queue
 Run exact corrective HEAD through Go 1.24 format, vet, unit/PostgreSQL integration and race. Then add the broader HTTP authorization outage matrix (OIDC authorize, customer, verification resend, onboarding/dashboard) and cookie invalidation/multi-cookie logout tests. Do not mark skipped checks PASS.
+
+
+---
+
+## HTTP authorization and cookie invalidation acceptance preparation — 2026-12-16
+
+### CI run 49637265030 on exact corrective HEAD 7c25877aed33895e56b906bbe37b1fbdf9c63b73
+At latest poll:
+- Go 1.24 setup: PASS.
+- Changed-file format and diff check: PASS.
+- `go vet ./...`: PASS.
+- Unit and PostgreSQL integration: PASS.
+- Race/PostgreSQL integration: IN PROGRESS; not yet PASS.
+- Overall workflow: IN PROGRESS.
+
+### New acceptance source prepared
+- `internal/engine/auth_session_plan_regression_test.go`: add HTTP assertions for absent-cookie 401, authenticated non-master admin 403, session-store outage 503, and logout clearing both host-only and domain cookie variants only after durable revocation.
+- These tests are source changes only until committed and executed. No test result is claimed here.
+
+### Remaining verification
+- Exact HEAD race gate: IN PROGRESS.
+- New HTTP status/cookie tests: NOT RUN.
+- Individual-session revocation cookie invalidation route semantics: NOT RUN; current revocation endpoint returns JSON and does not clear the browser cookie unless the revoked session is the current one. Confirm route behavior and add dedicated current-session handling tests.
+- Duplicate cookie and partial logout failure semantics: NOT RUN. Current logout deletes cookie IDs sequentially; a later failure can leave an earlier deletion committed while returning 503 without clear-cookie headers. This partial-revocation case needs a transactional or explicit best-effort design before declaring logout atomic.
+- Broader customer/OIDC/onboarding/dashboard 401/403/503 matrix: NOT RUN.
+- Muse merge/deploy: NOT RUN.
+
+### Next queue
+Poll the race job; run the new acceptance tests on the exact next commit; correct logout multi-cookie partial-failure behavior and current-session revocation cookie invalidation; then run the full exact-HEAD Go 1.24/PostgreSQL/race suite.
