@@ -653,6 +653,9 @@ func (s *Store) TenantAccess(ctx context.Context, slug string, now time.Time) (a
 		}
 		target = ten
 	}
+	if ctx.Err() != nil {
+		return false, "", "", ErrTenantStoreUnavailable
+	}
 	if target == nil {
 		return false, "", "", ErrTenantNotFound
 	}

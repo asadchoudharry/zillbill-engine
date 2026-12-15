@@ -175,6 +175,11 @@ func TestTenantAccessPostgresClassifiesMissingDeniedAndUnavailable(t *testing.T)
 	if _, _, _, err := other.TenantAccess(ctx, "missing-tenant", now); !errors.Is(err, ErrTenantNotFound) {
 		t.Fatalf("PostgreSQL missing tenant error = %v, want ErrTenantNotFound", err)
 	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, _, _, err := other.tenantAccessPG(canceled, f.slug, now); !errors.Is(err, ErrTenantStoreUnavailable) {
+		t.Fatalf("PostgreSQL canceled query error = %v, want ErrTenantStoreUnavailable", err)
+	}
 
 	if _, err := s.pg.Exec(ctx, "UPDATE tenants SET status='suspended' WHERE slug=$1", f.slug); err != nil {
 		t.Fatal(err)
