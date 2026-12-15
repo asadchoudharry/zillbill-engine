@@ -1,3 +1,22 @@
+## CI progress update — 2026-12-15 16:48 UTC
+
+Two runs now cover the profile-transaction fix:
+
+- Run 49593252999, source HEAD aa4d0575d40fd3d699038b14187336a504f22c34.
+- Run 49593610621, report-preserving HEAD 1f84036010058eb5a7338b6cd7539f0b05159e5e (same implementation tree; report-only commit).
+
+Observed for both runs:
+- PostgreSQL service initialization: PASS.
+- Checkout: PASS.
+- Go 1.24 setup: PASS.
+- Changed-file formatting: PASS.
+- go vet ./...: PASS.
+- go test -count=1 ./... including PostgreSQL integration: PASS.
+- go test -race -count=1 ./...: IN PROGRESS (step 8).
+- Overall workflow: IN PROGRESS; no overall PASS claimed.
+
+The race step log endpoint currently returns BlobNotFound while the job is running; the workflow job step endpoint confirms the race step remains in_progress. Continue polling for final conclusion and inspect logs immediately if it fails. This report-only commit uses [skip ci] so it does not start another identical run.
+
 # Profile transaction storage-error correction — 2026-12-15
 
 ## CI evidence and delivery
