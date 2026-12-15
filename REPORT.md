@@ -1885,3 +1885,13 @@ Added `TestPostgresDeleteStoredSessionsRollsBackAllCookiesOnFailure` in `interna
 
 ### Next queue
 Poll run `49645966995` through completion. If the trigger rollback test fails, correct its SQL/cleanup and rerun the exact new HEAD. Then extend the PostgreSQL rollback test to the logout HTTP route and verify no Set-Cookie clearing is emitted after transaction failure. Run full Go 1.24 format/vet/unit/PostgreSQL/race gates on the resulting exact HEAD.
+
+
+### Verification refresh — 2026-12-16
+- Run 49644736951 on exact HEAD `21b7f316f2fcc47c50b2141c5c0d16df7843a1bf`: SUCCESS. Go 1.24 setup, changed-file formatting/diff check, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all passed.
+- Run 49645966995 on exact HEAD `10eb59ec0ac2e14de324339d562bc00509fb03ce`: SUCCESS. This is the first full CI pass including the newly added PostgreSQL trigger-based atomic multi-cookie rollback regression. All workflow steps, including unit/PostgreSQL and race/PostgreSQL suites, passed.
+- Current branch HEAD when this report update was prepared: `75280cd72fc1d005604a4cdc2e877182032b2534` (report-only descendant of 10eb59e).
+- Run 49649572589 targets exact current HEAD `75280cd72fc1d005604a4cdc2e877182032b2534`; status IN PROGRESS, currently at PostgreSQL container initialization. Do not claim a final result until completed.
+- Historical failures remain recorded: 49643081439 integration FAIL (missing relations in outage-fixture requests), 49643246787 vet FAIL (missing strings import), and 49644504861 vet FAIL (same missing strings import). Subsequent exact-HEAD runs above passed after corrections.
+- PostgreSQL missing-relations diagnosis: the queries came from HTTP routes reached in failure-injection tests using an intentionally schema-less PostgreSQL pool substituted into the auth service while other handler routes continued to query tenant/account tables. It was a test-fixture isolation problem, not evidence that the normal `NewPostgresStore` migration was missing; the full PostgreSQL integration run 49645966995 subsequently passed.
+- Current-session cookie invalidation and JSON rollback acceptance were included in the test suite on HEAD 10eb59e; full test suite PASS there. Browser-level duplicate-cookie path behavior is still represented by httptest cookie/header assertions, not a real browser integration test.
