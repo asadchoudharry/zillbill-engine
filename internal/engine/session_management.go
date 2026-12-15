@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -42,12 +43,12 @@ type CustomerSecurityEvent struct {
 }
 
 var (
-	errProfileInvalid = errors.New("enter a valid name and phone number")
-	errPasswordNotSet = errors.New("a Zill Bill password has not been set for this account")
-	errCurrentPassword = errors.New("current password is incorrect")
-	errManagedSessionNotFound = errors.New("active session not found")
+	errProfileInvalid            = errors.New("enter a valid name and phone number")
+	errPasswordNotSet            = errors.New("a Zill Bill password has not been set for this account")
+	errCurrentPassword           = errors.New("current password is incorrect")
+	errManagedSessionNotFound    = errors.New("active session not found")
 	errCurrentSessionUnavailable = errors.New("current session identity unavailable")
-	phoneProfilePattern = regexp.MustCompile(`^\+?[0-9().\s-]{7,25}$`)
+	phoneProfilePattern          = regexp.MustCompile(`^\+?[0-9().\s-]{7,25}$`)
 )
 
 func validateCustomerProfile(name, phone string) (string, string, error) {
@@ -530,7 +531,7 @@ func accountManagementError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errCurrentPassword):
 		writeJSON(w, 401, map[string]string{"error": err.Error()})
 	case errors.Is(err, errPasswordNotSet):
-		writeJSON(w, 409, map[string]string{"error": "Set a Zill Bill password first. Rektrs ID credentials are managed separately."})
+		writeJSON(w, 409, map[string]string{"error": "Set a Zill Bill password first."})
 	case errors.Is(err, errManagedSessionNotFound):
 		writeJSON(w, 404, map[string]string{"error": "Active session not found."})
 	default:

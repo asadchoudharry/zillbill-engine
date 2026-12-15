@@ -471,12 +471,20 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 		return errors.New("session store unavailable")
 	}
 	now := a.now().UTC()
-	if sess.SessionID == "" { sess.SessionID = newID() }
-	if sess.CreatedAt.IsZero() { sess.CreatedAt = now }
-	if sess.LastSeenAt.IsZero() { sess.LastSeenAt = sess.CreatedAt }
+	if sess.SessionID == "" {
+		sess.SessionID = newID()
+	}
+	if sess.CreatedAt.IsZero() {
+		sess.CreatedAt = now
+	}
+	if sess.LastSeenAt.IsZero() {
+		sess.LastSeenAt = sess.CreatedAt
+	}
 	if sess.DeviceLabel == "" {
 		var r *http.Request
-		if len(requests) > 0 { r = requests[0] }
+		if len(requests) > 0 {
+			r = requests[0]
+		}
 		sess.DeviceLabel = requestDeviceLabel(r)
 	}
 	sess.IDHash = sessionIDHash(id)
@@ -496,15 +504,22 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.Sessions == nil { s.Sessions = map[string]*StoredSession{} }
+	if s.Sessions == nil {
+		s.Sessions = map[string]*StoredSession{}
+	}
 	key := sess.IDHash
 	s.Sessions[key] = stored
-	if err := s.save(); err != nil { delete(s.Sessions, key); return err }
+	if err := s.save(); err != nil {
+		delete(s.Sessions, key)
+		return err
+	}
 	return nil
 }
 
 func (a *authService) loadStoredSession(id string) *session {
-	if a.store == nil { return nil }
+	if a.store == nil {
+		return nil
+	}
 	s := a.store
 	var stored *StoredSession
 	if s.pg != nil {
@@ -513,7 +528,9 @@ func (a *authService) loadStoredSession(id string) *session {
 			FROM auth_sessions WHERE id_hash=$1`, sessionIDHash(id)).
 			Scan(&st.Email, &st.Name, &st.MasterAdmin, &st.ExpiresAt, &st.Subject,
 				&st.SessionID, &st.CreatedAt, &st.LastSeenAt, &st.DeviceLabel)
-		if err != nil { return nil }
+		if err != nil {
+			return nil
+		}
 		stored = st
 	} else {
 		s.mu.Lock()
@@ -524,19 +541,33 @@ func (a *authService) loadStoredSession(id string) *session {
 		s.mu.Unlock()
 	}
 	if stored == nil || !a.now().Before(stored.ExpiresAt) {
-		if stored != nil { _ = a.deleteStoredSession(id) }
+		if stored != nil {
+			_ = a.deleteStoredSession(id)
+		}
 		return nil
 	}
-	if stored.SessionID == "" { stored.SessionID = legacySessionPublicID(sessionIDHash(id)) }
-	if stored.CreatedAt.IsZero() { stored.CreatedAt = stored.ExpiresAt.Add(-8 * time.Hour) }
-	if stored.LastSeenAt.IsZero() { stored.LastSeenAt = stored.CreatedAt }
-	if stored.DeviceLabel == "" { stored.DeviceLabel = "Previously signed-in device" }
+	if stored.SessionID == "" {
+		stored.SessionID = legacySessionPublicID(sessionIDHash(id))
+	}
+	if stored.CreatedAt.IsZero() {
+		stored.CreatedAt = stored.ExpiresAt.Add(-8 * time.Hour)
+	}
+	if stored.LastSeenAt.IsZero() {
+		stored.LastSeenAt = stored.CreatedAt
+	}
+	if stored.DeviceLabel == "" {
+		stored.DeviceLabel = "Previously signed-in device"
+	}
 	now := a.now().UTC()
 	if now.Sub(stored.LastSeenAt) >= sessionLastSeenInterval {
-		if err := a.touchStoredSession(id, now); err == nil { stored.LastSeenAt = now }
+		if err := a.touchStoredSession(id, now); err == nil {
+			stored.LastSeenAt = now
+		}
 	}
 	subject := stored.Subject
-	if subject == "" { subject = "own:" + stored.Email }
+	if subject == "" {
+		subject = "own:" + stored.Email
+	}
 	return &session{
 		Subject: subject, Email: stored.Email, Name: stored.Name,
 		MasterAdmin: stored.MasterAdmin && IsMasterAdmin(stored.Email), ExpiresAt: stored.ExpiresAt,

@@ -232,21 +232,21 @@ type DemoRequest struct {
 }
 
 type Store struct {
-	mu           sync.Mutex
-	path         string
-	pg           pgPool                        // non-nil => Postgres-backed (postgres.go); nil => JSON/dev store
-	Accounts     map[string]*Account           `json:"accounts"`
-	Subs         map[string]*Subscription      `json:"subscriptions"`
-	Invoices     map[string]*Invoice           `json:"invoices"`
-	Tenants      map[string]*Tenant            `json:"tenants"`
-	DemoRequests map[string]*DemoRequest       `json:"demo_requests"`
-	Reminders    map[string]*Reminder          `json:"reminders"`
-	AuthUsers    map[string]*AuthUser          `json:"auth_users,omitempty"`
-	Sessions     map[string]*StoredSession     `json:"sessions,omitempty"`
-	AuthTokens   map[string]*AuthToken         `json:"auth_tokens,omitempty"`
-	AuthAudit    []AuthAuditEvent              `json:"auth_audit,omitempty"`
-	PlanChanges  map[string]*PlanChangeRequest `json:"plan_changes,omitempty"`
-	CustomerProfiles map[string]*CustomerProfile `json:"customer_profiles,omitempty"`
+	mu               sync.Mutex
+	path             string
+	pg               pgPool                        // non-nil => Postgres-backed (postgres.go); nil => JSON/dev store
+	Accounts         map[string]*Account           `json:"accounts"`
+	Subs             map[string]*Subscription      `json:"subscriptions"`
+	Invoices         map[string]*Invoice           `json:"invoices"`
+	Tenants          map[string]*Tenant            `json:"tenants"`
+	DemoRequests     map[string]*DemoRequest       `json:"demo_requests"`
+	Reminders        map[string]*Reminder          `json:"reminders"`
+	AuthUsers        map[string]*AuthUser          `json:"auth_users,omitempty"`
+	Sessions         map[string]*StoredSession     `json:"sessions,omitempty"`
+	AuthTokens       map[string]*AuthToken         `json:"auth_tokens,omitempty"`
+	AuthAudit        []AuthAuditEvent              `json:"auth_audit,omitempty"`
+	PlanChanges      map[string]*PlanChangeRequest `json:"plan_changes,omitempty"`
+	CustomerProfiles map[string]*CustomerProfile   `json:"customer_profiles,omitempty"`
 }
 
 func NewStore(path string) (*Store, error) {
