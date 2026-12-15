@@ -1,5 +1,69 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Authentication identity, session persistence and plan-change ownership reliability — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/auth-session-plan-ownership-reliability-20261215-1910.
+Parent: 5acf09d3ecada3006b660f34fc9c3d33cef6b0f8 (chatgpt/customer-invoice-profile-consistency-20261215-1840).
+Source commit: 01a695dce4d7178dd9788fc7c761f8ffe2ebc2e0.
+Tree: b2762d833311b9c9a479469e1ef239affe92ff7a.
+
+### Audit findings
+
+- Own-login PostgreSQL authentication treated every auth_users query error as a missing identity, then queried accounts and finally returned invalid credentials. An accounts outage or query failure could therefore be reported as HTTP 401.
+- Failed-attempt lockout updates and successful failed-counter resets ignored PostgreSQL write errors. The JSON path also ignored persistence errors and left mutated in-memory state after save failure.
+- Registration checked auth_users/accounts then inserted separately, allowing a registration/onboarding race across identity and tenant account records.
+- SetOwnPassword used a single INSERT without a transaction or common identity lock; JSON persistence failure left the newly inserted AuthUser in memory.
+- authIdentity used context.Background(), returned no error for missing auth users (correct), but did not detect duplicate normalized identities or malformed JSON records.
+- Customer plan-change creation selected the latest/first subscription, masking missing or duplicate subscriptions. JSON and PostgreSQL had different ordering semantics. Customer plan-change ownership was based on raw email equality in parts of the JSON path, and pending-row ambiguity was not surfaced consistently.
+- Existing schema has a partial unique index for one pending plan change per account; the implementation now validates legacy duplicate pending rows rather than assuming the index covers every historical database.
+
+### Delivered
+
+- RegisterAuthUser now accepts the request context, performs identity existence checks and insertion inside one PostgreSQL transaction, serializes with onboarding/password migration using a transaction-scoped advisory lock keyed by normalized email, checks both identity/account tables case-insensitively, and preserves unique-violation 409 semantics. JSON path rejects nil/duplicate identities and rolls back in-memory insertion on save failure.
+- AuthenticateOwn now accepts request context. PostgreSQL locks and reads auth_users/account identity rows in a transaction, distinguishes pgx.ErrNoRows from storage errors, commits failed-attempt/lockout state before returning invalid credentials, and requires all counter writes/commit to succeed. Storage failure is a typed errAuthStoreUnavailable, mapped to generic HTTP 503 rather than 401.
+- JSON AuthenticateOwn now snapshots the AuthUser before changing failed attempts/lockout state and restores it if persistence fails. It rejects nil/ambiguous auth users and uses normalized, validated account lookup for legacy password fallback.
+- SetOwnPassword now accepts request context, uses a PostgreSQL transaction plus the same normalized-email advisory lock, and restores JSON state if save fails. Existing 400 weak-password, 409 already-set and 200 success contracts remain.
+- authIdentity now accepts context, detects nil/duplicate normalized identities, and distinguishes a missing auth identity (false,false,nil) from storage/corruption failures. authSessionView and verification resend use the request context.
+- Profile reads and updates now validate auth identity consistency alongside account resolution; profile update SQL normalizes email matching for auth_users/auth_sessions, and JSON preflight detects duplicate auth users/sessions before mutation. Existing transaction rollback and JSON snapshot restoration remain in place.
+- Customer plan-change creation now requires exactly one subscription per account in both JSON and PostgreSQL, rejects missing/duplicate subscriptions and duplicate pending requests as storage-integrity failures, and locks the account/subscription/pending row in the PostgreSQL transaction before creating a request.
+- Customer plan-change listing and resolution now resolve normalized account ownership first, scope requests by account_id rather than a raw email predicate, detect malformed JSON plan records, and preserve 404 for foreign/missing requests, 400 for invalid plan upgrades, 409 for a different pending request, and generic 503 for storage/integrity failures.
+- signupPG now takes the same transaction-scoped normalized-email advisory lock and uses case-insensitive account existence checking, preventing concurrent onboarding and own-login registration from passing independent prechecks.
+- Migrated the SetOwnPassword test caller and all production call sites to request-context signatures.
+- No schema migration, plan pricing change, payment activation, invoice mutation, POS, Keycloak, Operqon or production data change. Original POS repository untouched.
+
+### Files changed
+
+- internal/engine/ownauth.go
+- internal/engine/auth_recovery.go
+- internal/engine/auth.go
+- internal/engine/session_management.go
+- internal/engine/customer.go
+- internal/engine/postgres.go
+- internal/engine/session_management_test.go
+- REPORT.md — this delivery record; prior history preserved below.
+
+### Verification
+
+- GitHub source tree, implementation commit and feature branch creation: PASS.
+- Final feature branch ref and changed-file comparison: PENDING final report commit.
+- Production call-site audit for RegisterAuthUser, AuthenticateOwn, SetOwnPassword, authIdentity, authSessionView and customer plan-change methods: PASS by inspected source. All identified runtime callers pass request context.
+- Source-level transaction/error/ownership review: PASS by inspection; no runtime result implied.
+- New dedicated auth failure-injection, concurrent registration, rollback and plan-change duplicate-row regression tests: NOT ADDED in this delivery. Existing hosted-login, account-management, customer billing/plan-change and PostgreSQL integration tests remain in the repository but have not been executed.
+- Go formatting: NOT RUN.
+- Go 1.24 compile, go vet, unit tests and race suite: NOT RUN. Repository requires Go 1.24; the available execution lane previously reported Go 1.23.2.
+- PostgreSQL integration and transaction/concurrency behavior: NOT RUN; requires ZILLBILL_TEST_DATABASE_URL pointing to a disposable database.
+- CI/browser/production acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed here.
+
+### Next queue
+
+Next reliability item: add focused failure-injection and concurrency regressions for the auth/session/plan-change work just delivered. Cover PostgreSQL table/transaction failures (including failed-attempt update and profile linked-table update rollback), JSON save failure restoration, concurrent registration versus onboarding/password migration, exact-one-subscription enforcement and duplicate pending-request handling. Then run Go 1.24, race suite and isolated PostgreSQL integration. Preserve existing 401/403/404/409/503 and successful payload contracts. Muse gates, merges and deploys.
+
+---
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Exhaustive dashboard projection audit and customer invoice/profile consistency — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
