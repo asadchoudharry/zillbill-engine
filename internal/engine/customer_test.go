@@ -63,6 +63,28 @@ func runCustomerBilling(t *testing.T, s *Store) {
 	if !strings.Contains(rec.Body.String(), one.Invoice.ID) || strings.Contains(rec.Body.String(), two.Invoice.ID) {
 		t.Fatal("invoice isolation failed")
 	}
+	statementPath := "/api/v1/customer/invoices/" + one.Invoice.ID + "/statement"
+	call("GET", statementPath, "", "", 401)
+	rec = call("GET", statementPath, "", cookie2, 404)
+	missing := call("GET", "/api/v1/customer/invoices/missing/statement", "", cookie2, 404)
+	if rec.Body.String() != missing.Body.String() {
+		t.Fatal("foreign invoice and missing invoice must be indistinguishable")
+	}
+	rec = call("GET", statementPath, "", cookie1, 200)
+	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") ||
+		rec.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(rec.Header().Get("Content-Security-Policy"), "default-src 'none'") ||
+		rec.Header().Get("X-Robots-Tag") != "noindex, nofollow" ||
+		rec.Header().Get("Content-Disposition") != "inline" {
+		t.Fatalf("invoice statement headers wrong: %v", rec.Header())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, one.Invoice.ID) || !strings.Contains(body, "Unpaid") ||
+		!strings.Contains(body, statementAmount(one.Invoice.AmountPaisa)) ||
+		strings.Contains(body, two.Invoice.ID) || strings.Contains(body, one.Account.ID) ||
+		strings.Contains(body, cookie1) {
+		t.Fatal("incorrect or overexposed invoice statement")
+	}
 	call("GET", "/api/v1/customer/invoices?limit=101", "", cookie1, 400)
 	call("GET", "/api/v1/customer/invoices?status=invalid", "", cookie1, 400)
 	rec = call("GET", "/api/v1/dashboard", "", cookie1, 200)
@@ -71,6 +93,11 @@ func runCustomerBilling(t *testing.T, s *Store) {
 	}
 	if _, err := s.MarkInvoicePaid(one.Invoice.ID, now); err != nil {
 		t.Fatal(err)
+	}
+	rec = call("GET", statementPath, "", cookie1, 200)
+	if !strings.Contains(rec.Body.String(), ">Paid<") ||
+		!strings.Contains(rec.Body.String(), "Payment is recorded as confirmed") {
+		t.Fatal("statement did not reflect the confirmed invoice record")
 	}
 	rec = call("GET", "/api/v1/customer/invoices?status=paid", "", cookie1, 200)
 	if !strings.Contains(rec.Body.String(), one.Invoice.ID) || !strings.Contains(rec.Body.String(), `"status":"paid"`) {

@@ -338,6 +338,7 @@ func registerCustomerRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 		}
 		writeJSON(w, 200, out)
 	}))
+	mux.HandleFunc("GET /api/v1/customer/invoices/{id}/statement", require(s.handleCustomerInvoiceStatement))
 	mux.HandleFunc("GET /api/v1/customer/plan-change", require(func(w http.ResponseWriter, r *http.Request, sess *session) {
 		limit, offset, ok := customerPage(r)
 		if !ok {
