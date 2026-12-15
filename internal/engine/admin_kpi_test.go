@@ -46,7 +46,7 @@ func TestAdminKPIPostgresSnapshot(t *testing.T) {
 	}
 	if _, err := a.pg.Exec(ctx, `INSERT INTO demo_requests(id,full_name,business_email,phone,restaurant_name,locations,status,created_at)
 		SELECT 'lead-'||n,'Test','lead@example.test','test','Test',1,
-		CASE WHEN n<=620 THEN 'new' ELSE 'closed' END,$1+ n*interval '1 second'
+		CASE WHEN n<=620 THEN 'new' ELSE 'closed' END,$1::timestamptz + n*interval '1 second'
 		FROM generate_series(1,725) n`, now); err != nil {
 		t.Fatal(err)
 	}

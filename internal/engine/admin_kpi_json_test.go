@@ -34,7 +34,7 @@ func TestAdminKPIJSONSnapshot(t *testing.T) {
 		if i >= 620 {
 			status = "closed"
 		}
-		s.DemoRequests[fmt.Sprint(i)] = &DemoRequest{Status: status, CreatedAt: now.Add(time.Duration(i)*time.Second)}
+		s.DemoRequests[fmt.Sprint(i)] = &DemoRequest{Status: status, CreatedAt: now.Add(time.Duration(i) * time.Second)}
 	}
 	want := AdminKPIs{TenantsTotal: 5, Trial: 2, Active: 1, Expired: 1, Suspended: 2,
 		ExpectedMonthlyPaisa: 3000000, UnpaidInvoices: 2, UnpaidPaisa: 1800000,

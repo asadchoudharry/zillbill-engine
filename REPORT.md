@@ -1,5 +1,46 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Snapshot-consistent master-admin KPI retrieval — source delivered, Muse gate pending
+
+Branch: chatgpt/admin-kpi-snapshot.
+Preserved engine parent: 07701dd0351652ff143ce76b6f3db93583aae36e.
+Implementation: fd90ea5fba2bb461d75b60c02aafc8c12ef780da.
+Regression tests: 1f404c1afaa6e10e77c00c5b83072c5773cb2ef7.
+Website remains on approved billing-run-results head 6ac2bc00bf9db128fde35445d197e0d7674ac3bd.
+
+### Delivered
+- Replace AdminStats with a typed context-aware aggregate and explicit errors. PostgreSQL uses a single SELECT with latest-subscription, tenant, invoice and demo aggregates in one statement snapshot. JSON reads the complete maps under one existing store lock. No credential, account-contact or menu payload is read for KPIs.
+- Count every pending demo, independent of DemoRequestList(500). Preserve existing metrics: per-tenant latest subscription, trial/active/expired status counts, independent suspended-tenant count, trial/active monthly amounts (including manually suspended tenants), paid/unpaid invoice totals and new/total demo leads. Equal period-end ties select greatest subscription ID consistently in both stores. No pricing or entitlement changes.
+- Reject invalid nil JSON records, canceled reads, overflow and values outside the exact existing browser JSON-number range rather than showing fabricated or rounded counts.
+- GET /api/v1/admin/stats remains master-admin only, returns no-store and a generic HTTP 503 if aggregation fails, and preserves the existing 11 numeric response fields on success. Ten-second request-derived query deadline. No error text from the database is exposed. Existing website requestJson and overview error handling already consume non-2xx responses.
+- No schema change, financial mutation, production read, POS/auth/realm modification or deployment.
+
+### Files
+internal/engine/admin.go
+internal/engine/admin_kpi.go
+internal/engine/admin_kpi_json_test.go
+internal/engine/admin_kpi_test.go
+REPORT.md
+
+### Evidence
+- GitHub feature branch implementation and regression commits pushed. Exact final ref verified separately after report.
+- Local go version go1.23.2. Copied exact committed admin_kpi.go (git hash-object c97e3f2a6d7382e9791417ca898829cc6b585fbd) and admin_kpi_json_test.go (481831818ea4946dee4c81dbc6c828d1ea221bda) into isolated harness with minimal equivalent Store and record types and a deliberately non-executable PG stub. GO111MODULE=off go test -v -count=1: 2 PASS, 0 FAIL, 0 SKIP (TestAdminKPIJSONSnapshot and TestAdminKPIJSONUnavailable). Covers 620 pending/725 total, multiple branches, latest period/ID ties, manual suspension, no subscription, void invoices, cancellation, nil record, unsafe JSON integer and overflow. Gofmt initially identified spacing in test; corrected locally and reran 2 PASS. Corrected test hash d973c3cc906f08ebef1947d961a8cac6e0de7c14 included in this report commit. Focused source/test gofmt -l then empty.
+- Full engine TestAdminKPIRouteJSON: authored, NOT RUN. TestAdminKPIPostgresSnapshot: authored, NOT RUN; isolated schema, counts above 500, uncommitted/committed multi-table changes, missing table error/503. Explicit SQL timestamp cast included in final report commit; no PG execution.
+- Full engine compile, gofmt across all changed files, vet, test, race, HTTP auth, live website/proxy/browser and production deployment: NOT RUN. Go 1.24 required; local Go 1.23.2, no local psql or configured disposable DB; github.com DNS lookup returned no address. No complete checkout attempted.
+- Focused harness is not full-engine or PostgreSQL acceptance. No runtime PASS asserted for those gates.
+
+### Decisions and limits
+Existing KPI monetary semantics retained even when a manually suspended tenant has trial/active status; this does not define expected collectible revenue or imply payment. For exact-number overflow the read fails instead of silently changing numeric contract. JSON locking is development-store only; deadline can be checked after mutex acquisition, not used to interrupt waiting for the existing mutex. PostgreSQL statement returns one consistent snapshot, not a durable report. Existing non-KPI list endpoints still have their own read/error limitations. No schema migration needed.
+
+### Next queue
+Next independent item: master-admin demo-request pipeline pagination and explicit list retrieval failures. The existing GET /api/v1/admin/demo-requests silently normalizes out-of-range limits, caps the list and may return empty 200 on query failure; website loads only a bounded list. Preserve existing response fields and legacy default page size while adding validated offset/status, has_more, stable ordering and explicit errors, and wire page controls without simulated data. This is separate from uncapped KPI totals. Muse gates/merges/deploys.
+
+---
+
+## Previous delivery (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Legacy billing consistency diagnostics — source delivered, Muse gate pending
 
 Branch: chatgpt/legacy-billing-diagnostics.
