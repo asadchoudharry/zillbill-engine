@@ -58,7 +58,7 @@ func (s *Store) issueAuthToken(email, purpose string, now time.Time) (string, er
 			ON CONFLICT(email,purpose) DO UPDATE SET token_hash=EXCLUDED.token_hash, expires_at=EXCLUDED.expires_at`,
 			email, purpose, t.Hash, t.ExpiresAt)
 		if err != nil {
-			return "", err
+			return "", errAuthStoreUnavailable
 		}
 		if tag.RowsAffected() != 1 {
 			return "", errInvalidAuthToken
