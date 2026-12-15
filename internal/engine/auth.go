@@ -261,9 +261,12 @@ func clearSessionCookies(w http.ResponseWriter) {
 	})
 }
 
-func (a *authService) sessionFromRequest(r *http.Request) *session {
-	// Try EVERY cookie with the session name, not just the first: a stale
-	// legacy host-only cookie must not shadow the valid domain cookie.
+var errSessionNotFound = errors.New("session not found")
+
+// sessionFromRequestResult distinguishes an absent/expired/revoked cookie
+// from an unavailable durable store. Callers must not turn storage failures
+// into 401 or 403 responses.
+func (a *authService) sessionFromRequestResult(r *http.Request) (*session, error) {
 	for _, c := range r.Cookies() {
 		if c.Name != sessionCookieName || c.Value == "" {
 			continue
@@ -272,23 +275,36 @@ func (a *authService) sessionFromRequest(r *http.Request) *session {
 		sess := a.sessions[c.Value]
 		a.mu.Unlock()
 		if sess != nil && !a.now().After(sess.ExpiresAt) && !sess.Durable {
-			return sess
+			return sess, nil
 		}
-		// Durable fallback: sessions survive engine restarts (the old
-		// memory-only session was the redirect-loop cause: IdP session
-		// alive, app session forgotten after every deploy).
-		if stored := a.loadStoredSession(c.Value); stored != nil {
-			return stored
+		stored, err := a.loadStoredSessionResult(c.Value)
+		if err != nil {
+			if errors.Is(err, errSessionNotFound) {
+				a.mu.Lock()
+				delete(a.sessions, c.Value)
+				a.mu.Unlock()
+				continue
+			}
+			return nil, errAuthStoreUnavailable
 		}
-		a.mu.Lock()
-		delete(a.sessions, c.Value)
-		a.mu.Unlock()
+		return stored, nil
 	}
-	return nil
+	return nil, errSessionNotFound
+}
+
+// Compatibility helper for non-HTTP authorization probes; request handlers
+// that emit status codes must use sessionFromRequestResult.
+func (a *authService) sessionFromRequest(r *http.Request) *session {
+	sess, _ := a.sessionFromRequestResult(r)
+	return sess
 }
 
 func (a *authService) handleMe(w http.ResponseWriter, r *http.Request) {
-	sess := a.sessionFromRequest(r)
+	sess, err := a.sessionFromRequestResult(r)
+	if errors.Is(err, errAuthStoreUnavailable) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "Session service unavailable. Please retry."})
+		return
+	}
 	if sess == nil {
 		writeJSON(w, 401, map[string]any{"authenticated": false})
 		return
@@ -297,7 +313,11 @@ func (a *authService) handleMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authService) handleLogout(w http.ResponseWriter, r *http.Request) {
-	sess := a.sessionFromRequest(r)
+	sess, lookupErr := a.sessionFromRequestResult(r)
+	if errors.Is(lookupErr, errAuthStoreUnavailable) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not log out. Please retry."})
+		return
+	}
 	for _, c := range r.Cookies() {
 		if c.Name != sessionCookieName || c.Value == "" {
 			continue
