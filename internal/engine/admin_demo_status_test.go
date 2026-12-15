@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func TestDemoStatusJSONConfirmationAndConcurrency(t *testing.T) {
