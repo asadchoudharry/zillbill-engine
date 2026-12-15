@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -84,14 +85,14 @@ func TestAdminPanelEndpoints(t *testing.T) {
 	if rec := adminReq(h, "POST", "/api/v1/admin/tenants/"+ten.Slug+"/suspend", "", MasterAdminEmail); rec.Code != 200 {
 		t.Fatalf("suspend: %d %s", rec.Code, rec.Body)
 	}
-	if allowed, _, _, _ := store.TenantAccess(ten.Slug, now); allowed {
-		t.Fatal("suspended tenant still allowed")
+	if allowed, _, _, err := store.TenantAccess(context.Background(), ten.Slug, now); err != nil || allowed {
+		t.Fatalf("suspended tenant access: allowed=%v err=%v", allowed, err)
 	}
 	if rec := adminReq(h, "POST", "/api/v1/admin/tenants/"+ten.Slug+"/activate", "", MasterAdminEmail); rec.Code != 200 {
 		t.Fatalf("activate: %d %s", rec.Code, rec.Body)
 	}
-	if allowed, _, _, _ := store.TenantAccess(ten.Slug, now); !allowed {
-		t.Fatal("activated tenant not allowed")
+	if allowed, _, _, err := store.TenantAccess(context.Background(), ten.Slug, now); err != nil || !allowed {
+		t.Fatalf("activated tenant access: allowed=%v err=%v", allowed, err)
 	}
 	if rec := adminReq(h, "POST", "/api/v1/admin/tenants/ghost-xyz/suspend", "", MasterAdminEmail); rec.Code != 404 {
 		t.Fatalf("ghost suspend: got %d want 404", rec.Code)

@@ -175,11 +175,18 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	registerCustomerRoutes(mux, s, auth)
 	registerCustomerAccountRoutes(mux, s, auth)
 	// Tenant access gate for subdomain routing (ZB-4): allowed only while
-	// the tenant is provisioned and its subscription is in period.
+	// the tenant is provisioned and its subscription is in period. A missing
+	// tenant remains 404; lookup/storage failures are never false 404s.
 	mux.HandleFunc("GET /api/v1/tenant/{slug}/access", func(w http.ResponseWriter, r *http.Request) {
-		allowed, tenantStatus, subStatus, found := s.TenantAccess(r.PathValue("slug"), time.Now().UTC())
-		if !found {
-			writeJSON(w, 404, map[string]string{"error": "tenant not found"})
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		allowed, tenantStatus, subStatus, err := s.TenantAccess(ctx, r.PathValue("slug"), time.Now().UTC())
+		if errors.Is(err, ErrTenantNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant access unavailable; retry the request"})
 			return
 		}
 		writeJSON(w, 200, map[string]any{"slug": r.PathValue("slug"), "allowed": allowed,
@@ -326,9 +333,23 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		}
 		domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
 		slug := TenantSlugFromHost(domain)
-		allowed, _, _, found := s.TenantAccess(slug, time.Now().UTC())
-		if slug == "" || !found || !allowed {
-			writeJSON(w, 403, map[string]string{"error": "tenant access not allowed"})
+		if slug == "" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant access not allowed"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		allowed, _, _, err := s.TenantAccess(ctx, slug, time.Now().UTC())
+		if errors.Is(err, ErrTenantNotFound) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant access not allowed"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant access unavailable"})
+			return
+		}
+		if !allowed {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant access not allowed"})
 			return
 		}
 		uri := r.Header.Get("X-Forwarded-Uri")

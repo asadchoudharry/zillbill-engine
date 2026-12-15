@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -616,29 +617,66 @@ func (s *Store) ExpireTrials(now time.Time) int {
 }
 
 // TenantAccess reports whether a tenant slug may use the product right now:
-// provisioned tenant + trial/active subscription inside its period.
-func (s *Store) TenantAccess(slug string, now time.Time) (allowed bool, tenantStatus, subStatus string, found bool) {
-	if s.pg != nil {
-		return s.tenantAccessPG(slug, now)
+// provisioned tenant + trial/active subscription inside its period. A missing
+// tenant is distinct from a store that cannot reliably answer the lookup.
+func (s *Store) TenantAccess(ctx context.Context, slug string, now time.Time) (allowed bool, tenantStatus, subStatus string, err error) {
+	if ctx == nil || ctx.Err() != nil {
+		return false, "", "", ErrTenantStoreUnavailable
 	}
+	slug = strings.ToLower(strings.TrimSpace(slug))
+	if slug == "" || IsReservedSlug(slug) {
+		return false, "", "", ErrTenantNotFound
+	}
+	if s.pg != nil {
+		return s.tenantAccessPG(ctx, slug, now)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return false, "", "", ErrTenantStoreUnavailable
+	}
+
+	var target *Tenant
 	for _, ten := range s.Tenants {
+		if err := ctx.Err(); err != nil {
+			return false, "", "", ErrTenantStoreUnavailable
+		}
+		if ten == nil {
+			return false, "", "", ErrTenantStoreUnavailable
+		}
 		if ten.Slug != slug {
 			continue
 		}
-		tenantStatus = ten.Status
-		for _, sub := range s.Subs {
-			if sub.AccountID == ten.AccountID {
-				subStatus = sub.Status
-				allowed = ten.Status == "provisioned" &&
-					(sub.Status == "trial" || sub.Status == "active") &&
-					now.Before(sub.CurrentPeriodEnd)
-			}
+		if target != nil {
+			return false, "", "", ErrTenantStoreUnavailable
 		}
-		return allowed, tenantStatus, subStatus, true
+		target = ten
 	}
-	return false, "", "", false
+	if target == nil {
+		return false, "", "", ErrTenantNotFound
+	}
+	tenantStatus = target.Status
+
+	for _, sub := range s.Subs {
+		if err := ctx.Err(); err != nil {
+			return false, "", "", ErrTenantStoreUnavailable
+		}
+		if sub == nil {
+			return false, "", "", ErrTenantStoreUnavailable
+		}
+		if sub.AccountID != target.AccountID {
+			continue
+		}
+		subStatus = sub.Status
+		allowed = target.Status == "provisioned" &&
+			(sub.Status == "trial" || sub.Status == "active") &&
+			now.Before(sub.CurrentPeriodEnd)
+	}
+	if ctx.Err() != nil {
+		return false, "", "", ErrTenantStoreUnavailable
+	}
+	return allowed, tenantStatus, subStatus, nil
 }
 
 // ErrInvalidDemoRequest marks caller-input problems (HTTP 400), as opposed

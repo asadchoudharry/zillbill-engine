@@ -325,23 +325,26 @@ func (s *Store) authenticatePG(email, password string) (*Account, error) {
 	return acc, nil
 }
 
-func (s *Store) tenantAccessPG(slug string, now time.Time) (bool, string, string, bool) {
+func (s *Store) tenantAccessPG(ctx context.Context, slug string, now time.Time) (bool, string, string, error) {
 	var tenantStatus, subStatus string
 	var periodEnd time.Time
-	err := s.pg.QueryRow(context.Background(),
+	err := s.pg.QueryRow(ctx,
 		`SELECT t.status, COALESCE(sub.status,''), COALESCE(sub.current_period_end, 'epoch'::timestamptz)
 		 FROM tenants t LEFT JOIN subscriptions sub ON sub.account_id = t.account_id
 		 WHERE t.slug=$1 ORDER BY sub.created_at DESC LIMIT 1`, slug).
 		Scan(&tenantStatus, &subStatus, &periodEnd)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, "", "", false
+		return false, "", "", ErrTenantNotFound
 	}
 	if err != nil {
-		return false, "", "", false
+		return false, "", "", ErrTenantStoreUnavailable
+	}
+	if ctx.Err() != nil {
+		return false, "", "", ErrTenantStoreUnavailable
 	}
 	allowed := tenantStatus == "provisioned" &&
 		(subStatus == "trial" || subStatus == "active") && now.Before(periodEnd)
-	return allowed, tenantStatus, subStatus, true
+	return allowed, tenantStatus, subStatus, nil
 }
 
 func (s *Store) createDemoRequestPG(in *DemoRequest) (*DemoRequest, error) {
