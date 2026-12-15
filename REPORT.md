@@ -1,5 +1,58 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Workspace child-row consistency and dashboard projection integrity — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/workspace-child-row-consistency-20261215-1803.
+Parent: de5a047bb8791b214610e7d5485c792aaed26d37 (chatgpt/workspace-account-lookup-reliability-20261215-1810).
+Source commit: a34a654db5ce8179c7c0c8cb3783679dda1f4b68.
+Tree: 5089297422fd6ce2a208d208ead2e0fff2099bed.
+
+### Audit findings
+
+- The schema has account_id foreign keys but no uniqueness constraints for subscriptions.account_id or tenants.account_id. WorkspaceByEmail previously selected the latest row, masking multiple child rows.
+- Existing account lookup treated missing subscription and tenant as optional nil fields, which could cause dashboardView to return onboarded:false for an existing but partially provisioned account.
+- SignupPlan atomically creates one account, one subscription, one tenant and one initial invoice. Subscription and tenant are therefore required ownership relationships for a provisioned workspace; invoice history remains optional after later deletion/retention.
+- No schema migration was introduced; existing corrupt rows are surfaced safely instead of silently selected.
+
+### Delivered
+
+- JSON WorkspaceByEmail now requires exactly one matching subscription and exactly one matching tenant for an existing account. Missing, duplicate or malformed child records return ErrWorkspaceStoreUnavailable. It no longer selects an arbitrary "latest" child when ownership cardinality is ambiguous.
+- PostgreSQL workspace lookup uses its existing read-only REPEATABLE READ transaction and fetches up to two child rows for each required relationship. Zero or multiple rows, mismatched account IDs, missing IDs/slugs, scan/iteration errors or malformed menu JSON fail the snapshot as unavailable.
+- An absent account remains nil,nil and therefore legitimately not onboarded. A missing invoice remains optional, preserving existing dashboard behavior.
+- dashboardView now returns (map[string]any,error) and validates account/subscription/tenant IDs and matching account ownership before setting onboarded=true. An absent workspace still projects authenticated:true/onboarded:false. Partial or mismatched objects return ErrWorkspaceStoreUnavailable.
+- GET /api/v1/dashboard and POST /api/v1/onboarding translate projection-integrity failures into generic HTTP 503 responses without changing successful payload fields, unauthenticated 401, or normal not-onboarded behavior.
+- Onboard's idempotency/race checks now accept any existing workspace as an existing-account condition; an incomplete workspace is surfaced by WorkspaceByEmail and cannot be treated as permission to create a second account.
+- Added JSON missing/duplicate required child tests, dashboard projection mismatch tests, optional invoice tests, PostgreSQL missing/duplicate child relationship tests and PostgreSQL optional invoice projection tests.
+- No schema, billing, pricing, payment, POS, Keycloak, Operqon or production data changes. Original POS repository untouched.
+
+### Files changed
+
+- internal/engine/onboarding.go
+- internal/engine/workspace_lookup_test.go
+- internal/engine/postgres_test.go
+- REPORT.md — this delivery record; prior report history preserved below.
+
+### Verification
+
+- GitHub feature branch and source commit creation: PASS.
+- Final source blob checks for required-child cardinality and dashboard projection validation: PASS.
+- Regression test presence (JSON, projection, PostgreSQL, optional invoice): PASS (authored only; not executed).
+- Changed-file comparison and final branch verification: PENDING final report commit.
+- Full repository dashboardView call-site audit: NOT RUN to completion; the known production call sites in onboarding.go and direct PostgreSQL test call were migrated, but an exhaustive symbol sweep remains required.
+- Go formatting, Go 1.24 compile, go vet, unit/race tests: NOT RUN. Repository requires Go 1.24; available runtime in this lane is Go 1.23.2.
+- PostgreSQL integration: NOT RUN; requires ZILLBILL_TEST_DATABASE_URL pointing to a disposable database.
+- CI/browser/production acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed here.
+
+### Next queue
+
+Next reliability item: perform the outstanding exhaustive dashboardView call-site and workspace invariant audit across all Go files; then inspect whether customer account invoice/profile endpoints need the same account-child integrity validation. Preserve intentionally optional invoice history and not-onboarded behavior. Muse gates, merges and deploys.
+
+---
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Workspace/account identity lookup reliability — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
