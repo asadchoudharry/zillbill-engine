@@ -246,7 +246,15 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		writeJSON(w, 200, map[string]any{"demo_requests": list, "count": len(list)})
 	}))
 	mux.HandleFunc("POST /api/v1/admin/billing/run", admin(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, s.RunBilling(time.Now().UTC()))
+		result := s.RunBilling(time.Now().UTC())
+		if result.Failed > 0 {
+			writeJSON(w, http.StatusServiceUnavailable, struct {
+				BillingResult
+				Error string `json:"error"`
+			}{result, "Billing run incomplete; retry or review the database. Successful account changes are retained."})
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
 	}))
 	mux.HandleFunc("GET /api/v1/admin/auth-audit", admin(auth.handleAuthAudit))
 	registerAdminRoutes(mux, s, admin)

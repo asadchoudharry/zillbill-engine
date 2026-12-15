@@ -526,6 +526,9 @@ type BillingResult struct {
 	RenewalInvoices  int `json:"renewal_invoices"`
 	RemindersQueued  int `json:"reminders_queued"`
 	TenantsSuspended int `json:"tenants_suspended"`
+	// Failed counts database work units whose commit could not be confirmed.
+	// Other accounts may already have committed successfully.
+	Failed int `json:"failed,omitempty"`
 }
 
 // RunBilling is the idempotent billing cycle, safe to run on a ticker or

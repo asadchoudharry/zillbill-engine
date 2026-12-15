@@ -58,6 +58,9 @@ func main() {
 			if res != (engine.BillingResult{}) {
 				log.Printf("zillbill billing run: %+v", res)
 			}
+			if res.Failed > 0 {
+				log.Printf("zillbill billing run incomplete: %d unconfirmed work unit(s); next tick will retry eligible records", res.Failed)
+			}
 			if mailer != nil {
 				if sent, failed := store.DispatchReminders(mailer); sent+failed > 0 {
 					log.Printf("zillbill reminder dispatch: sent=%d failed=%d", sent, failed)

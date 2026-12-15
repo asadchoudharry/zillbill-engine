@@ -168,28 +168,6 @@ func (s *Store) SetTenantSuspended(slug string, suspend bool, now time.Time) err
 	return ErrTenantNotFound
 }
 
-func (s *Store) setTenantSuspendedPG(slug string, suspend bool, now time.Time) error {
-	ctx := context.Background()
-	status := "provisioned"
-	if suspend {
-		status = "suspended"
-	}
-	tag, err := s.pg.Exec(ctx, `UPDATE tenants SET status=$1 WHERE slug=$2`, status, slug)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrTenantNotFound
-	}
-	if !suspend {
-		_, err = s.pg.Exec(ctx,
-			`UPDATE subscriptions SET status='active', current_period_end=$1
-			 WHERE account_id=(SELECT account_id FROM tenants WHERE slug=$2) AND status='expired'`,
-			now.AddDate(0, 1, 0), slug)
-	}
-	return err
-}
-
 // ExtendTrial adds days to a tenant's trial/period from the later of now
 // and the current period end, puts the subscription back on trial and
 // unsuspends the tenant.
@@ -221,25 +199,6 @@ func (s *Store) ExtendTrial(slug string, days int, now time.Time) error {
 		return s.save()
 	}
 	return ErrTenantNotFound
-}
-
-func (s *Store) extendTrialPG(slug string, days int, now time.Time) error {
-	ctx := context.Background()
-	tag, err := s.pg.Exec(ctx, `UPDATE tenants SET status='provisioned' WHERE slug=$1`, slug)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrTenantNotFound
-	}
-	_, err = s.pg.Exec(ctx,
-		`UPDATE subscriptions
-		 SET status='trial',
-		     trial_ends_at = GREATEST(current_period_end, $1) + ($2 || ' days')::interval,
-		     current_period_end = GREATEST(current_period_end, $1) + ($2 || ' days')::interval
-		 WHERE account_id=(SELECT account_id FROM tenants WHERE slug=$3)`,
-		now, days, slug)
-	return err
 }
 
 var validDemoStatuses = map[string]bool{"new": true, "contacted": true, "closed": true}
