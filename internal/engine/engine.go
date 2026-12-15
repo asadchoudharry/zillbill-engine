@@ -642,27 +642,6 @@ func (s *Store) TenantAccess(slug string, now time.Time) (allowed bool, tenantSt
 	return false, "", "", false
 }
 
-func (s *Store) AdminList() (accounts []*Account, subs []*Subscription, tenants []*Tenant, invoices []*Invoice) {
-	if s.pg != nil {
-		return s.adminListPG()
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, v := range s.Accounts {
-		accounts = append(accounts, v)
-	}
-	for _, v := range s.Subs {
-		subs = append(subs, v)
-	}
-	for _, v := range s.Tenants {
-		tenants = append(tenants, v)
-	}
-	for _, v := range s.Invoices {
-		invoices = append(invoices, v)
-	}
-	return
-}
-
 // ErrInvalidDemoRequest marks caller-input problems (HTTP 400), as opposed
 // to store failures (HTTP 500).
 var ErrInvalidDemoRequest = errors.New("invalid demo request")
@@ -724,15 +703,6 @@ func (s *Store) CreateDemoRequest(in DemoRequest, now time.Time) (*DemoRequest, 
 }
 
 // DemoRequestCount is the total number of stored demo leads (admin overview).
-func (s *Store) DemoRequestCount() int {
-	if s.pg != nil {
-		return s.demoRequestCountPG()
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.DemoRequests)
-}
-
 // DemoRequestList returns demo leads newest-first (master admin only at the
 // HTTP layer). limit <= 0 means the default page of 100.
 func (s *Store) DemoRequestList(limit int) []*DemoRequest {

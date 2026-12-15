@@ -63,7 +63,7 @@ func TestDemoRequestCycle(t *testing.T) {
 			t.Fatalf("invalid demo request accepted: %d %s body=%s", rec.Code, rec.Body.String(), body)
 		}
 	}
-	if got := s.DemoRequestCount(); got != 2 {
+	if got := testDemoRequestTotal(t, s); got != 2 {
 		t.Fatalf("demo request count %d, want 2 (invalid must not store)", got)
 	}
 
@@ -72,8 +72,8 @@ func TestDemoRequestCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s2.DemoRequestCount() != 2 {
-		t.Fatalf("demo requests lost on reload: %d", s2.DemoRequestCount())
+	if testDemoRequestTotal(t, s) != 2 {
+		t.Fatalf("demo requests lost on reload: %d", testDemoRequestTotal(t, s))
 	}
 	if _, ok := s2.DemoRequests[out.ID]; !ok {
 		t.Fatal("demo request id missing after reload")

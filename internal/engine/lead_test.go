@@ -17,24 +17,24 @@ func TestLeadWebhook(t *testing.T) {
 	// No token -> 401, nothing stored.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/lead-webhook", bytes.NewBufferString(body)))
-	if rec.Code != 401 || s.DemoRequestCount() != 0 {
-		t.Fatalf("no token: code=%d count=%d", rec.Code, s.DemoRequestCount())
+	if rec.Code != 401 || testDemoRequestTotal(t, s) != 0 {
+		t.Fatalf("no token: code=%d count=%d", rec.Code, testDemoRequestTotal(t, s))
 	}
 	// Wrong token -> 401.
 	rec = httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/v1/lead-webhook", bytes.NewBufferString(body))
 	req.Header.Set("Authorization", "Bearer wrong")
 	h.ServeHTTP(rec, req)
-	if rec.Code != 401 || s.DemoRequestCount() != 0 {
-		t.Fatalf("wrong token: code=%d count=%d", rec.Code, s.DemoRequestCount())
+	if rec.Code != 401 || testDemoRequestTotal(t, s) != 0 {
+		t.Fatalf("wrong token: code=%d count=%d", rec.Code, testDemoRequestTotal(t, s))
 	}
 	// Correct token -> 201 and the lead is really stored, mapped.
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest("POST", "/api/v1/lead-webhook", bytes.NewBufferString(body))
 	req.Header.Set("Authorization", "Bearer test-token-123")
 	h.ServeHTTP(rec, req)
-	if rec.Code != 201 || s.DemoRequestCount() != 1 {
-		t.Fatalf("good token: code=%d count=%d body=%s", rec.Code, s.DemoRequestCount(), rec.Body.String())
+	if rec.Code != 201 || testDemoRequestTotal(t, s) != 1 {
+		t.Fatalf("good token: code=%d count=%d body=%s", rec.Code, testDemoRequestTotal(t, s), rec.Body.String())
 	}
 	lead := s.DemoRequestList(1)[0]
 	if lead.RestaurantName != "Test Diner" || lead.Locations != 2 || lead.Phone != "not provided" {
