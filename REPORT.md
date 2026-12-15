@@ -1,5 +1,379 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Legacy admin reader retirement and tenant mutation reliability — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/admin-reader-retirement.
+Preserved overview snapshot parent: a6538df9ef7aa91828c0d6f7dfe35ca0ac30b7b6.
+Legacy reader retirement: f3c3cc060728e1b2274f936baf59a1838d7fec5b.
+Tenant mutation implementation: ce88afbb1dc3748e334266e5250a62285bacae85.
+Regression tests: e26ab82739df07a8ae18724ccad31b1a661b9814.
+Test assertion corrections: c494004abab8cb841356846f7e1e8c486477dd5a and 4579ea811748363054f9e2cbc8417dd72867c2ff.
+Detail 404 preservation: 9757190421d2f405e0f38d65140ec33f518bc0da.
+Missing detail regression: d4edf9c395cfa66b864a93701b6e4a932532f0c2.
+
+### Legacy consumer audit and retirement
+
+- Audited all production Go source files in the repository tree. No runtime call sites remained for Store.AdminList(), adminListPG(), Store.DemoRequestCount() or demoRequestCountPG(); AdminList/adminListPG had definitions/call chain only, while DemoRequestCount was used by demo_test.go and lead_test.go only.
+- Removed AdminList/adminListPG and DemoRequestCount/demoRequestCountPG. This also removes the old PostgreSQL admin reader that selected password_hash and staff_pin_hash and silently skipped query/scan/JSON errors.
+- Migrated demo-count assertions in demo_test.go and lead_test.go to the error-aware AdminStats(ctx).DemoRequestsTotal via admin_test_helpers_test.go. The persistence reload assertion now reads the reloaded store (s2), not the original store.
+- Source audit found no remaining legacy method references in Go source or tests. DemoRequestList/demoRequestListPG and TenantBySlug are distinct readers and were not silently conflated with the four retired methods.
+
+### Tenant suspend / activate / trial mutation reliability
+
+- JSON-store SetTenantSuspended and ExtendTrial snapshot the tenant and every affected subscription before mutation. If save fails, all in-memory values are restored before unlocking; failed persistence returns ErrTenantStoreUnavailable.
+- ExtendTrial validates 1..365 days and refuses to partially provision a tenant with no subscription (ErrTenantSubscriptionNotFound). Ambiguous duplicate tenant slugs and nil store records fail closed.
+- PostgreSQL suspend/activate and trial extension remain transactional. Query/lock/update/commit errors are mapped to ErrTenantStoreUnavailable; missing tenant remains ErrTenantNotFound; row counts are checked; trial extension with zero matching subscriptions returns ErrTenantSubscriptionNotFound so the tenant update rolls back.
+- Admin routes distinguish 400 invalid trial input, 404 missing tenant, 409 no subscription, and 503 unavailable/uncertain persistence. Successful POST actions include confirmed:true only after the write transaction/save has succeeded and the refreshed tenant view has been read. A failed post-commit view refresh returns 503 with explicit 'may have committed; refresh before retrying' guidance. GET detail keeps its existing tenant-only response and 404 semantics.
+- Extend-trial JSON body parsing rejects malformed, unknown-field, null-days and trailing-data payloads; empty body / omitted days retains the existing seven-day default. Cache-Control no-store remains on tenant actions.
+
+### Paired website changes
+
+- Suspend/activate/extend API functions now require confirmed:true and the expected slug/tenant state before returning success. Preview behavior matches engine state semantics (suspend does not rewrite subscription status; activate only restarts expired subscriptions; trial updates both period fields).
+- If an action response is unconfirmed, the admin page refreshes both the tenant list and selected drawer rather than assuming rollback. Suspended filter matches tenant access status as well as subscription status.
+
+### Files changed (diff from preserved parent)
+
+Engine:
+- internal/engine/admin.go
+- internal/engine/admin_tenant_mutations_test.go
+- internal/engine/admin_test_helpers_test.go
+- internal/engine/billing_transaction.go
+- internal/engine/demo_test.go
+- internal/engine/engine.go
+- internal/engine/lead_test.go
+- internal/engine/postgres.go
+
+Website:
+- package.json
+- src/lib/admin-tenant-mutations.ts
+- src/lib/api.ts
+- src/pages/admin/AdminTenantsPage.tsx
+- tests/admin-tenant-mutations.test.mjs
+
+### Verification
+
+- GitHub feature branch commits and refs pushed; final refs checked: PASS.
+- Repository-wide source audit: PASS; no remaining AdminList/adminListPG/DemoRequestCount/demoRequestCountPG references in Go source/tests. All 26 production Go files were scanned; test-only count consumers migrated.
+- Isolated Go 1.23.2 harness using the committed JSON mutation method bodies and minimal Store/domain stubs: `GO111MODULE=off go test -race -v`: 3 PASS, 0 FAIL, 0 SKIP. Covers save-failure rollback for activate/trial, missing subscription, invalid days, and successful activation/trial state transitions. `GO111MODULE=off go vet`: PASS. This is an isolated logic harness, not full-engine acceptance.
+- Node v22.16.0, `node --experimental-strip-types --test tests/admin-tenant-mutations.test.mjs`: 2 PASS, 0 FAIL, 0 SKIP against the committed helper and test files. Local git hash-object matched committed helper `cf7d39ef7a31ffd45209952bb323783acce9a4cc` and test `bf58a82e556d9d2cb33b4ab885d05ebc897c0dbd`: PASS.
+- TypeScript 5.8.3 strict helper check (`tsc --noEmit --strict --noUnusedLocals --noUnusedParameters --target ES2022 --module ESNext --lib ES2022,DOM src/lib/admin-tenant-mutations.ts`): PASS.
+- Full Go engine compile/test/vet/race: NOT RUN. Repository go.mod requires Go 1.24; local Go is 1.23.2. The isolated harness does not compile the complete engine.
+- Full Go test file `admin_tenant_mutations_test.go`, real Handler route tests and PostgreSQL mutation tests: authored, NOT RUN. No disposable PostgreSQL DSN/server was available.
+- Full website typecheck/build/lint, BFF/proxy integration and browser interaction: NOT RUN.
+- Production deployment: NOT RUN. Muse remains the merge/deploy gate.
+
+### Limits and operational notes
+
+PostgreSQL commit failures can be ambiguous; the API returns 503 without confirmed:true and the website reloads list/detail before an operator retries. JSON save failures restore in-memory values; this is still a single-process JSON store, not a cross-process transaction manager. No live tenants, invoices or POS data were read or changed. Native restaurant POS, Keycloak and Operqon remain untouched.
+
+### Next queue
+
+Next independent reliability item discovered during the consumer audit: error-aware TenantBySlug lookup used by GET /api/v1/tenant/resolve and the loopback /internal/tls-ask endpoint. Its PostgreSQL implementation currently maps every query failure and menu JSON decode failure to nil, so infrastructure faults can masquerade as unknown tenants. Add context-aware lookup with ErrTenantNotFound versus ErrTenantStoreUnavailable; keep public resolve 404 for unknown slugs and return 503 on storage failure; keep TLS ask fail-closed on storage failure; add JSON/PostgreSQL lookup and route regressions. Separately audit DemoRequestList/demoRequestListPG. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery history (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
+## Master-admin overview retrieval reliability — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/admin-overview-snapshot.
+Preserved tenant/invoice snapshot parent: 726d4f47b2f384c098fae6e1feecc340b0cc7c93.
+Implementation: 9adb00b4b4f62586d27a182897e20262f570a438.
+Regression tests: 81a46272c3540827d6cb56313aa3a99336779abf.
+Parity-fixture correction: c9ea986cb8ed96a90026bc3c6c28cb8334bd3b86.
+Formatting alignment correction: de71bd9eedc3c246260c04a011f7db2f050e07e5.
+
+### Delivered
+
+- GET /api/v1/admin/overview no longer calls best-effort AdminList() or DemoRequestCount(). It uses adminOverviewView(ctx), backed by the same typed adminListSnapshot(ctx) used for tenant/invoice list reads.
+- PostgreSQL account, subscription, tenant, invoice and demo_requests count reads all execute in the same read-only REPEATABLE READ transaction. Demo count uses SELECT count(*) inside that transaction. Any required Query, Scan, rows.Err, JSON menu decode, count or Commit error fails the whole snapshot.
+- JSON/dev store copies all required records and counts demo requests while holding the same store mutex. Nil account/subscription/tenant/invoice/demo records fail closed. Demo count is rejected if it exceeds the exact JavaScript safe-integer range.
+- The original five JSON keys are preserved: accounts, subscriptions, tenants, invoices, demo_requests. Accounts remain Account.Public() projections; tenants remain Tenant.Public() projections with the existing staff_pin_set boolean restored from a non-secret side map; subscription and invoice record arrays remain raw as before. Empty accounts/tenants remain arrays and empty subscriptions/invoices remain null as before. Demo count remains a JSON number.
+- Route retains existing master-admin middleware, sets Cache-Control: no-store, uses a request-derived ten-second timeout, returns HTTP 200 only for a complete snapshot and generic HTTP 503 without partial collections or database details for any required read failure.
+- Legacy AdminList/adminListPG and DemoRequestCount helpers remain in the package for compatibility but are no longer called by the /api/v1/admin/overview route. No schema, billing mutation, pricing, POS, Keycloak, Operqon or production data changes.
+
+### Files changed
+
+- internal/engine/admin_list_snapshot.go — add demo count to the snapshot and add AdminOverviewView projection.
+- internal/engine/http.go — migrate /api/v1/admin/overview to the context-aware snapshot and explicit 503 handling.
+- internal/engine/admin_overview_test.go — add JSON response-contract/failure tests, JSON/PostgreSQL parity test and PostgreSQL missing-table failure tests.
+- REPORT.md — this delivery report; prior report history preserved below.
+
+### Verification
+
+- GitHub source/test commits and feature branch pushes: PASS (remote commits retrieved).
+- Source inspection confirms /api/v1/admin/overview no longer references AdminList() or DemoRequestCount(): PASS.
+- go.mod requires Go 1.24; local runtime is Go 1.23.2. Full-engine `gofmt`, compile, `go vet`, `go test` and race suite: NOT RUN.
+- Full-file gofmt was NOT RUN. Struct alignment was checked/corrected against gofmt output for the changed declarations; do not treat this as full formatting verification.
+- JSON route contract and failure tests: authored, NOT RUN.
+- PostgreSQL parity and demo-count/collection query-failure tests: authored, NOT RUN. No disposable PostgreSQL DSN or psql executable is available.
+- Full engine HTTP/master-admin integration and live browser/API acceptance: NOT RUN.
+- Production deployment: NOT RUN. Muse remains the merge/deploy gate.
+
+### Limits and notes
+
+The PostgreSQL snapshot depends on the database's REPEATABLE READ transaction semantics; runtime confirmation is pending Muse's PostgreSQL gate. The existing JSON store mutex protects the complete in-process snapshot but does not provide cross-process coordination. The five-key JSON schema is unchanged; the numeric demo_requests Go field is int64 (the previous handler emitted int), with identical JSON number representation. No production records were read or changed.
+
+### Next queue
+
+Next independent item after this delivery: audit remaining consumers of legacy AdminList/adminListPG and DemoRequestCount helpers. The overview, tenant list/detail and invoice list routes now use typed snapshots, but legacy methods remain available and silently suppress PostgreSQL failures. Confirm whether any internal/test-only callers remain; remove dead best-effort helpers only after proving no runtime consumers, or migrate any remaining runtime consumer to the context-aware snapshot. Then review master-admin tenant suspend/activate/trial mutation persistence rollback and explicit response confirmation as a separate queue item. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery history (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
+## Error-aware master-admin tenant and invoice list retrieval — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/admin-list-error-handling.
+Preserved demo-status mutation parent: 6f7e057ad3433a0a210836b0c2557281c6f2bc1b.
+Implementation: f330938ff7ddc78315556928ead52f244e9c7389.
+Regression tests: 34e6a1bc6393f086730de93c22c8e7a28fd4998f.
+Overview compatibility restore: e81d64ce0ba8e1637ee284416758f6bea0096b7f.
+Formatting commit: c10914d771e3ce9280d78b545af3e0db860431f6.
+No-store correction: a15c46e4bd7669e413a2d15946f0e40ccb84708c.
+Orphan relation fail-closed tests: f3657a656b100574dba3eb6a8d2dcc7621a01eb9.
+Final branch HEAD: f3657a656b100574dba3eb6a8d2dcc7621a01eb9.
+
+### Delivered
+
+- GET /api/v1/admin/tenants, GET /api/v1/admin/tenants/{slug} and GET /api/v1/admin/invoices now use typed error-returning snapshot reads. Preserve their existing JSON collection/detail shapes and count fields. Add Cache-Control: no-store and request-derived ten-second deadlines. Any required read, row scan, JSON menu decode or commit failure returns generic HTTP 503 without partial tenant/invoice arrays or raw database details.
+- PostgreSQL reads accounts, subscriptions, tenants and invoices through one read-only REPEATABLE READ transaction. Each query checks Query errors; a shared row collector checks every Scan and rows.Err and closes rows; commit errors propagate. No password hash is selected. Staff PIN is projected as a boolean, not read into the public view.
+- JSON store reads all maps under one store mutex, rejects nil records, copies subscription/invoice values and PaidAt, deep-copies menu items, omits account password hashes and converts staff PIN hashes to a boolean. It fails closed on orphaned tenant/invoice account references.
+- Tenant view preserves latest subscription and invoice selection, with deterministic ID tie-breaks; invoice view preserves existing invoice fields and due date. JSON and PostgreSQL use the same deterministic selection/order rules. Multiple tenants for one account select the lexicographically smallest slug for the invoice association.
+- Existing AdminList/adminListPG are retained solely for the pre-existing /api/v1/admin/overview path, which was explicitly outside this queue item. The tenant/invoice list and tenant detail routes no longer call those best-effort helpers. Overview behavior is preserved and remains a separately queued hardening item.
+- Existing master-admin route authorization remains unchanged. No website, billing, pricing, payment, native POS, Keycloak, Operqon or production data changes.
+
+### Files changed (diff from preserved parent)
+
+- internal/engine/admin.go — 28 additions / 79 deletions; route integration and removal of old best-effort view builder.
+- internal/engine/admin_list_snapshot.go — new; 306 lines, typed JSON/PG snapshot and view builders.
+- internal/engine/admin_list_snapshot_test.go — new; 204 lines, JSON, parity, auth, no-secret and failure regressions.
+
+### Verification evidence
+
+- GitHub branch push and final HEAD verified: PASS.
+- GitHub compare from preserved parent 6f7e057ad3433a0a210836b0c2557281c6f2bc1b confirms exactly 3 changed files (admin.go modified, snapshot source/test added): PASS.
+- Final committed source blob admin_list_snapshot.go: 0e11deb3bd9ac61194abc6bc4c6f3f87fa5df992; final committed test blob admin_list_snapshot_test.go: 72b47a7746bc5d83460df8a72fa43fb47903b3ed. Both match local git hash-object after gofmt: PASS.
+- gofmt -l on exact committed snapshot source/test: PASS (no output).
+- Isolated Go 1.23.2 harness compiled the exact committed production snapshot source with minimal domain types and a local pgx interface stub. `go test -race -v ./...`: 3 PASS, 0 FAIL, 0 SKIP; `go vet ./...`: PASS. Covered JSON tenant/invoice views, copy isolation, PIN-hash non-disclosure through boolean view, nil records and orphan relations. This harness does not execute the real pgx implementation or full engine.
+- Committed TestAdminListSnapshotJSONViewsAndRoutes, TestAdminListSnapshotJSONMissingRelationsFailClosed, TestAdminListSnapshotPostgresParity and TestAdminListSnapshotPostgresQueryAndScanFailures: authored, NOT RUN in the full engine.
+- Full engine gofmt/build, go vet, go test, race suite: NOT RUN. Repository requires Go 1.24; local Go 1.23.2. No complete checkout attempted.
+- Real PostgreSQL REPEATABLE READ integration, query/scan failure HTTP 503 tests and JSON/PG parity: NOT RUN. No disposable PostgreSQL server/DSN or psql binary was available.
+- Live master-admin browser/API acceptance: NOT RUN.
+- Production deployment: NOT RUN.
+
+### Limits and follow-up
+
+JSON mutex acquisition itself is not cancellable; context is checked before and after the locked copy. PostgreSQL query/scan/commit errors are propagated but not logged with raw SQL or returned to the client. The lexicographically smallest tenant slug is now the deterministic invoice slug association for multi-branch accounts; confirm this presentation choice with Muse if the owner expects a primary-branch designation. Existing /api/v1/admin/overview still uses legacy best-effort AdminList/adminListPG and remains out of scope for this slice. No production records were read or modified.
+
+### Next queue
+
+Next independent item: error-aware master-admin overview retrieval. The overview endpoint still calls AdminList/adminListPG and DemoRequestCount, whose PostgreSQL readers can silently suppress query/scan errors or return zero. Migrate overview to a single context-aware read-only snapshot (including demo-request count) and generic 503 on any required read failure; preserve the existing overview JSON contract and master-admin authorization. Add JSON/PostgreSQL parity and missing-table/scan failure tests. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery history (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
+## Error-aware master-admin demo lead status mutations — source delivered, Muse gate pending
+
+Branch: chatgpt/demo-status-mutations.
+Preserved demo pagination parent: 864de3d2c236607119e0fe579e4ff1cb5556ebba.
+Implementation: dc85fcdc5cd3a9d81fcf61a13d7c4b50935cbe3d.
+Regression tests: a62d887376a269e1f71a79bc621985c85cffda7e.
+SQL/cache correction: 1a2993c58bc1b6ffd08b75cb9b4306d82bcdb259.
+Formatting commit: 9c86faca803921e4afdecd0700ed7825938db250.
+Paired website implementation/tests: asadchoudharry/zillbillwebsite@3b9b77ef1fef533d705f33bdfba7460b42599f07.
+
+### Delivered
+
+- Typed errors distinguish invalid status, absent lead and unavailable storage.
+- PostgreSQL uses one atomic UPDATE ... RETURNING with a ten-second timeout. pgx.ErrNoRows alone maps to 404; every other query/scan failure maps to a generic storage-unavailable error (503), never a false not-found.
+- JSON store updates under its mutex. A failed save restores the complete previous DemoRequest value before releasing the lock. Nil records fail closed.
+- Master-admin route maps invalid status / malformed JSON to 400, missing record to 404, storage failure to 503, and only returns HTTP 200 with {demo_request:..., confirmed:true} after successful persistence. Cache-Control no-store. Existing master-admin authorization retained. Database details are not exposed.
+- Website requires the explicit confirmation flag and matching lead ID/status before showing success. Distinct guidance for 400/404/503; unknown/502 outcomes remain unconfirmed. The current list is refreshed after every attempt, without optimistic status mutation. Existing local in-flight guard remains.
+- No public demo intake, lead contents, billing, POS, Keycloak or Operqon behavior changed. No production lead records read or modified.
+
+### Files changed
+
+Engine:
+- internal/engine/admin.go
+- internal/engine/admin_demo_status.go
+- internal/engine/admin_demo_status_test.go
+
+Website:
+- package.json
+- src/lib/admin-demo-page.ts
+- src/lib/api.ts
+- src/pages/admin/AdminDemoRequestsPage.tsx
+- tests/demo-status-mutation.test.mjs
+
+### Verification evidence
+
+- Remote feature branch, commit ancestry, source/test blobs and final refs: PASS.
+- Exact committed production source admin_demo_status.go hash bae9d22420a477c35b17bbfe29ae42bf326df0aa and test file hash a62b6aa767c5cfcfbb940d9e660a5c9c68af4f59 verified against local gofmt output.
+- Isolated Go 1.23.2 harness compiled the exact committed production method with minimal Store and pgx interface stubs; go test -race -v ./...: 2 PASS, 0 FAIL, 0 SKIP. Covered 30 concurrent JSON updates with per-call confirmed return values, invalid/missing status, failed file save and rollback. This is not full-engine execution.
+- gofmt -l on the committed production and regression Go files: PASS (no output).
+- Node v22.16.0: node --experimental-strip-types --test tests/admin-demo-page.test.mjs tests/demo-status-mutation.test.mjs: 5 PASS, 0 FAIL, 0 SKIP. Exact committed helper/test blob hashes matched local git hash-object: 7047e3bb4bc1cdfc6c858b8a484ce8653af4954e and fa13bbec568d03b68113a9cb6b151e7258e14da9. Existing pagination tests also passed.
+- TypeScript 5.8.3 strict helper check (tsc --noEmit --strict --noUnusedLocals --noUnusedParameters --target ES2022 --module ESNext --lib ES2022,DOM src/lib/admin-demo-page.ts): PASS.
+- Full engine compile, go vet, full go test, full engine race suite, HTTP integration against real Handler, PostgreSQL status/error/concurrency tests: NOT RUN. Repository requires Go 1.24; local Go 1.23.2. No configured disposable PostgreSQL instance or psql binary. Full checkout not attempted.
+- Full website type check/build/lint, live BFF/proxy, responsive/browser interaction: NOT RUN.
+- Production deployment: NOT RUN.
+
+### Limits and operational notes
+
+PostgreSQL and JSON updates serialize writes to the same record using their respective database row update and in-process mutex. Concurrent updates are last-committer-wins; each successful response contains the status returned by that specific write, not a guarantee it remains current after a later concurrent update. Website refreshes after mutation and does not optimistically overwrite the row. A network loss after a database commit can still make the caller uncertain; the UI therefore does not infer rollback and asks it to refresh before retrying. The ten-second DB timeout is an implementation default. JSON rollback covers in-memory state if save fails; this is not a cross-process JSON store.
+
+### Next queue
+
+Next independent item: error-aware master-admin tenant and invoice list retrieval. Existing adminListPG suppresses query/scan errors and returns partially populated or empty slices; GET /api/v1/admin/tenants and GET /api/v1/admin/invoices can therefore present incomplete data as valid. Add context-aware typed reads, fail the whole response with a generic 503 on any required query/scan error, and test JSON/PostgreSQL parity and failure propagation. Admin overview/other unrelated endpoints remain separate. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery history (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
+## Master-admin demo-request pagination and retrieval errors — source delivered, Muse gate pending
+
+Branch: chatgpt/admin-demo-pagination.
+Preserved KPI snapshot parent: ea933f62a197391701ec15f9a6f7aace2fd5916a.
+Implementation: 2134fe9d50fa56037c91082fefd8137fc3d8e85a.
+Regression tests: 9b5e3f8f5f1ab2563df684c7f8c5d936041d621a.
+Paired website implementation: asadchoudharry/zillbillwebsite@f983ec909ed69f94e1feceb74555b3f7fe666505.
+
+### Delivered
+- Existing master-admin GET /api/v1/admin/demo-requests now supports validated limit (default 100, maximum 500), offset (0..1000000), status and literal q search (trimmed, up to 256 UTF-8 bytes). Duplicate known parameters and invalid values return 400.
+- Retain demo_requests and count (page count); add offset and has_more. Filter the full dataset before paging by status and name/email/restaurant/country. SQL parameterized literal substring search, not LIKE wildcard matching. Stable created_at descending, ID descending tie break.
+- One PG statement fetches limit+1 rows; any query/scan/iteration failure returns generic HTTP 503, never a misleading empty list. JSON uses value copies under the store mutex then sorts/paginates; invalid nil records fail. Request-derived 10-second deadline and no-store.
+- Existing public demo intake, status mutation endpoint, role permissions, KPI calculation, pricing and original restaurant POS remain unchanged. No production leads accessed or modified.
+- Website now uses 25-row pages, submitted search, status filters, next/previous, refresh and confirmed status-change reload. It rejects malformed/legacy page envelopes and does not simulate live lead administration in preview. No new API auth mechanism.
+
+### Files
+internal/engine/admin_demo_page.go
+internal/engine/admin_demo_page_rules.go
+internal/engine/admin_demo_page_rules_test.go
+internal/engine/admin_demo_page_test.go
+internal/engine/http.go
+REPORT.md
+
+### Evidence
+- Remote implementation/regression commits and feature branch ref retrieved: PASS; final ref checked after report.
+- Local Go 1.23.2 isolated helper harness with minimal DemoRequest fields and unchanged committed rule/test source. git hash-object matched a5ca7f11a5957b79a2431e489bad5b3405a53980 and 146b56abc21c0cdaac5dd1ac9c356397cf7067c9. GO111MODULE=off go test -v -count=1: 2 PASS, 0 FAIL, 0 SKIP. Tests cover default/invalid query values, literal percent/underscore matching, status filter, stable tie order and page at offset 700 across 725 records. Gofmt identified one alignment difference, corrected locally and reran 2 PASS. Corrected rules blob 0c62f729fbd5517c2bbbafd00ee10c437bf36f82 included in report commit; test unchanged.
+- TestAdminDemoPaginationJSON and TestAdminDemoPaginationPostgres authored, NOT RUN. Cover route authorization, 400 validation, paging beyond 500, legacy default, value-copy semantics and explicit 503 after invalid data/query failure.
+- Full-engine gofmt, compile, vet, race, HTTP auth, PostgreSQL and deployment: NOT RUN. Local Go 1.23.2 vs required 1.24, github.com DNS unavailable, no disposable DB or PostgreSQL binary. Full checkout not attempted. Focused harness is not integration acceptance.
+- Production deployment: NOT RUN.
+
+### Decisions and limits
+Offset pagination uses independent snapshots; concurrent inserts or status changes may shift records between pages. A manual refresh or reapplying a filter starts from the selected page; the UI resets offset on submitted search/filter changes. Offset maximum one million and 256-byte search limit are implementation defaults. No global filtered total is claimed. Non-ASCII case folding may vary with PostgreSQL locale versus Go. Existing status-update error mapping is a separate unresolved issue; UI refreshes actual data even when the mutation response is unconfirmed. Paired engine+website rollout required because new UI intentionally rejects old responses missing has_more and offset.
+
+### Next queue
+Next independent source slice: error-aware demo lead status mutations with correct distinction between invalid status (400), absent lead (404) and unavailable storage (503), JSON rollback on save failure and explicit confirmed response; test concurrent/status refresh behavior without touching public lead intake. Native POS SSO, verified email migration and plan activation/proration remain contract-dependent. Muse gates/merges/deploys.
+
+---
+
+## Previous delivery (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
+## Snapshot-consistent master-admin KPI retrieval — source delivered, Muse gate pending
+
+Branch: chatgpt/admin-kpi-snapshot.
+Preserved engine parent: 07701dd0351652ff143ce76b6f3db93583aae36e.
+Implementation: fd90ea5fba2bb461d75b60c02aafc8c12ef780da.
+Regression tests: 1f404c1afaa6e10e77c00c5b83072c5773cb2ef7.
+Website remains on approved billing-run-results head 6ac2bc00bf9db128fde35445d197e0d7674ac3bd.
+
+### Delivered
+- Replace AdminStats with a typed context-aware aggregate and explicit errors. PostgreSQL uses a single SELECT with latest-subscription, tenant, invoice and demo aggregates in one statement snapshot. JSON reads the complete maps under one existing store lock. No credential, account-contact or menu payload is read for KPIs.
+- Count every pending demo, independent of DemoRequestList(500). Preserve existing metrics: per-tenant latest subscription, trial/active/expired status counts, independent suspended-tenant count, trial/active monthly amounts (including manually suspended tenants), paid/unpaid invoice totals and new/total demo leads. Equal period-end ties select greatest subscription ID consistently in both stores. No pricing or entitlement changes.
+- Reject invalid nil JSON records, canceled reads, overflow and values outside the exact existing browser JSON-number range rather than showing fabricated or rounded counts.
+- GET /api/v1/admin/stats remains master-admin only, returns no-store and a generic HTTP 503 if aggregation fails, and preserves the existing 11 numeric response fields on success. Ten-second request-derived query deadline. No error text from the database is exposed. Existing website requestJson and overview error handling already consume non-2xx responses.
+- No schema change, financial mutation, production read, POS/auth/realm modification or deployment.
+
+### Files
+internal/engine/admin.go
+internal/engine/admin_kpi.go
+internal/engine/admin_kpi_json_test.go
+internal/engine/admin_kpi_test.go
+REPORT.md
+
+### Evidence
+- GitHub feature branch implementation and regression commits pushed. Exact final ref verified separately after report.
+- Local go version go1.23.2. Copied exact committed admin_kpi.go (git hash-object c97e3f2a6d7382e9791417ca898829cc6b585fbd) and admin_kpi_json_test.go (481831818ea4946dee4c81dbc6c828d1ea221bda) into isolated harness with minimal equivalent Store and record types and a deliberately non-executable PG stub. GO111MODULE=off go test -v -count=1: 2 PASS, 0 FAIL, 0 SKIP (TestAdminKPIJSONSnapshot and TestAdminKPIJSONUnavailable). Covers 620 pending/725 total, multiple branches, latest period/ID ties, manual suspension, no subscription, void invoices, cancellation, nil record, unsafe JSON integer and overflow. Gofmt initially identified spacing in test; corrected locally and reran 2 PASS. Corrected test hash d973c3cc906f08ebef1947d961a8cac6e0de7c14 included in this report commit. Focused source/test gofmt -l then empty.
+- Full engine TestAdminKPIRouteJSON: authored, NOT RUN. TestAdminKPIPostgresSnapshot: authored, NOT RUN; isolated schema, counts above 500, uncommitted/committed multi-table changes, missing table error/503. Explicit SQL timestamp cast included in final report commit; no PG execution.
+- Full engine compile, gofmt across all changed files, vet, test, race, HTTP auth, live website/proxy/browser and production deployment: NOT RUN. Go 1.24 required; local Go 1.23.2, no local psql or configured disposable DB; github.com DNS lookup returned no address. No complete checkout attempted.
+- Focused harness is not full-engine or PostgreSQL acceptance. No runtime PASS asserted for those gates.
+
+### Decisions and limits
+Existing KPI monetary semantics retained even when a manually suspended tenant has trial/active status; this does not define expected collectible revenue or imply payment. For exact-number overflow the read fails instead of silently changing numeric contract. JSON locking is development-store only; deadline can be checked after mutex acquisition, not used to interrupt waiting for the existing mutex. PostgreSQL statement returns one consistent snapshot, not a durable report. Existing non-KPI list endpoints still have their own read/error limitations. No schema migration needed.
+
+### Next queue
+Next independent item: master-admin demo-request pipeline pagination and explicit list retrieval failures. The existing GET /api/v1/admin/demo-requests silently normalizes out-of-range limits, caps the list and may return empty 200 on query failure; website loads only a bounded list. Preserve existing response fields and legacy default page size while adding validated offset/status, has_more, stable ordering and explicit errors, and wire page controls without simulated data. This is separate from uncapped KPI totals. Muse gates/merges/deploys.
+
+---
+
+## Previous delivery (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
+## Legacy billing consistency diagnostics — source delivered, Muse gate pending
+
+Branch: chatgpt/legacy-billing-diagnostics.
+Preserved transactional billing parent: 4617519c11026b25843ea3bd493c17844b1045aa.
+Engine implementation: 2ecc16e53eeb53c3b6d4e822d70ef5a8a26b369d.
+Engine regression tests: d472a36142fa77284ff55b27134758ce516210f8.
+Paired website implementation: asadchoudharry/zillbillwebsite@ba555451944a1bab670d2c9d29f7f75c99f1114a.
+
+### Implemented
+
+- Read-only GET /api/v1/admin/billing-diagnostics?issue=&limit=&offset= behind the existing master-admin guard; validated filters and pagination, no-store, ten-second query deadline, generic 503 on retrieval error.
+- Review candidates for currently expired subscription records: missing tenant, non-suspended tenant, missing/duplicate exact-period renewal invoice, missing expected-key reminder for an unpaid renewal, inconsistent canonical reminder linkage, paid renewal on an expired subscription, ambiguous multiple subscriptions.
+- Shared pure classification rules for both JSON development store and PostgreSQL. PostgreSQL obtains facts in a single statement snapshot, JSON under its existing store mutex. Filter matches finding records; ordered by period end and subscription ID; no global totals inferred.
+- Verify exact-period invoice/account association and expected canonical reminder key/link. Paid and void renewals do not require payment reminders. Multiple subscriptions are flagged as ambiguous rather than inferring which subscription controls entitlement. Active/manual-suspended accounts are outside scope.
+- Expose only necessary review evidence, never recipient emails, raw reminder keys, foreign invoice IDs, passwords or staff PINs. No mutations, remediation actions, SMTP dispatch, schema changes, new POS, or authentication changes.
+- Master-admin website invoices screen has explicit run/refresh controls, finding filters, paginated evidence and review guidance. No preview success data.
+
+### Changed files
+
+internal/engine/billing_diagnostic_rules.go
+internal/engine/billing_diagnostics.go
+internal/engine/billing_diagnostic_rules_test.go
+internal/engine/billing_diagnostics_test.go
+internal/engine/http.go
+REPORT.md
+
+### Verification
+
+- GitHub implementation and regression commits/branch ref retrieved: PASS.
+- Isolated Go 1.23.2 execution with GO111MODULE=off go test -v -count=1: 2 top-level tests PASS (TestBillingDiagnosticRules with 12 passing subtests; TestBillingDiagnosticFilter), 0 FAIL, 0 SKIP. Exact original committed source blob 47dce2dce12358a4b5ef4ff709782589b013235b and test blob de6fb23c0ac210689299328e1261c4b2771d0cef matched local git hash-object before execution. Classifier gofmt initially reported one file; alignment corrected locally and rerun PASS. Corrected classifier blob 7c6b83e0756d04ad25fcfa5eb8a4cc8511ecd9f4 is included in this report commit; test blob unchanged.
+- TestBillingDiagnosticsJSONReadOnly: authored, NOT RUN against complete engine.
+- TestBillingDiagnosticsPostgres: authored, NOT RUN. Includes real PostgreSQL facts, filter, unchanged snapshot and retrieval-error behavior.
+- Full engine formatting, compile, vet, test, race and authenticated route acceptance: NOT RUN. Local Go 1.23.2 vs repository Go 1.24. No local PostgreSQL binary available; github.com DNS resolution returned no address. Full checkout not attempted.
+- Production deployment or database audit: NOT RUN. No live billing records read or modified.
+
+### Decisions and limitations
+
+The report checks current stored expired subscription periods only, not every historical invoice or arbitrary orphan reminder across the ledger. A missing expected-key reminder is not proof that no email was ever sent; noncanonical extra records outside that key are not comprehensively audited. Unknown/ambiguous records need operator review; the checks do not determine debt, authorize payment or grant tenant access. JSON skips orphan subscription records without a corresponding account, which PostgreSQL foreign keys prevent. Paginated requests are independent snapshots, so changes between pages are possible. The ten-second deadline is an implementation default. Full SQL, HTTP and browser verification remains Muse's gate.
+
+### Next queue
+
+Next independent source slice: master-admin billing-run partial-commit result handling. The transactional engine now returns 503 with committed counts and a failed/unconfirmed work-unit count, but website requestJson throws away the structured counts and AdminOverviewPage displays only an error toast. Preserve typed partial results, show the actual committed counts and unconfirmed status, refresh stats after partial completion and distinguish failed/no-response from confirmed partial completion. No change to commercial policy or billing execution semantics. POS SSO, verified login-email migration and automatic plan activation/proration remain contract-dependent. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Transactional PostgreSQL billing cycle — source delivered, Muse gate pending
 
 Branch: chatgpt/transactional-billing-cycle.

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -618,49 +619,58 @@ func (s *Store) ExpireTrials(now time.Time) int {
 
 // TenantAccess reports whether a tenant slug may use the product right now:
 // provisioned tenant + trial/active subscription inside its period.
-func (s *Store) TenantAccess(slug string, now time.Time) (allowed bool, tenantStatus, subStatus string, found bool) {
+func (s *Store) TenantAccess(ctx context.Context, slug string, now time.Time) (allowed bool, tenantStatus, subStatus string, err error) {
+	slug = strings.ToLower(strings.TrimSpace(slug))
+	if slug == "" || IsReservedSlug(slug) {
+		return false, "", "", ErrTenantNotFound
+	}
+	if err := ctx.Err(); err != nil {
+		return false, "", "", err
+	}
 	if s.pg != nil {
-		return s.tenantAccessPG(slug, now)
+		return s.tenantAccessPG(ctx, slug, now)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, "", "", err
+	}
+	var tenant *Tenant
 	for _, ten := range s.Tenants {
-		if ten.Slug != slug {
+		if ten == nil {
+			return false, "", "", ErrTenantStoreUnavailable
+		}
+		if ten.Slug == slug {
+			if tenant != nil {
+				return false, "", "", ErrTenantStoreUnavailable
+			}
+			tenant = ten
+		}
+	}
+	if tenant == nil {
+		return false, "", "", ErrTenantNotFound
+	}
+	var latest *Subscription
+	for _, sub := range s.Subs {
+		if sub == nil {
+			return false, "", "", ErrTenantStoreUnavailable
+		}
+		if sub.AccountID != tenant.AccountID {
 			continue
 		}
-		tenantStatus = ten.Status
-		for _, sub := range s.Subs {
-			if sub.AccountID == ten.AccountID {
-				subStatus = sub.Status
-				allowed = ten.Status == "provisioned" &&
-					(sub.Status == "trial" || sub.Status == "active") &&
-					now.Before(sub.CurrentPeriodEnd)
-			}
+		if latest == nil || sub.CurrentPeriodEnd.After(latest.CurrentPeriodEnd) ||
+			(sub.CurrentPeriodEnd.Equal(latest.CurrentPeriodEnd) && sub.ID > latest.ID) {
+			latest = sub
 		}
-		return allowed, tenantStatus, subStatus, true
 	}
-	return false, "", "", false
-}
-
-func (s *Store) AdminList() (accounts []*Account, subs []*Subscription, tenants []*Tenant, invoices []*Invoice) {
-	if s.pg != nil {
-		return s.adminListPG()
+	tenantStatus = tenant.Status
+	if latest == nil {
+		return false, tenantStatus, "", nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, v := range s.Accounts {
-		accounts = append(accounts, v)
-	}
-	for _, v := range s.Subs {
-		subs = append(subs, v)
-	}
-	for _, v := range s.Tenants {
-		tenants = append(tenants, v)
-	}
-	for _, v := range s.Invoices {
-		invoices = append(invoices, v)
-	}
-	return
+	subStatus = latest.Status
+	allowed = tenant.Status == "provisioned" &&
+		(subStatus == "trial" || subStatus == "active") && now.Before(latest.CurrentPeriodEnd)
+	return allowed, tenantStatus, subStatus, nil
 }
 
 // ErrInvalidDemoRequest marks caller-input problems (HTTP 400), as opposed
@@ -724,15 +734,6 @@ func (s *Store) CreateDemoRequest(in DemoRequest, now time.Time) (*DemoRequest, 
 }
 
 // DemoRequestCount is the total number of stored demo leads (admin overview).
-func (s *Store) DemoRequestCount() int {
-	if s.pg != nil {
-		return s.demoRequestCountPG()
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.DemoRequests)
-}
-
 // DemoRequestList returns demo leads newest-first (master admin only at the
 // HTTP layer). limit <= 0 means the default page of 100.
 func (s *Store) DemoRequestList(limit int) []*DemoRequest {

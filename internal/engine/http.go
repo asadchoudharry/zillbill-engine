@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -176,12 +177,19 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	// Tenant access gate for subdomain routing (ZB-4): allowed only while
 	// the tenant is provisioned and its subscription is in period.
 	mux.HandleFunc("GET /api/v1/tenant/{slug}/access", func(w http.ResponseWriter, r *http.Request) {
-		allowed, tenantStatus, subStatus, found := s.TenantAccess(r.PathValue("slug"), time.Now().UTC())
-		if !found {
-			writeJSON(w, 404, map[string]string{"error": "tenant not found"})
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		allowed, tenantStatus, subStatus, err := s.TenantAccess(ctx, r.PathValue("slug"), time.Now().UTC())
+		if errors.Is(err, ErrTenantNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"slug": r.PathValue("slug"), "allowed": allowed,
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant access lookup unavailable; retry the request"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"slug": r.PathValue("slug"), "allowed": allowed,
 			"tenant_status": tenantStatus, "subscription_status": subStatus})
 	})
 	// Super admin only. Accepted credentials, in order: the BFF session
@@ -226,25 +234,17 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		}
 	}
 	mux.HandleFunc("GET /api/v1/admin/overview", admin(func(w http.ResponseWriter, r *http.Request) {
-		a, sub, t, inv := s.AdminList()
-		views := make([]AccountView, 0, len(a))
-		for _, acc := range a {
-			views = append(views, acc.Public())
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		overview, err := s.adminOverviewView(ctx)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Admin overview unavailable; retry the refresh"})
+			return
 		}
-		tenantViews := make([]TenantView, 0, len(t))
-		for _, ten := range t {
-			tenantViews = append(tenantViews, ten.Public())
-		}
-		writeJSON(w, 200, map[string]any{"accounts": views, "subscriptions": sub, "tenants": tenantViews, "invoices": inv, "demo_requests": s.DemoRequestCount()})
+		writeJSON(w, http.StatusOK, overview)
 	}))
-	mux.HandleFunc("GET /api/v1/admin/demo-requests", admin(func(w http.ResponseWriter, r *http.Request) {
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		list := s.DemoRequestList(limit)
-		if list == nil {
-			list = []*DemoRequest{}
-		}
-		writeJSON(w, 200, map[string]any{"demo_requests": list, "count": len(list)})
-	}))
+	mux.HandleFunc("GET /api/v1/admin/demo-requests", admin(s.handleAdminDemoPage))
 	mux.HandleFunc("POST /api/v1/admin/billing/run", admin(func(w http.ResponseWriter, r *http.Request) {
 		result := s.RunBilling(time.Now().UTC())
 		if result.Failed > 0 {
@@ -272,32 +272,50 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	// Tenant resolution for <slug>.zillbill.com (ZB-4). Public and
 	// minimal: slug/status/branch only. Unknown or reserved slug: 404.
 	mux.HandleFunc("GET /api/v1/tenant/resolve", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		slug := r.URL.Query().Get("slug")
 		if slug == "" {
 			slug = TenantSlugFromHost(r.Host)
 		}
-		ten := s.TenantBySlug(slug)
-		if ten == nil {
-			writeJSON(w, 404, map[string]string{"error": "tenant not found"})
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		ten, err := s.TenantBySlug(ctx, slug)
+		if errors.Is(err, ErrTenantNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"tenant": tenantPublicView(ten)})
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant lookup unavailable; retry the request"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tenant": tenantPublicView(ten)})
 	})
 	// Caddy on-demand TLS gate (ZB-4): approve a certificate only for a
 	// real tenant hostname. Loopback only — Caddy's ask proxy is the
 	// sole caller; public callers get 403 even for real tenants.
 	mux.HandleFunc("GET /internal/tls-ask", func(w http.ResponseWriter, r *http.Request) {
 		if !isLoopbackRequest(r) {
-			writeJSON(w, 403, map[string]string{"error": "forbidden"})
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 			return
 		}
 		domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
 		slug := TenantSlugFromHost(domain)
-		if slug == "" || s.TenantBySlug(slug) == nil {
-			writeJSON(w, 403, map[string]string{"error": "not a tenant hostname"})
+		if slug == "" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "not a tenant hostname"})
 			return
 		}
-		writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		_, err := s.TenantBySlug(ctx, slug)
+		if errors.Is(err, ErrTenantNotFound) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "not a tenant hostname"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant lookup unavailable; retry the certificate check"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "slug": slug})
 	})
 	// Caddy forward_auth gate for the POS surfaces served on tenant
 	// hosts. Owner ruling 2026-12-14: POS par bhi Zill Bill ka apna
@@ -315,9 +333,19 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		}
 		domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
 		slug := TenantSlugFromHost(domain)
-		allowed, _, _, found := s.TenantAccess(slug, time.Now().UTC())
-		if slug == "" || !found || !allowed {
-			writeJSON(w, 403, map[string]string{"error": "tenant access not allowed"})
+		if slug == "" {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant access not allowed"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		allowed, _, _, err := s.TenantAccess(ctx, slug, time.Now().UTC())
+		if errors.Is(err, ErrTenantNotFound) || (err == nil && !allowed) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant access not allowed"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant access lookup unavailable; retry the request"})
 			return
 		}
 		uri := r.Header.Get("X-Forwarded-Uri")
@@ -334,8 +362,17 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 			writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
 			return
 		}
-		if tenantSurfaceAccess(s, auth, slug, r) {
-			writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
+		surfaceAllowed, surfaceErr := tenantSurfaceAccess(s, auth, slug, r)
+		if surfaceErr != nil {
+			if errors.Is(surfaceErr, ErrTenantNotFound) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant access not allowed"})
+			} else {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant identity lookup unavailable; retry the request"})
+			}
+			return
+		}
+		if surfaceAllowed {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "slug": slug})
 			return
 		}
 		// POS API call carrying the POS's own bearer session: let the

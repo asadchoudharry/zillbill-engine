@@ -12,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // TenantDomain is the parent domain tenant subdomains live under.
@@ -55,37 +57,62 @@ func TenantSlugFromHost(host string) string {
 	return label
 }
 
-// TenantBySlug returns the tenant for a slug, or nil when none exists.
-func (s *Store) TenantBySlug(slug string) *Tenant {
+// TenantBySlug returns a copied tenant or a typed lookup error. Store
+// failures are distinct from an unknown/reserved slug.
+func (s *Store) TenantBySlug(ctx context.Context, slug string) (*Tenant, error) {
 	slug = strings.ToLower(strings.TrimSpace(slug))
 	if slug == "" || IsReservedSlug(slug) {
-		return nil
+		return nil, ErrTenantNotFound
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if s.pg != nil {
-		return s.tenantBySlugPG(slug)
+		return s.tenantBySlugPG(ctx, slug)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var found *Tenant
 	for _, t := range s.Tenants {
+		if t == nil {
+			return nil, ErrTenantStoreUnavailable
+		}
 		if t.Slug == slug {
-			cp := *t
-			return &cp
+			if found != nil {
+				return nil, ErrTenantStoreUnavailable
+			}
+			copy := *t
+			copy.MenuItems = append([]MenuItem(nil), t.MenuItems...)
+			found = &copy
 		}
 	}
-	return nil
+	if found == nil {
+		return nil, ErrTenantNotFound
+	}
+	return found, nil
 }
 
-func (s *Store) tenantBySlugPG(slug string) *Tenant {
+func (s *Store) tenantBySlugPG(ctx context.Context, slug string) (*Tenant, error) {
 	t := &Tenant{}
 	var menuJSON []byte
-	err := s.pg.QueryRow(context.Background(),
+	err := s.pg.QueryRow(ctx,
 		`SELECT id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash FROM tenants WHERE slug=$1`, slug).
 		Scan(&t.ID, &t.AccountID, &t.Slug, &t.Status, &t.Branch, &t.TablesCount, &menuJSON, &t.StaffPINHash)
-	if err != nil {
-		return nil
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrTenantNotFound
 	}
-	_ = json.Unmarshal(menuJSON, &t.MenuItems)
-	return t
+	if err != nil {
+		return nil, ErrTenantStoreUnavailable
+	}
+	if len(menuJSON) > 0 {
+		if err := json.Unmarshal(menuJSON, &t.MenuItems); err != nil {
+			return nil, ErrTenantStoreUnavailable
+		}
+	}
+	return t, nil
 }
 
 var ErrReservedSlug = errors.New("reserved slug")

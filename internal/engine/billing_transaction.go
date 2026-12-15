@@ -101,56 +101,84 @@ func (s *Store) markInvoicePaidPG(invoiceID string, now time.Time) (*Invoice, er
 	return inv, nil
 }
 
+func tenantMutationStoreError(err error) error {
+	if errors.Is(err, ErrTenantNotFound) || errors.Is(err, ErrTenantSubscriptionNotFound) {
+		return err
+	}
+	return ErrTenantStoreUnavailable
+}
+
 func (s *Store) setTenantSuspendedPG(slug string, suspend bool, now time.Time) error {
 	ctx, cancel := context.WithTimeout(context.Background(), billingTransactionTimeout)
 	defer cancel()
 	tx, err := s.beginBillingTx(ctx)
 	if err != nil {
-		return err
+		return tenantMutationStoreError(err)
 	}
 	defer tx.Rollback(context.Background())
 	accountID, err := lockBillingTenant(ctx, tx, slug)
 	if err != nil {
-		return err
+		return tenantMutationStoreError(err)
 	}
 	status := "provisioned"
 	if suspend {
 		status = "suspended"
 	}
-	if _, err := tx.Exec(ctx, `UPDATE tenants SET status=$1 WHERE slug=$2 AND account_id=$3`, status, slug, accountID); err != nil {
-		return err
+	tag, err := tx.Exec(ctx, `UPDATE tenants SET status=$1 WHERE slug=$2 AND account_id=$3`, status, slug, accountID)
+	if err != nil {
+		return tenantMutationStoreError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrTenantNotFound
 	}
 	if !suspend {
 		if _, err := tx.Exec(ctx, `UPDATE subscriptions SET status='active',current_period_end=$1
 			WHERE account_id=$2 AND status='expired'`, now.AddDate(0, 1, 0), accountID); err != nil {
-			return err
+			return tenantMutationStoreError(err)
 		}
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return tenantMutationStoreError(err)
+	}
+	return nil
 }
 
 func (s *Store) extendTrialPG(slug string, days int, now time.Time) error {
+	if days < 1 || days > 365 {
+		return ErrInvalidTrialDays
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), billingTransactionTimeout)
 	defer cancel()
 	tx, err := s.beginBillingTx(ctx)
 	if err != nil {
-		return err
+		return tenantMutationStoreError(err)
 	}
 	defer tx.Rollback(context.Background())
 	accountID, err := lockBillingTenant(ctx, tx, slug)
 	if err != nil {
-		return err
+		return tenantMutationStoreError(err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE tenants SET status='provisioned' WHERE slug=$1 AND account_id=$2`, slug, accountID); err != nil {
-		return err
+	tag, err := tx.Exec(ctx, `UPDATE tenants SET status='provisioned' WHERE slug=$1 AND account_id=$2`, slug, accountID)
+	if err != nil {
+		return tenantMutationStoreError(err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE subscriptions SET status='trial',
+	if tag.RowsAffected() != 1 {
+		return ErrTenantNotFound
+	}
+	tag, err = tx.Exec(ctx, `UPDATE subscriptions SET status='trial',
 		trial_ends_at=GREATEST(current_period_end,$1)+($2::int * interval '1 day'),
 		current_period_end=GREATEST(current_period_end,$1)+($2::int * interval '1 day')
-		WHERE account_id=$3`, now, days, accountID); err != nil {
-		return err
+		WHERE account_id=$3`, now, days, accountID)
+	if err != nil {
+		return tenantMutationStoreError(err)
 	}
-	return tx.Commit(ctx)
+	if tag.RowsAffected() == 0 {
+		return ErrTenantSubscriptionNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return tenantMutationStoreError(err)
+	}
+	return nil
 }
 
 type billingCandidate struct {

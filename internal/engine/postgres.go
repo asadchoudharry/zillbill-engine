@@ -325,23 +325,30 @@ func (s *Store) authenticatePG(email, password string) (*Account, error) {
 	return acc, nil
 }
 
-func (s *Store) tenantAccessPG(slug string, now time.Time) (bool, string, string, bool) {
+func (s *Store) tenantAccessPG(ctx context.Context, slug string, now time.Time) (bool, string, string, error) {
 	var tenantStatus, subStatus string
 	var periodEnd time.Time
-	err := s.pg.QueryRow(context.Background(),
+	err := s.pg.QueryRow(ctx,
 		`SELECT t.status, COALESCE(sub.status,''), COALESCE(sub.current_period_end, 'epoch'::timestamptz)
-		 FROM tenants t LEFT JOIN subscriptions sub ON sub.account_id = t.account_id
-		 WHERE t.slug=$1 ORDER BY sub.created_at DESC LIMIT 1`, slug).
+		 FROM tenants t
+		 LEFT JOIN LATERAL (
+			SELECT status,current_period_end
+			FROM subscriptions
+			WHERE account_id=t.account_id
+			ORDER BY current_period_end DESC,id COLLATE "C" DESC
+			LIMIT 1
+		 ) sub ON true
+		 WHERE t.slug=$1`, slug).
 		Scan(&tenantStatus, &subStatus, &periodEnd)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, "", "", false
+		return false, "", "", ErrTenantNotFound
 	}
 	if err != nil {
-		return false, "", "", false
+		return false, "", "", ErrTenantStoreUnavailable
 	}
 	allowed := tenantStatus == "provisioned" &&
 		(subStatus == "trial" || subStatus == "active") && now.Before(periodEnd)
-	return allowed, tenantStatus, subStatus, true
+	return allowed, tenantStatus, subStatus, nil
 }
 
 func (s *Store) demoRequestListPG(limit int) []*DemoRequest {
@@ -363,60 +370,6 @@ func (s *Store) demoRequestListPG(limit int) []*DemoRequest {
 	return out
 }
 
-func (s *Store) adminListPG() (accounts []*Account, subs []*Subscription, tenants []*Tenant, invoices []*Invoice) {
-	ctx := context.Background()
-	rows, err := s.pg.Query(ctx, `SELECT id,email,owner_name,restaurant_name,slug,password_hash,created_at FROM accounts ORDER BY created_at`)
-	if err == nil {
-		for rows.Next() {
-			a := &Account{}
-			if rows.Scan(&a.ID, &a.Email, &a.OwnerName, &a.Restaurant, &a.Slug, &a.PasswordHash, &a.CreatedAt) == nil {
-				accounts = append(accounts, a)
-			}
-		}
-		rows.Close()
-	}
-	rows, err = s.pg.Query(ctx, `SELECT id,account_id,status,plan_id,sendqon_addon,monthly_paisa,trial_ends_at,current_period_end FROM subscriptions ORDER BY created_at`)
-	if err == nil {
-		for rows.Next() {
-			v := &Subscription{}
-			if rows.Scan(&v.ID, &v.AccountID, &v.Status, &v.PlanID, &v.SendqonAddon, &v.MonthlyPaisa, &v.TrialEndsAt, &v.CurrentPeriodEnd) == nil {
-				subs = append(subs, v)
-			}
-		}
-		rows.Close()
-	}
-	rows, err = s.pg.Query(ctx, `SELECT id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash FROM tenants ORDER BY created_at`)
-	if err == nil {
-		for rows.Next() {
-			v := &Tenant{}
-			var menuJSON []byte
-			if rows.Scan(&v.ID, &v.AccountID, &v.Slug, &v.Status, &v.Branch, &v.TablesCount, &menuJSON, &v.StaffPINHash) == nil {
-				_ = json.Unmarshal(menuJSON, &v.MenuItems)
-				tenants = append(tenants, v)
-			}
-		}
-		rows.Close()
-	}
-	rows, err = s.pg.Query(ctx, `SELECT id,account_id,amount_paisa,status,kind,period_start,period_end,created_at,paid_at FROM invoices ORDER BY created_at`)
-	if err == nil {
-		for rows.Next() {
-			v := &Invoice{}
-			var ps, pe *time.Time
-			if rows.Scan(&v.ID, &v.AccountID, &v.AmountPaisa, &v.Status, &v.Kind, &ps, &pe, &v.CreatedAt, &v.PaidAt) == nil {
-				if ps != nil {
-					v.PeriodStart = *ps
-				}
-				if pe != nil {
-					v.PeriodEnd = *pe
-				}
-				invoices = append(invoices, v)
-			}
-		}
-		rows.Close()
-	}
-	return
-}
-
 func (s *Store) createDemoRequestPG(in *DemoRequest) (*DemoRequest, error) {
 	_, err := s.pg.Exec(context.Background(),
 		`INSERT INTO demo_requests(id,full_name,business_email,phone,restaurant_name,business_type,locations,country,message,status,created_at)
@@ -429,10 +382,3 @@ func (s *Store) createDemoRequestPG(in *DemoRequest) (*DemoRequest, error) {
 	return in, nil
 }
 
-func (s *Store) demoRequestCountPG() int {
-	var n int
-	if err := s.pg.QueryRow(context.Background(), `SELECT count(*) FROM demo_requests`).Scan(&n); err != nil {
-		return 0
-	}
-	return n
-}
