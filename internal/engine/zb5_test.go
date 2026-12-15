@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -80,7 +81,7 @@ func TestBillingCycle(t *testing.T) {
 	if inv.Kind != "initial" || inv.AmountPaisa != 1200000 {
 		t.Fatalf("initial invoice wrong: %+v", inv)
 	}
-	if allowed, _, _, _ := s.TenantAccess(ten.Slug, now); !allowed {
+	if allowed, _, _, _ := s.TenantAccess(context.Background(), ten.Slug, now); !allowed {
 		t.Fatal("trial tenant should be allowed")
 	}
 	// 12h before trial end: one trial_ending reminder, no expiry. Idempotent.
@@ -100,7 +101,7 @@ func TestBillingCycle(t *testing.T) {
 	if sub.Status != "expired" || ten.Status != "suspended" {
 		t.Fatalf("sub/tenant not expired/suspended: %s %s", sub.Status, ten.Status)
 	}
-	if allowed, ts, ss, _ := s.TenantAccess(ten.Slug, after); allowed || ts != "suspended" || ss != "expired" {
+	if allowed, ts, ss, _ := s.TenantAccess(context.Background(), ten.Slug, after); allowed || ts != "suspended" || ss != "expired" {
 		t.Fatalf("expired tenant still allowed: %v %s %s", allowed, ts, ss)
 	}
 	// Idempotent: second run changes nothing.
@@ -127,7 +128,7 @@ func TestBillingCycle(t *testing.T) {
 	if want := after.AddDate(0, 1, 0); !sub.CurrentPeriodEnd.Equal(want) {
 		t.Fatalf("period end %v want %v", sub.CurrentPeriodEnd, want)
 	}
-	if allowed, _, _, _ := s.TenantAccess(ten.Slug, after); !allowed {
+	if allowed, _, _, _ := s.TenantAccess(context.Background(), ten.Slug, after); !allowed {
 		t.Fatal("paid tenant should be allowed again")
 	}
 	// Second mark-paid is a no-op (period unchanged).
