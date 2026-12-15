@@ -77,6 +77,9 @@ func (s *Store) WorkspaceByEmail(ctx context.Context, email string) (*Workspace,
 	if account == nil {
 		return nil, ErrWorkspaceNotFound
 	}
+	if account.ID == "" {
+		return nil, ErrWorkspaceUnavailable
+	}
 
 	ws := &Workspace{Account: account}
 	for _, item := range s.Subs {
@@ -85,6 +88,9 @@ func (s *Store) WorkspaceByEmail(ctx context.Context, email string) (*Workspace,
 		}
 		if item.AccountID != account.ID {
 			continue
+		}
+		if item.ID == "" {
+			return nil, ErrWorkspaceUnavailable
 		}
 		if ws.Subscription == nil ||
 			item.CurrentPeriodEnd.After(ws.Subscription.CurrentPeriodEnd) ||
@@ -159,6 +165,9 @@ func (s *Store) workspaceByEmailPG(ctx context.Context, email string) (*Workspac
 	if err != nil {
 		return nil, workspaceReadError(ctx)
 	}
+	if account.ID == "" {
+		return nil, ErrWorkspaceUnavailable
+	}
 	ws := &Workspace{Account: account}
 
 	sub := &Subscription{}
@@ -170,6 +179,9 @@ func (s *Store) workspaceByEmailPG(ctx context.Context, email string) (*Workspac
 			&sub.MonthlyPaisa, &sub.TrialEndsAt, &sub.CurrentPeriodEnd)
 	if err != nil {
 		return nil, workspaceReadError(ctx)
+	}
+	if sub.ID == "" || sub.AccountID != account.ID {
+		return nil, ErrWorkspaceUnavailable
 	}
 	ws.Subscription = sub
 
@@ -183,6 +195,9 @@ func (s *Store) workspaceByEmailPG(ctx context.Context, email string) (*Workspac
 			&tenant.TablesCount, &menuJSON, &tenant.StaffPINHash)
 	if err != nil {
 		return nil, workspaceReadError(ctx)
+	}
+	if tenant.ID == "" || tenant.AccountID != account.ID || tenant.Slug == "" {
+		return nil, ErrWorkspaceUnavailable
 	}
 	if len(menuJSON) > 0 {
 		if err := json.Unmarshal(menuJSON, &tenant.MenuItems); err != nil {
@@ -293,16 +308,28 @@ func surfaceByPath(path string) *Surface {
 	return nil
 }
 
-func dashboardView(sess *session, ws *Workspace, now time.Time) map[string]any {
+// dashboardView projects a workspace for the dashboard. A nil workspace is
+// the genuine not-onboarded state; a partial or cross-account workspace is
+// an integrity error, never an onboarded:false view (gate extract of
+// chatgpt/workspace-child-row-consistency a34a654; exactly-one child
+// cardinality deliberately not adopted — live selection is deterministic
+// and multiple subscriptions are surfaced by admin billing diagnostics).
+func dashboardView(sess *session, ws *Workspace, now time.Time) (map[string]any, error) {
 	view := map[string]any{
 		"authenticated": true,
 		"user":          map[string]any{"email": sess.Email, "name": sess.Name, "master_admin": sess.MasterAdmin},
-		"onboarded":     ws != nil && ws.Tenant != nil,
+		"onboarded":     false,
 	}
-	if ws == nil || ws.Tenant == nil || ws.Subscription == nil {
-		view["onboarded"] = false
-		return view
+	if ws == nil {
+		return view, nil
 	}
+	if ws.Account == nil || ws.Account.ID == "" ||
+		ws.Subscription == nil || ws.Subscription.ID == "" || ws.Subscription.AccountID != ws.Account.ID ||
+		ws.Tenant == nil || ws.Tenant.ID == "" || ws.Tenant.AccountID != ws.Account.ID || ws.Tenant.Slug == "" ||
+		(ws.Invoice != nil && ws.Invoice.AccountID != ws.Account.ID) {
+		return nil, ErrWorkspaceUnavailable
+	}
+	view["onboarded"] = true
 	plan, _ := PlanByID(ws.Subscription.PlanID)
 	trialDaysLeft := 0
 	if ws.Subscription.Status == "trial" {
@@ -329,7 +356,7 @@ func dashboardView(sess *session, ws *Workspace, now time.Time) map[string]any {
 	view["trial_days_left"] = trialDaysLeft
 	view["tenant_url"] = "https://" + ws.Tenant.Slug + "." + TenantDomain
 	view["surfaces"] = surfaces
-	return view
+	return view, nil
 }
 
 var errNoSession = errors.New("login required")
@@ -373,7 +400,11 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 		if existed {
 			code = 200
 		}
-		view := dashboardView(sess, ws, time.Now().UTC())
+		view, viewErr := dashboardView(sess, ws, time.Now().UTC())
+		if viewErr != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "onboarding workspace unavailable; refresh before retrying"})
+			return
+		}
 		view["existed"] = existed
 		writeJSON(w, code, view)
 	})
@@ -392,7 +423,12 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Workspace unavailable; retry the dashboard"})
 			return
 		}
-		writeJSON(w, http.StatusOK, dashboardView(sess, ws, time.Now().UTC()))
+		view, viewErr := dashboardView(sess, ws, time.Now().UTC())
+		if viewErr != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "dashboard workspace unavailable; retry the request"})
+			return
+		}
+		writeJSON(w, http.StatusOK, view)
 	})
 	// Tenant launcher + surface entry pages on <slug>.zillbill.com.
 	for _, sf := range Surfaces {

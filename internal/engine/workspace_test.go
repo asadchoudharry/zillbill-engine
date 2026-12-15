@@ -206,3 +206,46 @@ func TestWorkspaceByEmailPostgresSnapshotAndRouteFailures(t *testing.T) {
 		t.Fatalf("dashboard masked PostgreSQL query failure: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestDashboardProjectionRejectsIncompleteOrMismatchedWorkspace(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, _, err := s.Onboard(context.Background(), "owner@example.test", "Owner", "Workspace Cafe", "growth", false, Onboarding{}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := &session{Email: created.Account.Email, Name: "Owner"}
+	notOnboarded, err := dashboardView(sess, nil, time.Now().UTC())
+	if err != nil || notOnboarded["onboarded"] != false {
+		t.Fatalf("genuinely absent workspace projection=%v err=%v", notOnboarded, err)
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*Workspace)
+	}{
+		{name: "missing subscription", edit: func(ws *Workspace) { ws.Subscription = nil }},
+		{name: "missing tenant", edit: func(ws *Workspace) { ws.Tenant = nil }},
+		{name: "subscription belongs to another account", edit: func(ws *Workspace) { ws.Subscription.AccountID = "other-account" }},
+		{name: "tenant belongs to another account", edit: func(ws *Workspace) { ws.Tenant.AccountID = "other-account" }},
+		{name: "invoice belongs to another account", edit: func(ws *Workspace) { ws.Invoice.AccountID = "other-account" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := *created
+			account, sub, tenant, invoice := *created.Account, *created.Subscription, *created.Tenant, *created.Invoice
+			ws.Account, ws.Subscription, ws.Tenant, ws.Invoice = &account, &sub, &tenant, &invoice
+			tc.edit(&ws)
+			if _, err := dashboardView(sess, &ws, time.Now().UTC()); !errors.Is(err, ErrWorkspaceUnavailable) {
+				t.Fatalf("partial workspace projection error=%v, want ErrWorkspaceUnavailable", err)
+			}
+		})
+	}
+	// Optional invoice history stays optional.
+	ws := *created
+	ws.Invoice = nil
+	view, err := dashboardView(sess, &ws, time.Now().UTC())
+	if err != nil || view["onboarded"] != true || view["invoice"].(*Invoice) != nil {
+		t.Fatalf("optional invoice projection=%v err=%v", view, err)
+	}
+}

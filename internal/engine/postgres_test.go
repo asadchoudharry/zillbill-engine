@@ -36,7 +36,10 @@ func TestPostgresStoreCycle(t *testing.T) {
 	if err != nil || existed {
 		t.Fatalf("onboard err=%v existed=%v", err, existed)
 	}
-	view := dashboardView(&session{Email: "pg@example.com", Name: "PG Owner"}, ws, now)
+	view, viewErr := dashboardView(&session{Email: "pg@example.com", Name: "PG Owner"}, ws, now)
+	if viewErr != nil {
+		t.Fatal(viewErr)
+	}
 	raw, _ := json.Marshal(view)
 	if strings.Contains(string(raw), "password_hash") || strings.Contains(string(raw), "pbkdf2") ||
 		strings.Contains(string(raw), "staff_pin_hash") {
