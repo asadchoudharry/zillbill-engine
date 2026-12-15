@@ -72,3 +72,22 @@ func TestAdminDemoPaginationPostgres(t *testing.T) {
 		t.Fatalf("query error not surfaced: %d %s",rec.Code,rec.Body.String())
 	}
 }
+
+
+// The paginated reader is context-aware; cancellation must not be converted
+// into an empty successful page.
+func TestAdminDemoPageHonorsCanceledContext(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.DemoRequests["lead"] = &DemoRequest{
+		ID: "lead", RestaurantName: "Cafe", Status: "new",
+		CreatedAt: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := s.listAdminDemoPage(ctx, adminDemoParams{Limit: 10}); err != context.Canceled {
+		t.Fatalf("canceled list error = %v, want context.Canceled", err)
+	}
+}

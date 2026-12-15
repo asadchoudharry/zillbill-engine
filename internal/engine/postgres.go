@@ -344,25 +344,6 @@ func (s *Store) tenantAccessPG(slug string, now time.Time) (bool, string, string
 	return allowed, tenantStatus, subStatus, true
 }
 
-func (s *Store) demoRequestListPG(limit int) []*DemoRequest {
-	rows, err := s.pg.Query(context.Background(),
-		`SELECT id,full_name,business_email,phone,restaurant_name,business_type,locations,country,message,status,created_at
-		 FROM demo_requests ORDER BY created_at DESC LIMIT $1`, limit)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []*DemoRequest
-	for rows.Next() {
-		v := &DemoRequest{}
-		if rows.Scan(&v.ID, &v.FullName, &v.BusinessEmail, &v.Phone, &v.RestaurantName,
-			&v.BusinessType, &v.Locations, &v.Country, &v.Message, &v.Status, &v.CreatedAt) == nil {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
 func (s *Store) createDemoRequestPG(in *DemoRequest) (*DemoRequest, error) {
 	_, err := s.pg.Exec(context.Background(),
 		`INSERT INTO demo_requests(id,full_name,business_email,phone,restaurant_name,business_type,locations,country,message,status,created_at)

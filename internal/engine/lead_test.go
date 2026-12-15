@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"net/http/httptest"
 	"testing"
 )
@@ -36,7 +37,11 @@ func TestLeadWebhook(t *testing.T) {
 	if rec.Code != 201 || testDemoRequestTotal(t, s) != 1 {
 		t.Fatalf("good token: code=%d count=%d body=%s", rec.Code, testDemoRequestTotal(t, s), rec.Body.String())
 	}
-	lead := s.DemoRequestList(1)[0]
+	leads, more, err := s.listAdminDemoPage(context.Background(), adminDemoParams{Limit: 1})
+	if err != nil || more || len(leads) != 1 {
+		t.Fatalf("mapped lead lookup: count=%d more=%v err=%v", len(leads), more, err)
+	}
+	lead := leads[0]
 	if lead.RestaurantName != "Test Diner" || lead.Locations != 2 || lead.Phone != "not provided" {
 		t.Fatalf("mapped lead wrong: %+v", lead)
 	}
