@@ -1,5 +1,47 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Master-admin demo-request pagination and retrieval errors — source delivered, Muse gate pending
+
+Branch: chatgpt/admin-demo-pagination.
+Preserved KPI snapshot parent: ea933f62a197391701ec15f9a6f7aace2fd5916a.
+Implementation: 2134fe9d50fa56037c91082fefd8137fc3d8e85a.
+Regression tests: 9b5e3f8f5f1ab2563df684c7f8c5d936041d621a.
+Paired website implementation: asadchoudharry/zillbillwebsite@f983ec909ed69f94e1feceb74555b3f7fe666505.
+
+### Delivered
+- Existing master-admin GET /api/v1/admin/demo-requests now supports validated limit (default 100, maximum 500), offset (0..1000000), status and literal q search (trimmed, up to 256 UTF-8 bytes). Duplicate known parameters and invalid values return 400.
+- Retain demo_requests and count (page count); add offset and has_more. Filter the full dataset before paging by status and name/email/restaurant/country. SQL parameterized literal substring search, not LIKE wildcard matching. Stable created_at descending, ID descending tie break.
+- One PG statement fetches limit+1 rows; any query/scan/iteration failure returns generic HTTP 503, never a misleading empty list. JSON uses value copies under the store mutex then sorts/paginates; invalid nil records fail. Request-derived 10-second deadline and no-store.
+- Existing public demo intake, status mutation endpoint, role permissions, KPI calculation, pricing and original restaurant POS remain unchanged. No production leads accessed or modified.
+- Website now uses 25-row pages, submitted search, status filters, next/previous, refresh and confirmed status-change reload. It rejects malformed/legacy page envelopes and does not simulate live lead administration in preview. No new API auth mechanism.
+
+### Files
+internal/engine/admin_demo_page.go
+internal/engine/admin_demo_page_rules.go
+internal/engine/admin_demo_page_rules_test.go
+internal/engine/admin_demo_page_test.go
+internal/engine/http.go
+REPORT.md
+
+### Evidence
+- Remote implementation/regression commits and feature branch ref retrieved: PASS; final ref checked after report.
+- Local Go 1.23.2 isolated helper harness with minimal DemoRequest fields and unchanged committed rule/test source. git hash-object matched a5ca7f11a5957b79a2431e489bad5b3405a53980 and 146b56abc21c0cdaac5dd1ac9c356397cf7067c9. GO111MODULE=off go test -v -count=1: 2 PASS, 0 FAIL, 0 SKIP. Tests cover default/invalid query values, literal percent/underscore matching, status filter, stable tie order and page at offset 700 across 725 records. Gofmt identified one alignment difference, corrected locally and reran 2 PASS. Corrected rules blob 0c62f729fbd5517c2bbbafd00ee10c437bf36f82 included in report commit; test unchanged.
+- TestAdminDemoPaginationJSON and TestAdminDemoPaginationPostgres authored, NOT RUN. Cover route authorization, 400 validation, paging beyond 500, legacy default, value-copy semantics and explicit 503 after invalid data/query failure.
+- Full-engine gofmt, compile, vet, race, HTTP auth, PostgreSQL and deployment: NOT RUN. Local Go 1.23.2 vs required 1.24, github.com DNS unavailable, no disposable DB or PostgreSQL binary. Full checkout not attempted. Focused harness is not integration acceptance.
+- Production deployment: NOT RUN.
+
+### Decisions and limits
+Offset pagination uses independent snapshots; concurrent inserts or status changes may shift records between pages. A manual refresh or reapplying a filter starts from the selected page; the UI resets offset on submitted search/filter changes. Offset maximum one million and 256-byte search limit are implementation defaults. No global filtered total is claimed. Non-ASCII case folding may vary with PostgreSQL locale versus Go. Existing status-update error mapping is a separate unresolved issue; UI refreshes actual data even when the mutation response is unconfirmed. Paired engine+website rollout required because new UI intentionally rejects old responses missing has_more and offset.
+
+### Next queue
+Next independent source slice: error-aware demo lead status mutations with correct distinction between invalid status (400), absent lead (404) and unavailable storage (503), JSON rollback on save failure and explicit confirmed response; test concurrent/status refresh behavior without touching public lead intake. Native POS SSO, verified email migration and plan activation/proration remain contract-dependent. Muse gates/merges/deploys.
+
+---
+
+## Previous delivery (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Snapshot-consistent master-admin KPI retrieval — source delivered, Muse gate pending
 
 Branch: chatgpt/admin-kpi-snapshot.

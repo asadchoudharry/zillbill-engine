@@ -13,7 +13,7 @@ var errInvalidDemoPage = errors.New("invalid demo request page")
 var errDemoPageData = errors.New("invalid demo request data")
 
 type adminDemoParams struct {
-	Limit, Offset int
+	Limit, Offset  int
 	Status, Search string
 }
 
