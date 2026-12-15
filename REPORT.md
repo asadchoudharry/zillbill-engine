@@ -1854,3 +1854,34 @@ Resolve any failures in run 49643081439, then execute this expanded exact-HEAD m
 
 ### PostgreSQL multi-cookie rollback regression added — 2026-12-16
 Added `TestPostgresDeleteStoredSessionsRollsBackAllCookiesOnFailure` in `internal/engine/auth_session_plan_regression_test.go`. It creates two disposable durable sessions, injects a failure on the second DELETE using a temporary PostgreSQL trigger, invokes the multi-cookie deletion helper, and asserts both rows remain after transaction rollback. Test is environment-gated by `ZILLBILL_TEST_DATABASE_URL`; execution is pending until the next exact-HEAD workflow.
+
+
+---
+
+## Exact-HEAD CI and PostgreSQL investigation update — 2026-12-16
+
+### Exact prior HEAD 21b7f316f2fcc47c50b2141c5c0d16df7843a1bf
+GitHub Actions run `49644736951` completed SUCCESS:
+- Go 1.24 setup: PASS.
+- Changed Go formatting and `git diff --check`: PASS.
+- `go vet ./...`: PASS.
+- `go test -count=1 ./...` with PostgreSQL 16 service: PASS.
+- `go test -race -count=1 ./...` with PostgreSQL 16 service: PASS.
+- Cleanup: PASS.
+
+### PostgreSQL missing-relation investigation
+Run `49643081439` on HEAD `908110919c307619bdd2e43cd85d3e48b3353561` failed during unit/integration execution. Its PostgreSQL container initialized successfully, but the test logs showed relation-not-found queries for `accounts`, `subscriptions`, `tenants`, `invoices` and `demo_requests`. This is not evidence of a failed PostgreSQL service startup: the service became ready. The relation errors were emitted during HTTP test requests that deliberately substituted an empty/closed PostgreSQL-backed Store to inject a session-store outage. That fake store had no schema migrations applied, while the request path also exercised tenant/workspace reads. This was test-fixture coupling, not a migration defect in `NewPostgresStore`; constructor source applies `pgSchema` on successful connection before returning. The subsequent exact-HEAD run `49644736951` passed the full PostgreSQL integration and race stages. Keep the earlier run as historical FAIL; do not erase it.
+
+### Additional PostgreSQL atomic rollback test
+Added `TestPostgresDeleteStoredSessionsRollsBackAllCookiesOnFailure` in `internal/engine/auth_session_plan_regression_test.go`. It uses the disposable CI database, creates two session rows, installs a narrowly scoped temporary trigger that raises on the second target delete, calls `deleteStoredSessions`, and verifies both rows remain after the failed transaction. Cleanup drops the trigger/function and removes fixture rows. It is gated on `ZILLBILL_TEST_DATABASE_URL`.
+
+### Latest branch state
+- Current HEAD: `10eb59ec0ac2e14de324339d562bc00509fb03ce`.
+- Parent: `21b7f316f2fcc47c50b2141c5c0d16df7843a1bf`.
+- Run `49645966995` is triggered for exact HEAD `10eb59ec0ac2e14de324339d562bc00509fb03ce`; latest poll: IN PROGRESS, PostgreSQL container initialization. Go formatting, vet, unit/PostgreSQL and race stages are pending.
+- The new PostgreSQL rollback test is committed but NOT RUN yet.
+- Logout atomic rollback tests, current-session cookie invalidation and broader HTTP matrix remain NOT RUN on this latest HEAD until this workflow completes.
+- No merge, deployment or rebase performed; Muse remains release gate owner.
+
+### Next queue
+Poll run `49645966995` through completion. If the trigger rollback test fails, correct its SQL/cleanup and rerun the exact new HEAD. Then extend the PostgreSQL rollback test to the logout HTTP route and verify no Set-Cookie clearing is emitted after transaction failure. Run full Go 1.24 format/vet/unit/PostgreSQL/race gates on the resulting exact HEAD.
