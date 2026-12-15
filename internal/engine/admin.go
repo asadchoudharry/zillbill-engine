@@ -156,35 +156,6 @@ func (s *Store) ExtendTrial(slug string, days int, now time.Time) error {
 
 var validDemoStatuses = map[string]bool{"new": true, "contacted": true, "closed": true}
 
-// SetDemoRequestStatus moves a lead through new -> contacted -> closed.
-func (s *Store) SetDemoRequestStatus(id, status string) (*DemoRequest, error) {
-	status = strings.ToLower(strings.TrimSpace(status))
-	if !validDemoStatuses[status] {
-		return nil, errors.New("status must be new, contacted or closed")
-	}
-	if s.pg != nil {
-		var d DemoRequest
-		err := s.pg.QueryRow(context.Background(),
-			`UPDATE demo_requests SET status=$1 WHERE id=$2
-			 RETURNING id,full_name,business_email,phone,restaurant_name,business_type,locations,country,message,status,created_at`,
-			status, id).
-			Scan(&d.ID, &d.FullName, &d.BusinessEmail, &d.Phone, &d.RestaurantName,
-				&d.BusinessType, &d.Locations, &d.Country, &d.Message, &d.Status, &d.CreatedAt)
-		if err != nil {
-			return nil, errors.New("demo request not found")
-		}
-		return &d, nil
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d, ok := s.DemoRequests[id]
-	if !ok {
-		return nil, errors.New("demo request not found")
-	}
-	d.Status = status
-	return d, s.save()
-}
-
 // registerAdminRoutes adds the panel endpoints behind the admin check.
 func registerAdminRoutes(mux *http.ServeMux, s *Store, admin func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /api/v1/admin/stats", admin(func(w http.ResponseWriter, r *http.Request) {
@@ -278,9 +249,17 @@ func registerAdminRoutes(mux *http.ServeMux, s *Store, admin func(http.HandlerFu
 		}
 		d, err := s.SetDemoRequestStatus(r.PathValue("id"), in.Status)
 		if err != nil {
-			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			switch {
+			case errors.Is(err, ErrInvalidDemoRequestStatus):
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Status must be new, contacted or closed"})
+			case errors.Is(err, ErrDemoRequestNotFound):
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "Demo request not found"})
+			default:
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Demo request status unavailable; refresh before retrying"})
+			}
 			return
 		}
-		writeJSON(w, 200, map[string]any{"demo_request": d})
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]any{"demo_request": d, "confirmed": true})
 	}))
 }
