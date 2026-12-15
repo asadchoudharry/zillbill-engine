@@ -240,31 +240,31 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 		if err != nil {
 			return CustomerProfile{}, errCustomerStoreUnavailable
 		}
-		defer tx.Rollback(ctx)
+		defer func() { _ = tx.Rollback(context.Background()) }()
 		if _, err := customerAccountByEmailQuery(ctx, tx, email); err != nil {
-			return CustomerProfile{}, err
+			return CustomerProfile{}, errCustomerStoreUnavailable
 		}
 		if _, _, err := authIdentityQuery(ctx, tx, email); err != nil {
-			return CustomerProfile{}, err
+			return CustomerProfile{}, errCustomerStoreUnavailable
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO customer_profiles(email,display_name,phone,updated_at)
 			VALUES($1,$2,$3,$4) ON CONFLICT(email) DO UPDATE SET
 			display_name=EXCLUDED.display_name,phone=EXCLUDED.phone,updated_at=EXCLUDED.updated_at`,
 			email, name, phone, now.UTC())
 		if err != nil {
-			return CustomerProfile{}, err
+			return CustomerProfile{}, errCustomerStoreUnavailable
 		}
 		if _, err = tx.Exec(ctx, `UPDATE auth_users SET name=$2,phone=$3 WHERE lower(email)=$1`, email, name, phone); err != nil {
-			return CustomerProfile{}, err
+			return CustomerProfile{}, errCustomerStoreUnavailable
 		}
 		if _, err = tx.Exec(ctx, `UPDATE accounts SET owner_name=$2 WHERE lower(email)=$1`, email, name); err != nil {
-			return CustomerProfile{}, err
+			return CustomerProfile{}, errCustomerStoreUnavailable
 		}
 		if _, err = tx.Exec(ctx, `UPDATE auth_sessions SET name=$2 WHERE lower(email)=$1`, email, name); err != nil {
-			return CustomerProfile{}, err
+			return CustomerProfile{}, errCustomerStoreUnavailable
 		}
 		if err = tx.Commit(ctx); err != nil {
-			return CustomerProfile{}, err
+			return CustomerProfile{}, errCustomerStoreUnavailable
 		}
 		return CustomerProfile{Email: email, DisplayName: name, Phone: phone, UpdatedAt: now.UTC()}, nil
 	}
