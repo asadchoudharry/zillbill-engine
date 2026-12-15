@@ -1573,3 +1573,55 @@ Files: internal/engine/customer.go, internal/engine/customer_invoice_statement.g
 ## Queue and boundaries
 
 Original POS SSO remains blocked on the native POS repository/authentication contract. Upgrade activation/proration remains blocked on commercial rules. Verified login-email changes remain blocked on account identity migration/linkage rules; email is an existing identity key. No auth bypass or speculative integration was added. Independent next candidate: billing reminder delivery reliability (duplicate-send handling, retry/dispatch status and safe operator visibility), subject to existing billing contracts. Do not mark the unexecuted gates PASS.
+
+
+---
+
+## Durable authentication session reliability — source delivery, runtime gates pending — 2026-12-15
+
+Repository: `asadchoudharry/zillbill-engine`.
+Branch: `chatgpt/auth-session-durability-20261215`.
+Base: `a5cea7d2762c514a7c11fe38be95b86d563bbbc7` (the prior auth-audit delivery; not presumed merged or deployed).
+Implementation commits, in order:
+- `9429e9826f8519374682bb3d6380912b63df490a` — durable session creation writes now use a bounded PostgreSQL context, restore any prior JSON entry on failed save, and map persistence failures to the typed auth-store-unavailable error. Registration/login session-creation failure responses changed from 500 to 503.
+- `e3ce4a703c19b5c3697f0b3ca1137df5443256b7` — introduced an error-aware session lookup contract and changed `/api/v1/auth/me` and logout to distinguish absent credentials from storage errors.
+- `97c6c030f93b5b0bc1e3d53d67cbafad5e4b82b9` — durable session reads distinguish PostgreSQL `pgx.ErrNoRows` from query failures, use a bounded query context, and fail closed if expired-session deletion cannot be persisted.
+- `f085e126a8975492144f47fb0c5fa503a849d5bd` — admin authorization returns 503 for durable session-store lookup failures rather than treating them as anonymous.
+- `34279d028c19d92eee7cf5d7dbea9f478364bb6e` — customer account-management authorization returns 503 for durable session-store lookup failures rather than 401.
+- `aa6524b0fd7f9f9ae64e46dd3694c4e25f8fc18d` and `4831d556e4da90da843c7c753144efb87c170d5f` — added JSON persistence-failure rollback and concurrent create/read/delete regressions; corrected test imports/assertions.
+- `40443d8bcd9f5f92c2ee9786d2c61d1194339cc1` — individual and bulk managed-session revocation now normalize PostgreSQL/JSON persistence failures to the typed unavailable error; JSON save failures restore session records and bulk PostgreSQL rollback uses a background cleanup context.
+
+### Files changed
+- `internal/engine/ownauth.go`
+- `internal/engine/auth.go`
+- `internal/engine/http.go`
+- `internal/engine/session_management.go`
+- `internal/engine/auth_session_plan_regression_test.go`
+- `REPORT.md` (this append only; full existing report retained)
+
+### Behaviour covered by the source changes
+- Session creation remains durable-before-cookie: the cookie is emitted only after PostgreSQL insert / JSON save succeeds. PostgreSQL insert has a five-second timeout. JSON rollback restores an overwritten prior value rather than blindly deleting it.
+- Session lookup now has a typed result path: a missing/expired/revoked session is distinct from PostgreSQL/store failure. The `/api/v1/auth/me`, logout, admin middleware and customer account-management guard map a storage outage to 503; genuinely absent sessions retain 401 on the relevant authenticated endpoints.
+- PostgreSQL durable lookup distinguishes `pgx.ErrNoRows` from other errors and uses a five-second context. Expired records are deleted before being treated as absent; failure to delete an expired record is an unavailable-store outcome.
+- Individual and bulk customer-session revocation preserve JSON records when persistence fails and expose a typed unavailable error. PostgreSQL bulk revocation keeps the current-session row lock and transaction; transaction cleanup is not tied to a cancelled request context.
+- Added failure-injection tests for JSON create rollback, single revoke rollback, bulk revoke rollback and concurrent JSON create/read/delete. The concurrent test uses the shared store mutex through the production methods.
+
+### Honest verification at report update
+- Branch creation from the specified prior HEAD: PASS (GitHub API confirmed).
+- Source updates and sequential commits: PASS (GitHub API confirmed).
+- Complete Go 1.24 formatting, `go vet ./...`, `go test -count=1 ./...`, PostgreSQL integration and `go test -race -count=1 ./...`: NOT RUN in this session. No local repository checkout/runtime or disposable PostgreSQL evidence was available here.
+- Newly authored JSON rollback/concurrency tests: source present; execution NOT RUN.
+- PostgreSQL failure-injection and concurrency regressions for this new slice: NOT RUN / not yet added as executable tests. The earlier CI run 49611826951 validates only the prior implementation SHA `2d6e1e883b4634d750c70544ec0d8b8af9f69b13`, not this branch.
+- HTTP 401/403/503 acceptance for outage, absent cookie, revoked cookie, and non-master session: NOT RUN.
+- Cookie invalidation/duplicate host-only + domain-cookie behavior: existing clear/set helpers were retained; new explicit multi-cookie/logout failure acceptance: NOT RUN.
+- Muse gate, merge and production deployment: PENDING; not performed.
+
+### Important remaining review
+- The compatibility pointer-returning `sessionFromRequest` / `loadStoredSession` helpers remain for legacy internal callers; audit every authorization call site to ensure any HTTP path that must distinguish 503 uses the new error-aware method.
+- Verify the tenant forward-auth gate's `tenantSurfaceAccess` path is also error-aware. If it still consumes the compatibility helper, a session-store outage may be interpreted as anonymous and must be corrected before acceptance.
+- Verify logout with multiple same-name cookies when a later cookie deletion fails: persistence outcomes may be partial; only clear cookies after every required deletion succeeds and add explicit response semantics/tests for this case.
+- Verify the single-session revoke route's current-session case and cookie invalidation; preserve other sessions on failure. Ensure `touchStoredSession` persistence failures have an explicit policy (non-fatal last-seen telemetry vs required session state) and test it.
+- Add PostgreSQL test coverage for insert failure, lookup no-row vs connection/query error, delete failure, bulk rollback and concurrent create/revoke; run under Go 1.24 and race detector with a disposable DB.
+
+### Next queue
+Complete the remaining call-site sweep (especially tenant forward-auth), multi-cookie logout atomicity/explicit partial outcome, current-session cookie invalidation, and last-seen write failure policy. Then add/run PostgreSQL failure-injection and concurrency tests plus HTTP 401/403/503 acceptance. Do not mark ready until the exact feature HEAD has completed Go 1.24 formatting, vet, full unit/PostgreSQL and race gates. Muse supervisor retains gate/merge/deploy authority.
