@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: './',
-  testMatch: 'session-cookie.spec.mjs',
+  testMatch: '**/*.spec.mjs',
   timeout: 45_000,
   fullyParallel: false,
   retries: 0,

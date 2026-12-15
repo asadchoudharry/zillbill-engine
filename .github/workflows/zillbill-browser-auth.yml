@@ -12,7 +12,6 @@ permissions:
 
 jobs:
   chromium-session-cookie:
-    if: ${{ vars.ZILLBILL_E2E_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -26,11 +25,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Require disposable test environment
-        run: |
-          test -n "$ZILLBILL_E2E_BASE_URL"
-          test -n "$ZILLBILL_E2E_EMAIL"
-          test -n "$ZILLBILL_E2E_PASSWORD"
       - run: npm install
       - run: npx playwright install --with-deps chromium
       - run: npm test

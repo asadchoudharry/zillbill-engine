@@ -2012,3 +2012,29 @@ Run the new Go suite on exact updated HEAD and fix any compile/runtime failures.
 
 ### Next queue
 Poll exact-HEAD Go run `49668843909` to completion and resolve any failure. Browser run remains gated until disposable test environment is explicitly enabled/configured by Muse/Assad. After that run Chromium acceptance and retain its actual trace/results as release evidence. Muse remains final gate owner.
+
+
+---
+
+## Unblocked Chromium cookie-jar mechanics and CI workflow — 2026-12-16
+
+### CI status first
+- Run `49668843909` tested exact HEAD `9b44553a68ebb0d0a65fcfa899f0e5edbbfc6ba1`. At the latest poll it remained IN PROGRESS with race/PostgreSQL stage running; setup, formatting, vet and unit/PostgreSQL steps were PASS, but the overall run is NOT COMPLETE. Do not mark it PASS.
+- Run `49657737982` tested exact HEAD `6469a11651d5ea8d14c982a452a3a312b8f4693c`: SUCCESS all Go 1.24, format, vet, unit/PostgreSQL and race/PostgreSQL stages.
+- Run `49657492849` tested exact HEAD `30586d594dab890a5dff5d50959ccd2e11c9bdf4`: SUCCESS all corresponding stages.
+
+### Browser test changes
+- Fixed domain-cookie discovery in `browser-tests/session-cookie.spec.mjs`: production login cookie is scoped to `.zillbill.com`, while the tenant test origin is a tenant subdomain. The test now accepts the configured parent domain instead of incorrectly requiring the cookie domain to equal the tenant hostname.
+- Added `browser-tests/cookie-jar-mechanics.spec.mjs`: no credentials or live environment required. It uses Chromium with an intercepted fixture origin, creates distinct host-only and parent-domain cookies with the same name, verifies both are retained and that both values are sent on an actual browser request. This gives a runnable browser-engine regression independently of the gated app integration.
+- Updated Playwright config to discover both spec files.
+- Updated browser workflow to always run the no-secret mechanics test. The actual Zill Bill app integration tests remain self-skipped unless the environment variables are provided by Muse/Assad. The workflow no longer gates the entire browser job behind a repository variable, and no secret is printed.
+
+### Verification status
+- Chromium mechanics test: source committed; execution pending latest workflow.
+- Actual app login/logout/current-session browser integration: NOT RUN; disposable HTTPS URL and test account remain unavailable.
+- Go run `49668843909`: IN PROGRESS at latest poll, exact HEAD `9b44553a68ebb0d0a65fcfa899f0e5edbbfc6ba1`.
+- Latest branch Go CI after these browser-only changes: pending.
+- No secrets requested or printed; no production endpoint contacted.
+
+### Next queue
+Run the browser workflow on the updated branch and confirm the offline Chromium mechanics test passes. Poll the still-running Go workflow `49668843909`; if the runner remains stalled, report the exact status and rely only on completed exact-HEAD runs. Actual app integration remains pending owner-provided disposable environment configuration.
