@@ -179,6 +179,9 @@ func TestAuthTokenIssueJSONPersistenceFailureRestoresPreviousToken(t *testing.T)
 	path := filepath.Join(t.TempDir(), "token-state.json")
 	s, err := NewStore(path)
 	if err != nil { t.Fatal(err) }
+	if s.AuthTokens == nil {
+		s.AuthTokens = map[string]*AuthToken{}
+	}
 	s.AuthUsers["auth"] = &AuthUser{ID:"auth",Email:"token@example.test",Name:"Owner"}
 	if err := s.save(); err != nil { t.Fatal(err) }
 	old := &AuthToken{Email:"token@example.test",Purpose:"verify",Hash:"old",ExpiresAt:time.Now().Add(time.Hour)}
