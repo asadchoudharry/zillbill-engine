@@ -1,10 +1,11 @@
 package engine
 
 import (
+	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -118,5 +119,4 @@ func TestDemoStatusPostgresConcurrentConfirmation(t *testing.T) {
 	var final string
 	if err:=s.pg.QueryRow(ctx,"SELECT status FROM demo_requests WHERE id=$1",id).Scan(&final);err!=nil {t.Fatal(err)}
 	if final!="new"&&final!="contacted"&&final!="closed" {t.Fatalf("invalid final status %s",final)}
-	_ = fmt.Sprint(final)
 }
