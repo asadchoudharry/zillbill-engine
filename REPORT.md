@@ -1,3 +1,60 @@
+# Profile transaction storage-error correction — 2026-12-15
+
+## CI evidence and delivery
+
+Repository: asadchoudharry/zillbill-engine.
+Implementation branch: chatgpt/auth-session-profile-storage-error-mapping-20261215-2205.
+Implementation commit: aa4d0575d40fd3d699038b14187336a504f22c34.
+Implementation parent: 0ee0d7b4f99f43728b5f666634fe92c9a104b931.
+Implementation tree: dcf0245014d091e36bc4e2265461f63ee632160b.
+
+### Files
+
+- internal/engine/session_management.go — changed PostgreSQL updateCustomerProfile to map account/auth identity lookup, customer profile/auth user/account/auth session writes, and commit failures to errCustomerStoreUnavailable; transaction rollback uses context.Background() so a cancelled request context does not prevent rollback.
+- REPORT.md — appended this delivery record while preserving the complete existing report content below.
+
+### CI run 49589130373 — actual result
+
+- Go 1.24 setup: PASS.
+- Changed-file formatting: PASS.
+- go vet: PASS.
+- Unit/PostgreSQL integration: FAIL.
+- Race: SKIPPED because unit/PostgreSQL failed.
+- Exact failing test: TestPostgresProfileLinkedWriteFailureRollsBackWholeTransaction.
+- Exact failure: PostgreSQL returned `ERROR: relation "auth_sessions" does not exist (SQLSTATE 42P01)`; the test expected errCustomerStoreUnavailable. The implementation had returned the raw database error, violating the typed storage-error contract.
+
+### CI run 49593252999 — observed status at report update
+
+- Run head: aa4d0575d40fd3d699038b14187336a504f22c34.
+- PostgreSQL service initialization: PASS.
+- Checkout: PASS.
+- Go 1.24 setup: PASS.
+- Changed-file formatting: PASS.
+- go vet: IN PROGRESS.
+- Unit/PostgreSQL integration: PENDING.
+- Race/PostgreSQL integration: PENDING.
+- Overall run: IN PROGRESS. No final conclusion or test PASS is claimed.
+
+### Honest verification
+
+- Implementation commit and branch creation: PASS.
+- Source inspection of typed error mapping and detached rollback context: PASS.
+- CI run 49589130373: FAIL as detailed above.
+- CI run 49593252999: IN PROGRESS; vet/tests/race do not yet have final results.
+- Go 1.24 after profile transaction fix: PASS (toolchain setup step only).
+- Formatting after profile transaction fix: PASS.
+- Vet after profile transaction fix: NOT RUN to completion at report update.
+- Unit/PostgreSQL integration after profile transaction fix: NOT RUN to completion.
+- Race after profile transaction fix: NOT RUN.
+- Production acceptance: NOT RUN.
+- Muse merge/deployment: PENDING; not performed.
+
+No merge, deployment, rebase, force-push, schema migration, POS repository change or production data mutation was performed.
+
+Next action: inspect run 49593252999 to completion. Fix only failures confirmed by compiler/test logs. Require actual unit/PostgreSQL and race completion before advancing to the next queue item. Preserve this entire report history; do not replace it with a partial report.
+
+---
+
 ## CI run 49585773976 — second unit-test diagnosis and correction
 
 ### Actual results from run 49585773976
