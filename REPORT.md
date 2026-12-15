@@ -1699,3 +1699,39 @@ Add focused HTTP tests that inject a failing PostgreSQL/session store and prove:
 4. tenant forward-auth does not redirect or authorize through a storage outage;
 5. duplicate host-only/domain cookies are resolved safely and logout only clears cookies after revocation is confirmed.
 Then run the exact feature HEAD through Go 1.24 format, vet, full unit/PostgreSQL integration and race gates. Keep Muse gate/merge/deploy separate.
+
+
+---
+
+## Authorization sweep CI failure diagnosis and tenant-gate regression — 2026-12-16
+
+Starting HEAD: `9db8fdb866c1a01b1e2a6f1c9cddd1e9d2c7dfa4`.
+
+### Exact CI failure
+Run `49634431635` tested `4e6885dc59d54ce7696789bdd61b0ac0156e9af6` and failed at `go vet ./...`:
+- `internal/engine/oidc_issuer.go:114:5: undefined: errors`.
+- Go 1.24 setup: PASS.
+- Changed-file gofmt and `git diff --check`: PASS.
+- `go vet ./...`: FAIL (missing standard-library `errors` import).
+- Unit/PostgreSQL integration: SKIPPED after vet failure.
+- Race/PostgreSQL integration: SKIPPED after vet failure.
+- Container cleanup: PASS.
+
+### Corrective changes in this delivery
+- `internal/engine/oidc_issuer.go`: add missing `errors` import required by the error-aware OIDC authorize branch.
+- `internal/engine/tenant_gate_test.go`: add failure-injection regression using a closed PostgreSQL pool isolated from a healthy JSON tenant store. Both tenant forward-auth and tenant launcher must return 503 for an owner-cookie session-store outage, not redirect or render the logged-out state.
+
+### Authorization call-site audit
+The compatibility pointer-returning `sessionFromRequest` helper remains only as its own definition in `auth.go`; discovered production HTTP consumers use `sessionFromRequestResult`. Audited consumers: auth/me, logout, admin middleware, customer invoice middleware, customer account middleware, verification resend, OIDC issuer authorize, own-password migration, onboarding, dashboard, tenant forward-auth and tenant launcher. Public customer ordering and tenant staff-PIN routes remain intentional independent paths.
+
+### Verification
+- Earlier CI run 49628304800: PASS on prior HEAD `887f97a602ca300ce0e757906151dbb0f4576c65`; does not validate this change.
+- Run 49634431635: FAIL at vet as above; tests were skipped.
+- Corrective exact-HEAD Go 1.24 format/vet/unit/PostgreSQL/race: PENDING.
+- New tenant gate/launcher regression: source added; execution NOT RUN.
+- Broader HTTP 401/403/503 acceptance: NOT RUN.
+- Cookie invalidation/multi-cookie logout acceptance: NOT RUN.
+- Muse gate, merge and deployment: NOT RUN.
+
+### Next queue
+Run exact corrective HEAD through Go 1.24 format, vet, unit/PostgreSQL integration and race. Then add the broader HTTP authorization outage matrix (OIDC authorize, customer, verification resend, onboarding/dashboard) and cookie invalidation/multi-cookie logout tests. Do not mark skipped checks PASS.

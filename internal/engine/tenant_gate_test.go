@@ -1,11 +1,14 @@
 package engine
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Owner ruling 2026-12-14: POS par bhi Zill Bill apna login, Rektrs
@@ -80,4 +83,24 @@ func TestTenantGateRequiresZillBillLogin(t *testing.T) {
 	if !strings.Contains(body, "Staff PIN") || !strings.Contains(body, "/login") || strings.Contains(body, "Rektrs") {
 		t.Fatalf("launcher login panel missing or Rektrs present")
 	}
+}
+
+
+func TestTenantForwardAuthReturns503WhenSessionStoreUnavailable(t *testing.T) {
+ ctx:=context.Background()
+ s,err:=NewStore(""); if err!=nil {t.Fatal(err)}
+ ob:=Onboarding{BranchName:"Main Branch",StaffPIN:"2468"}
+ if _,_,_,_,err:=s.SignupPlan("owner@example.com","password123","Demo Diner","growth",false,ob,time.Now().UTC());err!=nil{t.Fatal(err)}
+ auth:=newAuthService(OIDCConfig{},nil)
+ h:=handlerWithAuth(s,OIDCConfig{},auth)
+ pool,err:=pgxpool.New(ctx,"postgres://test:test@127.0.0.1:1/zillbill?sslmode=disable&connect_timeout=1");if err!=nil{t.Fatal(err)};pool.Close()
+ auth.store=&Store{pg:pool}
+ cookie:=&http.Cookie{Name:sessionCookieName,Value:"opaque-session-cookie"}
+ req:=httptest.NewRequest(http.MethodGet,"/internal/tenant-gate?domain=demo-diner.zillbill.com",nil)
+ req.RemoteAddr="127.0.0.1:1234";req.Header.Set("X-Forwarded-Uri","/pos/");req.AddCookie(cookie)
+ rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+ if rec.Code!=http.StatusServiceUnavailable{t.Fatalf("tenant gate status=%d body=%s, want 503",rec.Code,rec.Body)}
+ launcher:=httptest.NewRequest(http.MethodGet,"/",nil);launcher.Host="demo-diner.zillbill.com";launcher.AddCookie(cookie)
+ lr:=httptest.NewRecorder();h.ServeHTTP(lr,launcher)
+ if lr.Code!=http.StatusServiceUnavailable{t.Fatalf("tenant launcher status=%d body=%s, want 503",lr.Code,lr.Body)}
 }

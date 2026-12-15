@@ -13,6 +13,7 @@ package engine
 
 import (
 	"crypto"
+	"errors"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
