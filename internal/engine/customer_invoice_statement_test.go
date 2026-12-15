@@ -43,7 +43,10 @@ func TestInvoiceStatementRendering(t *testing.T) {
 }
 
 func TestStatementAmount(t *testing.T) {
-	for _, tc := range []struct{ paisa int64; want string }{
+	for _, tc := range []struct {
+		paisa int64
+		want  string
+	}{
 		{0, "PKR 0.00"}, {1, "PKR 0.01"}, {600000, "PKR 6000.00"}, {-1, "PKR -0.01"},
 		{9223372036854775807, "PKR 92233720368547758.07"},
 		{-9223372036854775808, "PKR -92233720368547758.08"},
