@@ -23,37 +23,66 @@ type customerInvoiceStatement struct {
 
 func (s *Store) customerInvoiceStatement(ctx context.Context, email, id string) (customerInvoiceStatement, error) {
 	var out customerInvoiceStatement
+	if ctx == nil || ctx.Err() != nil {
+		return out, errCustomerStoreUnavailable
+	}
 	email = normalizeEmail(email)
-	if id == "" || len(id) > 128 {
+	if id == "" || len(id) > 128 || email == "" {
 		return out, errInvoiceStatementNotFound
 	}
 	if s.pg != nil {
+		tx, err := s.pg.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return out, errCustomerStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		account, err := customerAccountByEmailQuery(ctx, tx, email)
+		if err != nil {
+			return out, err
+		}
+		if account == nil {
+			return out, errInvoiceStatementNotFound
+		}
 		i := &out.Invoice
-		err := s.pg.QueryRow(ctx, `SELECT i.id,i.account_id,i.amount_paisa,i.status,i.kind,
-			COALESCE(i.period_start,i.created_at),COALESCE(i.period_end,i.created_at),
-			i.created_at,i.paid_at,a.restaurant_name
-			FROM invoices i JOIN accounts a ON a.id=i.account_id
-			WHERE a.email=$1 AND i.id=$2`, email, id).
+		err = tx.QueryRow(ctx, `SELECT id,account_id,amount_paisa,status,kind,
+			COALESCE(period_start,created_at),COALESCE(period_end,created_at),created_at,paid_at
+			FROM invoices WHERE account_id=$1 AND id=$2`, account.ID, id).
 			Scan(&i.ID, &i.AccountID, &i.AmountPaisa, &i.Status, &i.Kind,
-				&i.PeriodStart, &i.PeriodEnd, &i.CreatedAt, &i.PaidAt, &out.Restaurant)
+				&i.PeriodStart, &i.PeriodEnd, &i.CreatedAt, &i.PaidAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return out, errInvoiceStatementNotFound
 		}
-		return out, err
+		if err != nil || i.ID != id || i.AccountID != account.ID || ctx.Err() != nil {
+			return out, errCustomerStoreUnavailable
+		}
+		out.Restaurant = account.Restaurant
+		if err := tx.Commit(ctx); err != nil {
+			return customerInvoiceStatement{}, errCustomerStoreUnavailable
+		}
+		return out, nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	inv := s.Invoices[id]
-	if inv == nil {
+	account, err := s.customerAccountByEmail(ctx, email)
+	if err != nil {
+		return out, err
+	}
+	if account == nil {
 		return out, errInvoiceStatementNotFound
 	}
-	acc := s.Accounts[inv.AccountID]
-	if acc == nil || normalizeEmail(acc.Email) != email {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	inv, exists := s.Invoices[id]
+	if !exists {
+		return out, errInvoiceStatementNotFound
+	}
+	if inv == nil || inv.ID != id || inv.AccountID == "" {
+		return out, errCustomerStoreUnavailable
+	}
+	if inv.AccountID != account.ID {
 		return out, errInvoiceStatementNotFound
 	}
 	out.Invoice = *inv
-	out.Restaurant = acc.Restaurant
+	out.Restaurant = account.Restaurant
 	// Match the legacy PostgreSQL COALESCE behavior.
 	if out.Invoice.PeriodStart.IsZero() {
 		out.Invoice.PeriodStart = out.Invoice.CreatedAt
