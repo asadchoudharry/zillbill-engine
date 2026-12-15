@@ -638,7 +638,11 @@ func customerError(w http.ResponseWriter, err error) {
 func registerCustomerRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 	require := func(next func(http.ResponseWriter, *http.Request, *session)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			sess := auth.sessionFromRequest(r)
+			sess, lookupErr := auth.sessionFromRequestResult(r)
+			if errors.Is(lookupErr, errAuthStoreUnavailable) {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Session service unavailable. Please retry."})
+				return
+			}
 			if sess == nil {
 				writeJSON(w, 401, map[string]string{"error": "Login required"})
 				return
