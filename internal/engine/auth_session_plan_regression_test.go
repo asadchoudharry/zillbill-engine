@@ -923,6 +923,13 @@ func TestAuthorizationHandlersReturn503OnSessionStoreOutage(t *testing.T) {
  auth.store=&Store{pg:pool}
  cases:=[]struct{name,method,path,body string}{
   {"customer invoices",http.MethodGet,"/api/v1/customer/invoices",""},
+  {"customer profile read",http.MethodGet,"/api/v1/customer/profile",""},
+  {"customer profile update",http.MethodPut,"/api/v1/customer/profile",`{"display_name":"Owner"}`},
+  {"customer sessions list",http.MethodGet,"/api/v1/customer/sessions",""},
+  {"customer sessions bulk revoke",http.MethodDelete,"/api/v1/customer/sessions",""},
+  {"customer session individual revoke",http.MethodDelete,"/api/v1/customer/sessions/public-id",""},
+  {"customer password change",http.MethodPost,"/api/v1/customer/password/change",`{"current_password":"old","new_password":"NewStr0ngPassword"}`},
+  {"customer security events",http.MethodGet,"/api/v1/customer/security-events",""},
   {"verification resend",http.MethodPost,"/api/v1/auth/verify/resend","{}"},
   {"onboarding",http.MethodPost,"/api/v1/onboarding","{}"},
   {"dashboard",http.MethodGet,"/api/v1/dashboard",""},
@@ -956,4 +963,22 @@ func TestPostgresDeleteStoredSessionsRollsBackAllCookiesOnFailure(t *testing.T) 
   if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE id_hash=$1",sessionIDHash(id)).Scan(&count);err!=nil{t.Fatal(err)}
   if count!=1{t.Fatalf("session %q count=%d after failed transaction; want 1",id,count)}
  }
+}
+
+
+func TestOIDCAuthorizeReturns503WhenDurableSessionStoreUnavailable(t *testing.T) {
+ cfg:=OIDCConfig{AuthMode:"both",Issuer:"https://issuer.example.test",ClientID:"rektrs-pos-web",ClientSecret:"test-secret"}
+ auth:=newAuthService(cfg,nil)
+ s,err:=NewStore("");if err!=nil{t.Fatal(err)}
+ h:=handlerWithAuth(s,cfg,auth)
+ pool,err:=pgxpool.New(context.Background(),"postgres://test:test@127.0.0.1:1/zillbill?sslmode=disable&connect_timeout=1")
+ if err!=nil{t.Fatal(err)};pool.Close();auth.store=&Store{pg:pool}
+ verifier:="test-verifier-0123456789-0123456789-0123456789"
+ sum:=sha256.Sum256([]byte(verifier))
+ challenge:=base64.RawURLEncoding.EncodeToString(sum[:])
+ target:="/oidc/authorize?response_type=code&client_id=rektrs-pos-web&redirect_uri="+url.QueryEscape("https://demo-diner.zillbill.com/pos/auth/callback")+"&scope=openid+profile+email&state=state&nonce=nonce&code_challenge="+challenge+"&code_challenge_method=S256"
+ req:=httptest.NewRequest(http.MethodGet,target,nil)
+ req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:"durable-owner-cookie"})
+ rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+ if rec.Code!=http.StatusServiceUnavailable {t.Fatalf("OIDC authorize status=%d location=%q body=%s want 503",rec.Code,rec.Header().Get("Location"),rec.Body)}
 }

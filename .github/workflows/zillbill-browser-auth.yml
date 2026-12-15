@@ -1,0 +1,27 @@
+name: Zill Bill real-browser auth cookie acceptance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chromium-session-cookie:
+    if: ${{ secrets.ZILLBILL_E2E_BASE_URL != '' && secrets.ZILLBILL_E2E_EMAIL != '' && secrets.ZILLBILL_E2E_PASSWORD != '' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: browser-tests
+    env:
+      ZILLBILL_E2E_BASE_URL: ${{ secrets.ZILLBILL_E2E_BASE_URL }}
+      ZILLBILL_E2E_EMAIL: ${{ secrets.ZILLBILL_E2E_EMAIL }}
+      ZILLBILL_E2E_PASSWORD: ${{ secrets.ZILLBILL_E2E_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npx playwright install --with-deps chromium
+      - run: npm test

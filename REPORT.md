@@ -1895,3 +1895,36 @@ Poll run `49645966995` through completion. If the trigger rollback test fails, c
 - Historical failures remain recorded: 49643081439 integration FAIL (missing relations in outage-fixture requests), 49643246787 vet FAIL (missing strings import), and 49644504861 vet FAIL (same missing strings import). Subsequent exact-HEAD runs above passed after corrections.
 - PostgreSQL missing-relations diagnosis: the queries came from HTTP routes reached in failure-injection tests using an intentionally schema-less PostgreSQL pool substituted into the auth service while other handler routes continued to query tenant/account tables. It was a test-fixture isolation problem, not evidence that the normal `NewPostgresStore` migration was missing; the full PostgreSQL integration run 49645966995 subsequently passed.
 - Current-session cookie invalidation and JSON rollback acceptance were included in the test suite on HEAD 10eb59e; full test suite PASS there. Browser-level duplicate-cookie path behavior is still represented by httptest cookie/header assertions, not a real browser integration test.
+
+
+---
+
+## Browser cookie acceptance and remaining route matrix — 2026-12-16
+
+### Report-only HEAD workflow verification
+- Workflow run `49649572589` tested exact HEAD `75280cd72fc1d005604a4cdc2e877182032b2534`, the report-only commit that preceded branch HEAD `50df3f2d219035180fcf6afd7f2fb8fd6d132fff`.
+- Final conclusion: SUCCESS. Go 1.24 setup, changed-file format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS.
+- It is not an exact test of HEAD 50df3f2 itself; that commit only appends documentation.
+
+### Real Chromium browser suite added
+- `browser-tests/package.json`: pins Playwright test runner.
+- `browser-tests/playwright.config.mjs`: Chromium-only browser acceptance configuration.
+- `browser-tests/session-cookie.spec.mjs`: two real-browser flows against a disposable Zill Bill HTTPS test environment:
+  1. Authenticate, add a second same-name host-only cookie alongside the parent-domain cookie, POST logout, verify browser cookie jar contains neither cookie and /auth/me returns 401.
+  2. Authenticate, identify current managed session, add duplicate host-only cookie, revoke current session, verify both cookie scopes disappear and /auth/me returns 401.
+- `.github/workflows/zillbill-browser-auth.yml`: manual-only workflow, gated on disposable environment secrets. No production endpoint or production credentials are embedded.
+
+### Route-specific authorization acceptance extended
+- `internal/engine/auth_session_plan_regression_test.go`: outage matrix expanded to customer profile read/update, sessions list, bulk revoke, individual revoke, password change and security events, in addition to invoice, verification resend, onboarding and dashboard paths.
+- Added explicit OIDC issuer authorize 503 test for unavailable durable session storage.
+
+### Verification status
+- Run `49649572589` exact HEAD `75280cd72fc1d005604a4cdc2e877182032b2534`: PASS (full Go 1.24/PostgreSQL/race).
+- New Go route tests: source added; NOT RUN yet.
+- Browser tests: source added; NOT RUN. Manual workflow requires `ZILLBILL_E2E_BASE_URL`, `ZILLBILL_E2E_EMAIL`, and `ZILLBILL_E2E_PASSWORD` repository secrets pointing to a disposable, seeded HTTPS environment. Workflow not dispatched.
+- Actual Chromium duplicate-cookie jar behaviour: NOT RUN.
+- OIDC authorize and expanded customer-route 503 assertions: NOT RUN.
+- No production endpoint, customer account, or live session was contacted or modified.
+
+### Next queue
+Run the new Go suite on exact updated HEAD and fix any compile/runtime failures. Configure a disposable HTTPS Zill Bill environment and dispatch the manual Chromium workflow. Do not treat source creation or a skipped browser job as PASS. After Chromium acceptance, inspect any remaining 401/403/503 paths and keep Muse release gate separate.
