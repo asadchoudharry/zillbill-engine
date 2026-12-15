@@ -291,19 +291,15 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 		s.CustomerProfiles = map[string]*CustomerProfile{}
 	}
 	oldProfile, hadProfile := s.CustomerProfiles[email]
-	var oldProfileCopy *CustomerProfile
-	if hadProfile && oldProfile != nil {
-		cp := *oldProfile
-		oldProfileCopy = &cp
-	}
 	type userSnapshot struct {
-		id    string
-		value AuthUser
+		id     string
+		target *AuthUser
+		value  AuthUser
 	}
 	users := []userSnapshot{}
 	for id, u := range s.AuthUsers {
 		if u.Email == email {
-			users = append(users, userSnapshot{id, *u})
+			users = append(users, userSnapshot{id: id, target: u, value: *u})
 			u.Name, u.Phone = name, phone
 		}
 	}
@@ -319,33 +315,34 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 		}
 	}
 	type sessionSnapshot struct {
-		key   string
-		value StoredSession
+		key    string
+		target *StoredSession
+		value  StoredSession
 	}
 	sessions := []sessionSnapshot{}
 	for key, v := range s.Sessions {
 		if v.Email == email {
-			sessions = append(sessions, sessionSnapshot{key, *v})
+			sessions = append(sessions, sessionSnapshot{key: key, target: v, value: *v})
 			v.Name = name
 		}
 	}
 	s.CustomerProfiles[email] = &CustomerProfile{Email: email, DisplayName: name, Phone: phone, UpdatedAt: now.UTC()}
 	if err := s.save(); err != nil {
 		if hadProfile {
-			s.CustomerProfiles[email] = oldProfileCopy
+			s.CustomerProfiles[email] = oldProfile
 		} else {
 			delete(s.CustomerProfiles, email)
 		}
 		for _, v := range users {
-			cp := v.value
-			s.AuthUsers[v.id] = &cp
+			*v.target = v.value
+			s.AuthUsers[v.id] = v.target
 		}
 		for _, v := range accounts {
 			s.Accounts[v.id].OwnerName = v.name
 		}
 		for _, v := range sessions {
-			cp := v.value
-			s.Sessions[v.key] = &cp
+			*v.target = v.value
+			s.Sessions[v.key] = v.target
 		}
 		return CustomerProfile{}, err
 	}
