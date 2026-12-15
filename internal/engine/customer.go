@@ -695,7 +695,7 @@ func registerCustomerRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 		code := 200
 		if created {
 			code = 201
-			s.auditAuth(sess.Email, "plan_change", "requested", auth.now())
+			s.auditAuthBestEffort(sess.Email, "plan_change", "requested", auth.now())
 		}
 		writeJSON(w, code, map[string]any{"request": p})
 	}))
@@ -705,7 +705,7 @@ func registerCustomerRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 			customerError(w, err)
 			return
 		}
-		s.auditAuth(sess.Email, "plan_change", "withdrawn", auth.now())
+		s.auditAuthBestEffort(sess.Email, "plan_change", "withdrawn", auth.now())
 		writeJSON(w, 200, map[string]any{"request": p})
 	}))
 }
@@ -742,7 +742,7 @@ func registerPlanReviewRoutes(mux *http.ServeMux, s *Store, admin func(http.Hand
 			customerError(w, err)
 			return
 		}
-		s.auditAuth(MasterAdminEmail, "plan_change", "declined", time.Now())
+		s.auditAuthBestEffort(MasterAdminEmail, "plan_change", "declined", time.Now())
 		writeJSON(w, 200, map[string]any{"request": p})
 	}))
 }

@@ -688,7 +688,7 @@ func registerCustomerAccountRoutes(mux *http.ServeMux, s *Store, auth *authServi
 			return
 		}
 		sess.Name = p.DisplayName
-		s.auditAuth(sess.Email, "profile_update", "success", auth.now())
+		s.auditAuthBestEffort(sess.Email, "profile_update", "success", auth.now())
 		has, verified, err := s.authIdentity(r.Context(), sess.Email)
 		if err != nil {
 			accountManagementError(w, err)
@@ -721,7 +721,7 @@ func registerCustomerAccountRoutes(mux *http.ServeMux, s *Store, auth *authServi
 			accountManagementError(w, err)
 			return
 		}
-		s.auditAuth(sess.Email, "sessions_revoked", strconv.FormatInt(count, 10), auth.now())
+		s.auditAuthBestEffort(sess.Email, "sessions_revoked", strconv.FormatInt(count, 10), auth.now())
 		writeJSON(w, 200, map[string]any{"revoked": count, "current_session_preserved": true})
 	}))
 	mux.HandleFunc("DELETE /api/v1/customer/sessions/{id}", require(func(w http.ResponseWriter, r *http.Request, sess *session) {
@@ -736,7 +736,7 @@ func registerCustomerAccountRoutes(mux *http.ServeMux, s *Store, auth *authServi
 			accountManagementError(w, err)
 			return
 		}
-		s.auditAuth(sess.Email, "session_revoked", "success", auth.now())
+		s.auditAuthBestEffort(sess.Email, "session_revoked", "success", auth.now())
 		if current {
 			clearSessionCookies(w)
 		}
@@ -758,12 +758,12 @@ func registerCustomerAccountRoutes(mux *http.ServeMux, s *Store, auth *authServi
 		count, err := s.changeCustomerPassword(r.Context(), sess.Email, in.CurrentPassword, in.NewPassword, sess.IDHash, auth.now())
 		if err != nil {
 			if errors.Is(err, errCurrentPassword) {
-				s.auditAuth(sess.Email, "password_change", "rejected", auth.now())
+				s.auditAuthBestEffort(sess.Email, "password_change", "rejected", auth.now())
 			}
 			accountManagementError(w, err)
 			return
 		}
-		s.auditAuth(sess.Email, "password_change", "success", auth.now())
+		s.auditAuthBestEffort(sess.Email, "password_change", "success", auth.now())
 		writeJSON(w, 200, map[string]any{"ok": true, "other_sessions_revoked": count})
 	}))
 	mux.HandleFunc("GET /api/v1/customer/security-events", require(func(w http.ResponseWriter, r *http.Request, sess *session) {
