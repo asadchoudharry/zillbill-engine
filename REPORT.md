@@ -1810,3 +1810,33 @@ Logout is all-or-nothing at the storage layer: PostgreSQL transaction commit is 
 
 ### Next queue
 Run Go 1.24 formatting, vet, unit/PostgreSQL and race gates on the exact new HEAD. Correct any failures. Then expand 503 injection across customer invoice/profile/session routes, verification resend, OIDC issuer authorize, onboarding and dashboard. Keep HTTP and cookie tests distinct from source-only assertions.
+
+
+---
+
+## Atomic logout and HTTP authorization matrix follow-up — 2026-12-16
+
+### CI evidence before this change
+- Run 49640145854: SUCCESS on exact HEAD `baf08f114f4dd2d9cfcc87866187396dc9279e38`; Go 1.24 format, vet, unit/PostgreSQL integration and race/PostgreSQL integration all completed successfully.
+- Run 49643081439: exact HEAD `908110919c307619bdd2e43cd85d3e48b3353561`; still IN PROGRESS at latest poll (PostgreSQL container initialization). No gate result claimed yet.
+
+### New atomicity implementation
+- `internal/engine/ownauth.go`: `deleteStoredSessions` deduplicates presented cookie IDs, commits PostgreSQL deletes in one transaction, and for JSON performs one save with full in-memory rollback on save failure.
+- `internal/engine/auth.go`: logout now revokes all duplicate same-name cookies as one storage operation. A failure returns 503, emits no clear-cookie headers and leaves JSON session state restored. On success, both host-only and domain cookie variants are invalidated.
+- `internal/engine/auth_session_plan_regression_test.go`: added JSON failure-injection for multi-cookie rollback and current-session individual revocation cookie invalidation.
+
+### Broader HTTP outage matrix source
+- Added cases for customer invoices, verification resend, onboarding and dashboard: each sends a session cookie while the durable PostgreSQL session store is unavailable and expects 503.
+- Existing tests in the branch cover absent-cookie 401, non-master admin 403, auth/me 503 and tenant gate/launcher 503.
+- OIDC issuer authorize outage test remains NOT RUN / not yet added.
+
+### Honest verification
+- New atomic logout and current-session cookie tests: NOT RUN until the workflow for the exact commit completes.
+- Broader route matrix test: source added, NOT RUN.
+- Exact current branch HEAD CI: pending; do not infer from previous green run.
+- HTTP 401/403/503 overall matrix: NOT RUN (source acceptance coverage is incomplete).
+- Duplicate cookie failure-injection: NOT RUN.
+- Muse gate, merge and deployment: NOT RUN.
+
+### Next queue
+Resolve any failures in run 49643081439, then execute this expanded exact-HEAD matrix. Add OIDC issuer authorize outage acceptance and PostgreSQL transaction rollback coverage for multi-cookie deletion. Keep browser-level cookie integration separate from httptest header assertions.

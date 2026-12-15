@@ -910,3 +910,26 @@ func TestCurrentIndividualSessionRevocationClearsBothCookieScopes(t *testing.T) 
  clears:=0;for _,cookie:=range rec.Result().Cookies(){if cookie.Name==sessionCookieName&&cookie.MaxAge<0{clears++}}
  if clears!=2 {t.Fatalf("current revoke emitted %d invalidation cookies, want 2",clears)}
 }
+
+
+func TestAuthorizationHandlersReturn503OnSessionStoreOutage(t *testing.T) {
+ s,err:=NewStore("");if err!=nil{t.Fatal(err)}
+ auth:=newAuthService(OIDCConfig{AuthMode:"both"},newOIDCVerifier(OIDCConfig{AuthMode:"both"}))
+ h:=handlerWithAuth(s,OIDCConfig{AuthMode:"both"},auth)
+ pool,err:=pgxpool.New(context.Background(),"postgres://test:test@127.0.0.1:1/zillbill?sslmode=disable&connect_timeout=1")
+ if err!=nil{t.Fatal(err)}
+ pool.Close()
+ auth.store=&Store{pg:pool}
+ cases:=[]struct{name,method,path,body string}{
+  {"customer invoices",http.MethodGet,"/api/v1/customer/invoices",""},
+  {"verification resend",http.MethodPost,"/api/v1/auth/verify/resend","{}"},
+  {"onboarding",http.MethodPost,"/api/v1/onboarding","{}"},
+  {"dashboard",http.MethodGet,"/api/v1/dashboard",""},
+ }
+ for _,tc:=range cases{t.Run(tc.name,func(t *testing.T){
+  req:=httptest.NewRequest(tc.method,tc.path,strings.NewReader(tc.body))
+  req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:"opaque-session"})
+  rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+  if rec.Code!=http.StatusServiceUnavailable{t.Fatalf("%s %s status=%d body=%s want 503",tc.method,tc.path,rec.Code,rec.Body)}
+ })}
+}
