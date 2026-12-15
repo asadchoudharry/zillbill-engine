@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -104,5 +106,24 @@ func TestJSONDurableSessionConcurrentCreateLookupAndRevoke(t *testing.T) {
 	}
 	if len(s.Sessions) != 0 {
 		t.Fatalf("concurrent create/delete left %d durable sessions", len(s.Sessions))
+	}
+}
+
+// Customer routes must surface a durable session-store failure as 503, not
+// as a misleading 401 login-required response.
+func TestCustomerRouteSessionStoreFailureIs503(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAuthService(OIDCConfig{}, nil) // nil store: lookup unavailable
+	mux := http.NewServeMux()
+	registerCustomerRoutes(mux, s, a)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/customer/invoices", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "cookie-secret"})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d body=%s, want 503", rec.Code, rec.Body.String())
 	}
 }
