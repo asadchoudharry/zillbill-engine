@@ -14,13 +14,13 @@ type billingDiagnosticFacts struct {
 
 const (
 	issueMultipleSubscriptions = "multiple_subscriptions"
-	issueMissingTenant          = "missing_tenant"
-	issueTenantNotSuspended     = "tenant_not_suspended"
-	issueMissingRenewal         = "missing_renewal_invoice"
-	issueDuplicateRenewal       = "duplicate_renewal_invoice"
-	issueMissingReminder        = "missing_renewal_reminder"
-	issueReminderLink           = "incorrect_reminder_link"
-	issuePaidRenewalExpired     = "paid_renewal_on_expired_subscription"
+	issueMissingTenant         = "missing_tenant"
+	issueTenantNotSuspended    = "tenant_not_suspended"
+	issueMissingRenewal        = "missing_renewal_invoice"
+	issueDuplicateRenewal      = "duplicate_renewal_invoice"
+	issueMissingReminder       = "missing_renewal_reminder"
+	issueReminderLink          = "incorrect_reminder_link"
+	issuePaidRenewalExpired    = "paid_renewal_on_expired_subscription"
 )
 
 func validBillingDiagnosticIssue(issue string) bool {

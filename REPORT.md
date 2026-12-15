@@ -1,5 +1,54 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Legacy billing consistency diagnostics — source delivered, Muse gate pending
+
+Branch: chatgpt/legacy-billing-diagnostics.
+Preserved transactional billing parent: 4617519c11026b25843ea3bd493c17844b1045aa.
+Engine implementation: 2ecc16e53eeb53c3b6d4e822d70ef5a8a26b369d.
+Engine regression tests: d472a36142fa77284ff55b27134758ce516210f8.
+Paired website implementation: asadchoudharry/zillbillwebsite@ba555451944a1bab670d2c9d29f7f75c99f1114a.
+
+### Implemented
+
+- Read-only GET /api/v1/admin/billing-diagnostics?issue=&limit=&offset= behind the existing master-admin guard; validated filters and pagination, no-store, ten-second query deadline, generic 503 on retrieval error.
+- Review candidates for currently expired subscription records: missing tenant, non-suspended tenant, missing/duplicate exact-period renewal invoice, missing expected-key reminder for an unpaid renewal, inconsistent canonical reminder linkage, paid renewal on an expired subscription, ambiguous multiple subscriptions.
+- Shared pure classification rules for both JSON development store and PostgreSQL. PostgreSQL obtains facts in a single statement snapshot, JSON under its existing store mutex. Filter matches finding records; ordered by period end and subscription ID; no global totals inferred.
+- Verify exact-period invoice/account association and expected canonical reminder key/link. Paid and void renewals do not require payment reminders. Multiple subscriptions are flagged as ambiguous rather than inferring which subscription controls entitlement. Active/manual-suspended accounts are outside scope.
+- Expose only necessary review evidence, never recipient emails, raw reminder keys, foreign invoice IDs, passwords or staff PINs. No mutations, remediation actions, SMTP dispatch, schema changes, new POS, or authentication changes.
+- Master-admin website invoices screen has explicit run/refresh controls, finding filters, paginated evidence and review guidance. No preview success data.
+
+### Changed files
+
+internal/engine/billing_diagnostic_rules.go
+internal/engine/billing_diagnostics.go
+internal/engine/billing_diagnostic_rules_test.go
+internal/engine/billing_diagnostics_test.go
+internal/engine/http.go
+REPORT.md
+
+### Verification
+
+- GitHub implementation and regression commits/branch ref retrieved: PASS.
+- Isolated Go 1.23.2 execution with GO111MODULE=off go test -v -count=1: 2 top-level tests PASS (TestBillingDiagnosticRules with 12 passing subtests; TestBillingDiagnosticFilter), 0 FAIL, 0 SKIP. Exact original committed source blob 47dce2dce12358a4b5ef4ff709782589b013235b and test blob de6fb23c0ac210689299328e1261c4b2771d0cef matched local git hash-object before execution. Classifier gofmt initially reported one file; alignment corrected locally and rerun PASS. Corrected classifier blob 7c6b83e0756d04ad25fcfa5eb8a4cc8511ecd9f4 is included in this report commit; test blob unchanged.
+- TestBillingDiagnosticsJSONReadOnly: authored, NOT RUN against complete engine.
+- TestBillingDiagnosticsPostgres: authored, NOT RUN. Includes real PostgreSQL facts, filter, unchanged snapshot and retrieval-error behavior.
+- Full engine formatting, compile, vet, test, race and authenticated route acceptance: NOT RUN. Local Go 1.23.2 vs repository Go 1.24. No local PostgreSQL binary available; github.com DNS resolution returned no address. Full checkout not attempted.
+- Production deployment or database audit: NOT RUN. No live billing records read or modified.
+
+### Decisions and limitations
+
+The report checks current stored expired subscription periods only, not every historical invoice or arbitrary orphan reminder across the ledger. A missing expected-key reminder is not proof that no email was ever sent; noncanonical extra records outside that key are not comprehensively audited. Unknown/ambiguous records need operator review; the checks do not determine debt, authorize payment or grant tenant access. JSON skips orphan subscription records without a corresponding account, which PostgreSQL foreign keys prevent. Paginated requests are independent snapshots, so changes between pages are possible. The ten-second deadline is an implementation default. Full SQL, HTTP and browser verification remains Muse's gate.
+
+### Next queue
+
+Next independent source slice: master-admin billing-run partial-commit result handling. The transactional engine now returns 503 with committed counts and a failed/unconfirmed work-unit count, but website requestJson throws away the structured counts and AdminOverviewPage displays only an error toast. Preserve typed partial results, show the actual committed counts and unconfirmed status, refresh stats after partial completion and distinguish failed/no-response from confirmed partial completion. No change to commercial policy or billing execution semantics. POS SSO, verified login-email migration and automatic plan activation/proration remain contract-dependent. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Transactional PostgreSQL billing cycle — source delivered, Muse gate pending
 
 Branch: chatgpt/transactional-billing-cycle.
