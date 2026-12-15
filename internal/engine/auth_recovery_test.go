@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -42,8 +43,19 @@ func TestOwnAuthRecoveryPostgres(t *testing.T) {
 func runOwnRecovery(t *testing.T, s *Store) {
 	t.Helper()
 	now := time.Now().UTC()
+	var nowMu sync.RWMutex
+	nowFn := func() time.Time {
+		nowMu.RLock()
+		defer nowMu.RUnlock()
+		return now
+	}
+	advanceNow := func(d time.Duration) {
+		nowMu.Lock()
+		now = now.Add(d)
+		nowMu.Unlock()
+	}
 	mailer := authTestMailer{make(chan string, 8)}
-	cfg := OIDCConfig{AuthMode: "both", AuthMailer: mailer, Now: func() time.Time { return now }, LoginRateLimit: -1, SignupRateLimit: -1}
+	cfg := OIDCConfig{AuthMode: "both", AuthMailer: mailer, Now: nowFn, LoginRateLimit: -1, SignupRateLimit: -1}
 	h := HandlerWithConfig(s, cfg)
 	email := "recovery-" + newID() + "@test.example"
 	defer s.DeleteAuthUser(email)
@@ -92,7 +104,7 @@ func runOwnRecovery(t *testing.T, s *Store) {
 		t.Fatal("reset responses differ")
 	}
 	reset := link()
-	now = now.Add(61 * time.Minute)
+	advanceNow(61 * time.Minute)
 	require(call("POST", "reset/confirm", map[string]string{"token": reset, "password": "NewStr0ngPassword"}, ""), 400)
 	require(call("POST", "reset/request", map[string]string{"email": email}, ""), 200)
 	reset = link()
