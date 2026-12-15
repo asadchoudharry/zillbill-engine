@@ -12,8 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
-	"strings"
 	"time"
 )
 
@@ -41,52 +39,6 @@ type AdminTenantView struct {
 	InvoiceStatus    string     `json:"invoice_status,omitempty"`
 	InvoicePaisa     int64      `json:"invoice_amount_paisa,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
-}
-
-func (s *Store) adminTenantViews() []AdminTenantView {
-	accounts, subs, tenants, invoices := s.AdminList()
-	accByID := map[string]*Account{}
-	for _, a := range accounts {
-		accByID[a.ID] = a
-	}
-	subByAcc := map[string]*Subscription{}
-	for _, v := range subs {
-		if cur, ok := subByAcc[v.AccountID]; !ok || v.CurrentPeriodEnd.After(cur.CurrentPeriodEnd) {
-			subByAcc[v.AccountID] = v
-		}
-	}
-	invByAcc := map[string]*Invoice{}
-	for _, v := range invoices {
-		if cur, ok := invByAcc[v.AccountID]; !ok || v.CreatedAt.After(cur.CreatedAt) {
-			invByAcc[v.AccountID] = v
-		}
-	}
-	out := make([]AdminTenantView, 0, len(tenants))
-	for _, ten := range tenants {
-		acc := accByID[ten.AccountID]
-		view := AdminTenantView{
-			Slug: ten.Slug, Subdomain: ten.Slug + "." + TenantDomain,
-			Branch: ten.Branch, TablesCount: ten.TablesCount,
-			MenuCount: len(ten.MenuItems), MenuItems: ten.MenuItems,
-			StaffPINSet: ten.StaffPINHash != "", TenantStatus: ten.Status,
-		}
-		if acc != nil {
-			view.Restaurant, view.OwnerEmail, view.OwnerName, view.CreatedAt = acc.Restaurant, acc.Email, acc.OwnerName, acc.CreatedAt
-		}
-		if sub := subByAcc[ten.AccountID]; sub != nil {
-			view.PlanID, view.MonthlyPaisa, view.SubStatus = sub.PlanID, sub.MonthlyPaisa, sub.Status
-			view.TrialEndsAt, view.CurrentPeriodEnd = sub.TrialEndsAt, sub.CurrentPeriodEnd
-			if plan, err := PlanByID(sub.PlanID); err == nil {
-				view.PlanName = plan.Name
-			}
-		}
-		if inv := invByAcc[ten.AccountID]; inv != nil {
-			view.LatestInvoiceID, view.InvoiceStatus, view.InvoicePaisa = inv.ID, inv.Status, inv.AmountPaisa
-		}
-		out = append(out, view)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
-	return out
 }
 
 var ErrTenantNotFound = errors.New("tenant not found")
@@ -170,8 +122,15 @@ func registerAdminRoutes(mux *http.ServeMux, s *Store, admin func(http.HandlerFu
 		writeJSON(w, http.StatusOK, stats)
 	}))
 	mux.HandleFunc("GET /api/v1/admin/tenants", admin(func(w http.ResponseWriter, r *http.Request) {
-		views := s.adminTenantViews()
-		writeJSON(w, 200, map[string]any{"tenants": views, "count": len(views)})
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		views, err := s.adminTenantViews(ctx)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Admin tenant list unavailable; retry the refresh"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tenants": views, "count": len(views)})
 	}))
 	tenantAction := func(fn func(w http.ResponseWriter, slug string, r *http.Request) error) http.HandlerFunc {
 		return admin(func(w http.ResponseWriter, r *http.Request) {
@@ -184,13 +143,21 @@ func registerAdminRoutes(mux *http.ServeMux, s *Store, admin func(http.HandlerFu
 				writeJSON(w, code, map[string]string{"error": err.Error()})
 				return
 			}
-			for _, v := range s.adminTenantViews() {
+			w.Header().Set("Cache-Control", "no-store")
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+			views, err := s.adminTenantViews(ctx)
+			if err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Admin tenant detail unavailable; retry the refresh"})
+				return
+			}
+			for _, v := range views {
 				if v.Slug == slug {
-					writeJSON(w, 200, map[string]any{"tenant": v})
+					writeJSON(w, http.StatusOK, map[string]any{"tenant": v})
 					return
 				}
 			}
-			writeJSON(w, 404, map[string]string{"error": "tenant not found"})
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 		})
 	}
 	mux.HandleFunc("GET /api/v1/admin/tenants/{slug}", tenantAction(func(http.ResponseWriter, string, *http.Request) error { return nil }))
@@ -211,33 +178,15 @@ func registerAdminRoutes(mux *http.ServeMux, s *Store, admin func(http.HandlerFu
 		return s.ExtendTrial(slug, in.Days, time.Now().UTC())
 	}))
 	mux.HandleFunc("GET /api/v1/admin/invoices", admin(func(w http.ResponseWriter, r *http.Request) {
-		accounts, _, tenants, invoices := s.AdminList()
-		accByID := map[string]*Account{}
-		for _, a := range accounts {
-			accByID[a.ID] = a
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		out, err := s.adminInvoiceViews(ctx)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Admin invoice list unavailable; retry the refresh"})
+			return
 		}
-		slugByAcc := map[string]string{}
-		for _, t := range tenants {
-			slugByAcc[t.AccountID] = t.Slug
-		}
-		type invoiceView struct {
-			*Invoice
-			Restaurant string `json:"restaurant_name"`
-			Slug       string `json:"slug"`
-			OwnerEmail string `json:"owner_email"`
-			DueDate    string `json:"due_date"`
-		}
-		out := make([]invoiceView, 0, len(invoices))
-		for _, inv := range invoices {
-			v := invoiceView{Invoice: inv, Slug: slugByAcc[inv.AccountID],
-				DueDate: inv.PeriodEnd.UTC().Format("2006-01-02")}
-			if acc := accByID[inv.AccountID]; acc != nil {
-				v.Restaurant, v.OwnerEmail = acc.Restaurant, acc.Email
-			}
-			out = append(out, v)
-		}
-		sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
-		writeJSON(w, 200, map[string]any{"invoices": out, "count": len(out)})
+		writeJSON(w, http.StatusOK, map[string]any{"invoices": out, "count": len(out)})
 	}))
 	mux.HandleFunc("POST /api/v1/admin/demo-requests/{id}/status", admin(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

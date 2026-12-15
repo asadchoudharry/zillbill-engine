@@ -363,60 +363,6 @@ func (s *Store) demoRequestListPG(limit int) []*DemoRequest {
 	return out
 }
 
-func (s *Store) adminListPG() (accounts []*Account, subs []*Subscription, tenants []*Tenant, invoices []*Invoice) {
-	ctx := context.Background()
-	rows, err := s.pg.Query(ctx, `SELECT id,email,owner_name,restaurant_name,slug,password_hash,created_at FROM accounts ORDER BY created_at`)
-	if err == nil {
-		for rows.Next() {
-			a := &Account{}
-			if rows.Scan(&a.ID, &a.Email, &a.OwnerName, &a.Restaurant, &a.Slug, &a.PasswordHash, &a.CreatedAt) == nil {
-				accounts = append(accounts, a)
-			}
-		}
-		rows.Close()
-	}
-	rows, err = s.pg.Query(ctx, `SELECT id,account_id,status,plan_id,sendqon_addon,monthly_paisa,trial_ends_at,current_period_end FROM subscriptions ORDER BY created_at`)
-	if err == nil {
-		for rows.Next() {
-			v := &Subscription{}
-			if rows.Scan(&v.ID, &v.AccountID, &v.Status, &v.PlanID, &v.SendqonAddon, &v.MonthlyPaisa, &v.TrialEndsAt, &v.CurrentPeriodEnd) == nil {
-				subs = append(subs, v)
-			}
-		}
-		rows.Close()
-	}
-	rows, err = s.pg.Query(ctx, `SELECT id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash FROM tenants ORDER BY created_at`)
-	if err == nil {
-		for rows.Next() {
-			v := &Tenant{}
-			var menuJSON []byte
-			if rows.Scan(&v.ID, &v.AccountID, &v.Slug, &v.Status, &v.Branch, &v.TablesCount, &menuJSON, &v.StaffPINHash) == nil {
-				_ = json.Unmarshal(menuJSON, &v.MenuItems)
-				tenants = append(tenants, v)
-			}
-		}
-		rows.Close()
-	}
-	rows, err = s.pg.Query(ctx, `SELECT id,account_id,amount_paisa,status,kind,period_start,period_end,created_at,paid_at FROM invoices ORDER BY created_at`)
-	if err == nil {
-		for rows.Next() {
-			v := &Invoice{}
-			var ps, pe *time.Time
-			if rows.Scan(&v.ID, &v.AccountID, &v.AmountPaisa, &v.Status, &v.Kind, &ps, &pe, &v.CreatedAt, &v.PaidAt) == nil {
-				if ps != nil {
-					v.PeriodStart = *ps
-				}
-				if pe != nil {
-					v.PeriodEnd = *pe
-				}
-				invoices = append(invoices, v)
-			}
-		}
-		rows.Close()
-	}
-	return
-}
-
 func (s *Store) createDemoRequestPG(in *DemoRequest) (*DemoRequest, error) {
 	_, err := s.pg.Exec(context.Background(),
 		`INSERT INTO demo_requests(id,full_name,business_email,phone,restaurant_name,business_type,locations,country,message,status,created_at)
