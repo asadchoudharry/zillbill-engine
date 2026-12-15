@@ -13,9 +13,9 @@ import (
 var errAdminListInvalid = errors.New("invalid admin list record")
 
 type adminListSnapshot struct {
-	accounts    []*Account
-	subs        []*Subscription
-	tenants     []*Tenant
+	accounts     []*Account
+	subs         []*Subscription
+	tenants      []*Tenant
 	invoices     []*Invoice
 	demoRequests int64
 	staffPINSet  map[string]bool

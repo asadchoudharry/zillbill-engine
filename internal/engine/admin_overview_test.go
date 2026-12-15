@@ -79,7 +79,7 @@ func TestAdminOverviewPostgresParity(t *testing.T) {
 	}
 	for _, lead := range []struct {
 		id, name, email, restaurant, status string
-		created time.Time
+		created                             time.Time
 	}{
 		{"lead-1", "Lead One", "lead@example.test", "Lead Cafe", "new", now},
 		{"lead-2", "Lead Two", "lead2@example.test", "Lead Two Cafe", "closed", now.Add(time.Second)},
