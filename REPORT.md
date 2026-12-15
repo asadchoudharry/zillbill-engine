@@ -1656,3 +1656,46 @@ Starting HEAD: `e584416a1808bea0cd6dd52e82c8e56b76ed9678`.
 
 ### Next queue
 Add focused tests for tenant forward-auth and all remaining authorization handlers. Run the exact updated HEAD through the complete Go 1.24/PostgreSQL/race workflow. Follow with multi-cookie logout semantics and cookie invalidation tests.
+
+
+---
+
+## Authorization sweep delivery correction — exact feature HEAD — 2026-12-16
+
+The preceding authorization sweep delivery status is superseded by this correction.
+
+- The onboarding/tenant-forward-auth patch was successfully committed through the Git Data API.
+- Verified branch: `chatgpt/auth-session-durability-20261215`.
+- Verified feature HEAD: `4e6885dc59d54ce7696789bdd61b0ac0156e9af6`.
+- Parent: `e584416a1808bea0cd6dd52e82c8e56b76ed9678`.
+- Base of the session durability lane remains `a5cea7d2762c514a7c11fe38be95b86d563bbbc7`.
+- `internal/engine/onboarding.go` is included in this HEAD; `tenantSurfaceAccess` now calls `sessionFromRequestResult` and returns a storage error to the forward-auth handler, which maps it to 503. The onboarding and dashboard endpoints likewise distinguish store outage from no session; tenant launcher returns 503 on store outage.
+- `REPORT.md` history is intact and this correction is appended. Report length after append: 142780+ characters (exact byte count to be verified after commit).
+
+### Authorization call-site audit disposition
+All production HTTP authorization call sites identified in the repository sweep now use the error-aware lookup path:
+- auth/me and logout;
+- admin middleware;
+- customer account and invoice middleware;
+- auth recovery verification resend;
+- OIDC issuer authorize;
+- own-auth set-password;
+- onboarding and dashboard;
+- tenant forward-auth and tenant launcher.
+
+The compatibility `sessionFromRequest` wrapper remains as a legacy helper definition; production request handlers should not use it. A fresh full-repository source scan and test confirmation are still required before claiming complete audit PASS.
+
+### Verification
+- Prior CI run 49628304800: PASS, but tested earlier implementation SHA `887f97a602ca300ce0e757906151dbb0f4576c65`, not this HEAD.
+- Exact HEAD workflow lookup: no run returned for `4e6885dc59d54ce7696789bdd61b0ac0156e9af6`; therefore exact-HEAD Go 1.24 setup/format/vet/unit/PostgreSQL/race: NOT RUN.
+- HTTP 401/403/503 and cookie invalidation acceptance: NOT RUN.
+- Production acceptance and Muse merge/deployment: NOT RUN.
+
+### Next queue
+Add focused HTTP tests that inject a failing PostgreSQL/session store and prove:
+1. no cookie / revoked cookie remains 401;
+2. a valid non-master session remains 403 on admin-only routes;
+3. a session-store query failure returns 503 on each gated handler, including tenant forward-auth;
+4. tenant forward-auth does not redirect or authorize through a storage outage;
+5. duplicate host-only/domain cookies are resolved safely and logout only clears cookies after revocation is confirmed.
+Then run the exact feature HEAD through Go 1.24 format, vet, full unit/PostgreSQL integration and race gates. Keep Muse gate/merge/deploy separate.
