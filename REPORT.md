@@ -1,3 +1,30 @@
+## Auth recovery token and audit persistence reliability — 2026-12-15
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/auth-recovery-audit-persistence-reliability-20261215-2230.
+Implementation commits:
+- cf8ab7cdb4744c6f6cfba2ac3fd9bb74c10a7f2c — token issuance PostgreSQL errors now map to errAuthStoreUnavailable rather than leaking raw driver errors.
+- b20fc6fb88a73f8f939323e71ea12df0fddd0f7d — added error-returning recordAuthAudit persistence API, preserved compatibility wrapper for existing best-effort telemetry call sites, PostgreSQL audit write errors return typed unavailable, JSON save failures restore the previous in-memory audit snapshot; added JSON persistence rollback regressions.
+Parent of implementation: 0a91617b8ddce8ab46c701dcbfe1302e3f50d261.
+Current branch HEAD at report update: b20fc6fb88a73f8f939323e71ea12df0fddd0f7d.
+
+### Files changed
+- internal/engine/auth_recovery.go
+- internal/engine/auth_recovery_test.go
+- REPORT.md — this section appended; entire previous report history retained.
+
+### Verification
+- Previous auth/session/profile Go 1.24, formatting, vet, unit/PostgreSQL and race gates: PASS on run 49594833710 (source commit 4eb6b07b9b12d834b1da1226991d9568000bbcff).
+- Token issuance error mapping: source patch committed; runtime NOT RUN.
+- Audit persistence error mapping and JSON snapshot rollback: source patch committed; regression tests authored, NOT RUN.
+- New Go 1.24/format/vet/unit/PostgreSQL/race run for this auth recovery/audit branch: NOT RUN at report update.
+- Production acceptance: NOT RUN.
+- Muse merge/deployment: PENDING; not performed.
+
+Next: inspect this branch's Go 1.24 workflow, correct only evidence-backed failures, then inspect the next queue item for auth audit read behavior and all audit call sites. Do not claim the prior successful run validates these new commits.
+
+---
+
 ## Final CI result — run 49594833710 — 2026-12-15
 
 - Run conclusion: SUCCESS.
