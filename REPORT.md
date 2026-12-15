@@ -1,3 +1,39 @@
+## Auth recovery and audit read/persistence hardening — 2026-12-15
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/auth-recovery-audit-read-hardening-20261215-2300-impl.
+Implementation commit: 5aaac81374238e5b25c5f4c2e524505aac03c478.
+Parent: defbc6c2c736368d2076da8985b9596d067472ed.
+Tree: d0a751789f03a044e9602d84bd605fc0d30e77e0.
+
+### Files changed
+- internal/engine/auth_recovery.go — PostgreSQL and JSON auth token issuance persistence failures map to errAuthStoreUnavailable; audit persistence now has a clearly named recordAuthAudit error-returning method and explicit auditAuthBestEffort wrapper for post-transition telemetry; failed best-effort writes emit a sanitized operational log marker, not raw DB details or user data.
+- internal/engine/auth_recovery_test.go — fixed JSON persistence failure fixtures to use a separate blocked path; added JSON audit read sort/limit/no-mutation test; added PostgreSQL token issuance, audit write, audit read missing-table and scan-failure 503 regressions.
+- internal/engine/ownauth.go — all authentication audit call sites now explicitly use auditAuthBestEffort.
+- internal/engine/auth.go — OIDC login/logout audit call sites explicitly use auditAuthBestEffort.
+- .github/workflows/zillbill-engine-regression.yml — push filter broadened from chatgpt/auth-session-* to chatgpt/auth-* so this auth recovery feature lane actually runs CI.
+- REPORT.md — this section appended; all previous report history preserved.
+
+### Audit-write call-site disposition
+- Auth recovery token-email, reset-request, reset-success, verify-success, registration, login, lockout, set-password, OIDC login and logout events are post-transition telemetry. They remain non-blocking to preserve established authentication/reset/logout response contracts and avoid returning an error after credentials/session changes have already committed.
+- Their best-effort behavior is now explicit in the call-site name and logs only a generic storage-unavailable marker; no raw database errors, token, password or email are logged.
+- Callers that need a confirmed audit write can call recordAuthAudit and inspect its typed error.
+- Token issuance is not telemetry: storage failures are returned as errAuthStoreUnavailable. Existing generic reset-request HTTP response remains deliberately indistinguishable for known/unknown accounts.
+
+### CI evidence
+- Previous auth/session/profile baseline run 49594833710: PASS for Go 1.24.13, formatting, vet, unit/PostgreSQL integration and race; that run does not validate this new branch.
+- New workflow run: 49606457363, head 5aaac81374238e5b25c5f4c2e524505aac03c478.
+- At report update: run IN PROGRESS; inspect job steps/logs for final results. No PASS is claimed yet for this branch.
+- Implementation commit and branch: PASS by ref verification.
+- New tests authored/source verified: PASS (not execution).
+- Go 1.24, formatting, vet, unit/PostgreSQL and race on this branch: NOT RUN to completion at report update.
+- Production acceptance: NOT RUN.
+- Muse merge/deployment: PENDING; not performed.
+
+Next: inspect run 49606457363 to completion and correct only evidence-backed failures. Then complete a full audit of auditAuthBestEffort/recordAuthAudit call sites and auth-audit read authorization/error mapping. Muse gates, merges and deploys.
+
+---
+
 ## Auth recovery token and audit persistence reliability — 2026-12-15
 
 Repository: asadchoudharry/zillbill-engine.
