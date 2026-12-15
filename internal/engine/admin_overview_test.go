@@ -95,6 +95,7 @@ func TestAdminOverviewPostgresParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedAdminListJSON(t, jsonStore, f)
+	jsonStore.Accounts[f.account].Email = "overview-cafe@example.test"
 	jsonStore.Accounts[f.account].OwnerName = "Owner"
 	jsonStore.Tenants[f.tenant].TablesCount = 8
 	jsonStore.Tenants[f.tenant].MenuItems = []MenuItem{{Name: "Tea", PricePaisa: 1200}}
