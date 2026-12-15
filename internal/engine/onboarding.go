@@ -272,9 +272,15 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 	// staff cookie so role links open their surface directly.
 	mux.HandleFunc("POST /api/v1/tenant/pin", func(w http.ResponseWriter, r *http.Request) {
 		slug := TenantSlugFromHost(r.Host)
-		ten := s.TenantBySlug(slug)
-		if slug == "" || ten == nil {
-			writeJSON(w, 404, map[string]string{"error": "tenant not found"})
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		ten, err := s.TenantBySlug(ctx, slug)
+		if errors.Is(err, ErrTenantNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
+			return
+		}
+		if err != nil || ten == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant lookup unavailable; retry the request"})
 			return
 		}
 		var in struct {
@@ -302,37 +308,50 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 
 // tenantSurfaceAccess: POS surface sirf tenant owner/master admin ke
 // Zill Bill session ya is tenant ke staff PIN session par khulti hai.
-func tenantSurfaceAccess(s *Store, auth *authService, slug string, r *http.Request) bool {
+// Lookup failures are returned to the gate so storage faults cannot be
+// mistaken for an ordinary unauthenticated request.
+func tenantSurfaceAccess(ctx context.Context, s *Store, auth *authService, slug string, r *http.Request) (bool, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return false, ErrTenantStoreUnavailable
+	}
 	if auth == nil {
-		return false
+		return false, nil
 	}
 	if auth.staffSlug(r) == slug {
-		return true
+		return true, nil
 	}
 	sess := auth.sessionFromRequest(r)
 	if sess == nil {
-		return false
+		return false, nil
 	}
 	if sess.MasterAdmin {
-		return true
+		return true, nil
 	}
-	ten := s.TenantBySlug(slug)
-	if ten == nil {
-		return false
+	ten, err := s.TenantBySlug(ctx, slug)
+	if err != nil {
+		return false, err
 	}
-	ws := s.workspaceByTenant(ten)
-	return ws != nil && ws.Account != nil && strings.EqualFold(ws.Account.Email, sess.Email)
+	ws, err := s.workspaceByTenant(ctx, ten)
+	if err != nil {
+		return false, err
+	}
+	return ws.Account != nil && strings.EqualFold(ws.Account.Email, sess.Email), nil
 }
 
 // serveTenantPage renders the launcher (surface=nil) or one surface entry
-// page. Honest scope: this is the tenant's entry/launcher — the live
-// POS/KDS application wiring lands behind these same links; the page
-// never claims a surface is running when it is only the entry point.
+// page. Tenant and account lookup failures are distinct from a genuinely
+// unknown tenant and fail closed with a generic 503.
 func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, auth *authService, surface *Surface) {
 	slug := TenantSlugFromHost(r.Host)
-	ten := s.TenantBySlug(slug)
-	if slug == "" || ten == nil {
-		writeJSON(w, 404, map[string]string{"error": "tenant not found"})
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	ten, err := s.TenantBySlug(ctx, slug)
+	if errors.Is(err, ErrTenantNotFound) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
+		return
+	}
+	if err != nil || ten == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant lookup unavailable; retry the request"})
 		return
 	}
 	if surface != nil {
@@ -342,8 +361,14 @@ func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, auth *aut
 		http.Redirect(w, r, surface.SystemPath, http.StatusFound)
 		return
 	}
+
+	ws, err := s.workspaceByTenant(ctx, ten)
+	if err != nil || ws == nil || ws.Account == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant workspace unavailable; retry the request"})
+		return
+	}
 	restaurant := slug
-	if ws := s.workspaceByTenant(ten); ws != nil && ws.Account != nil && ws.Account.Restaurant != "" {
+	if ws.Account.Restaurant != "" {
 		restaurant = ws.Account.Restaurant
 	}
 	// Who may open a surface: the tenant owner session (cookie is scoped
@@ -353,7 +378,7 @@ func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, auth *aut
 	who := ""
 	if auth != nil {
 		if sess := auth.sessionFromRequest(r); sess != nil {
-			if ws := s.workspaceByTenant(ten); sess.MasterAdmin || (ws != nil && ws.Account != nil && strings.EqualFold(ws.Account.Email, sess.Email)) {
+			if sess.MasterAdmin || strings.EqualFold(ws.Account.Email, sess.Email) {
 				access = true
 				who = sess.Email
 			}
@@ -368,25 +393,36 @@ func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, auth *aut
 	_, _ = w.Write([]byte(launcherHTML(restaurant, ten, surface, access, who)))
 }
 
-// workspaceByTenant finds the account behind a tenant (for display name).
-func (s *Store) workspaceByTenant(ten *Tenant) *Workspace {
+// workspaceByTenant resolves the account behind a tenant. A missing account
+// is an integrity/storage failure because a tenant must belong to an account.
+func (s *Store) workspaceByTenant(ctx context.Context, ten *Tenant) (*Workspace, error) {
+	if ctx == nil || ctx.Err() != nil || ten == nil || ten.AccountID == "" {
+		return nil, ErrTenantStoreUnavailable
+	}
 	if s.pg != nil {
 		acc := &Account{}
-		err := s.pg.QueryRow(context.Background(),
+		err := s.pg.QueryRow(ctx,
 			`SELECT id,email,COALESCE(owner_name,''),restaurant_name,slug,created_at FROM accounts WHERE id=$1`, ten.AccountID).
 			Scan(&acc.ID, &acc.Email, &acc.OwnerName, &acc.Restaurant, &acc.Slug, &acc.CreatedAt)
-		if err != nil {
-			return nil
+		if err != nil || ctx.Err() != nil {
+			return nil, ErrTenantStoreUnavailable
 		}
-		return &Workspace{Account: acc, Tenant: ten}
+		return &Workspace{Account: acc, Tenant: ten}, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if acc, ok := s.Accounts[ten.AccountID]; ok {
-		cp := *acc
-		return &Workspace{Account: &cp, Tenant: ten}
+	if ctx.Err() != nil {
+		return nil, ErrTenantStoreUnavailable
 	}
-	return nil
+	acc, ok := s.Accounts[ten.AccountID]
+	if !ok || acc == nil {
+		return nil, ErrTenantStoreUnavailable
+	}
+	cp := *acc
+	if ctx.Err() != nil {
+		return nil, ErrTenantStoreUnavailable
+	}
+	return &Workspace{Account: &cp, Tenant: ten}, nil
 }
 
 func launcherHTML(restaurant string, ten *Tenant, surface *Surface, access bool, who string) string {
