@@ -151,41 +151,76 @@ func (a *authService) touchStoredSession(id string, now time.Time) error {
 func (s *Store) readCustomerProfile(ctx context.Context, email, fallbackName string, now time.Time) (CustomerProfile, error) {
 	email = normalizeEmail(email)
 	p := CustomerProfile{Email: email, DisplayName: fallbackName, UpdatedAt: now.UTC()}
+	if ctx == nil || ctx.Err() != nil {
+		return p, errCustomerStoreUnavailable
+	}
 	if s.pg != nil {
-		err := s.pg.QueryRow(ctx, `SELECT COALESCE(NULLIF(p.display_name,''),NULLIF(u.name,''),NULLIF(a.owner_name,''),$2),
+		tx, err := s.pg.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return p, errCustomerStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		account, err := customerAccountByEmailQuery(ctx, tx, email)
+		if err != nil {
+			return p, err
+		}
+		accountID := ""
+		if account != nil {
+			accountID = account.ID
+		}
+		err = tx.QueryRow(ctx, `SELECT COALESCE(NULLIF(p.display_name,''),NULLIF(u.name,''),NULLIF(a.owner_name,''),$2),
 			COALESCE(NULLIF(p.phone,''),u.phone,''),
 			COALESCE(p.updated_at,u.created_at,a.created_at,$3)
 			FROM (SELECT $1::text AS email) e
 			LEFT JOIN customer_profiles p ON p.email=e.email
 			LEFT JOIN auth_users u ON u.email=e.email
-			LEFT JOIN accounts a ON lower(a.email)=e.email`, email, fallbackName, now.UTC()).
+			LEFT JOIN accounts a ON a.id=$4`, email, fallbackName, now.UTC(), accountID).
 			Scan(&p.DisplayName, &p.Phone, &p.UpdatedAt)
-		if err != nil {
-			return p, err
+		if err != nil || ctx.Err() != nil {
+			return p, errCustomerStoreUnavailable
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return p, errCustomerStoreUnavailable
 		}
 		return p, nil
 	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if saved := s.CustomerProfiles[email]; saved != nil {
+	account, err := customerAccountByEmailJSONLocked(s, email)
+	if err != nil {
+		return p, err
+	}
+	if saved, exists := s.CustomerProfiles[email]; exists {
+		if saved == nil {
+			return p, errCustomerStoreUnavailable
+		}
 		p.DisplayName, p.Phone, p.UpdatedAt = saved.DisplayName, saved.Phone, saved.UpdatedAt
 		return p, nil
 	}
+	var matchedUser *AuthUser
 	for _, u := range s.AuthUsers {
-		if u.Email == email {
-			p.DisplayName, p.Phone, p.UpdatedAt = u.Name, u.Phone, u.CreatedAt
-			break
+		if u == nil {
+			return p, errCustomerStoreUnavailable
 		}
+		if u.Email != email {
+			continue
+		}
+		if matchedUser != nil {
+			return p, errCustomerStoreUnavailable
+		}
+		copy := *u
+		matchedUser = &copy
 	}
-	for _, account := range s.Accounts {
-		if strings.EqualFold(account.Email, email) {
-			if account.OwnerName != "" {
-				p.DisplayName = account.OwnerName
-			}
-			if p.UpdatedAt.IsZero() {
-				p.UpdatedAt = account.CreatedAt
-			}
-			break
+	if matchedUser != nil {
+		p.DisplayName, p.Phone, p.UpdatedAt = matchedUser.Name, matchedUser.Phone, matchedUser.CreatedAt
+	}
+	if account != nil {
+		if account.OwnerName != "" {
+			p.DisplayName = account.OwnerName
+		}
+		if p.UpdatedAt.IsZero() {
+			p.UpdatedAt = account.CreatedAt
 		}
 	}
 	return p, nil
@@ -198,11 +233,14 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 		return CustomerProfile{}, err
 	}
 	if s.pg != nil {
-		tx, err := s.pg.Begin(ctx)
+		tx, err := s.pg.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 		if err != nil {
-			return CustomerProfile{}, err
+			return CustomerProfile{}, errCustomerStoreUnavailable
 		}
 		defer tx.Rollback(ctx)
+		if _, err := customerAccountByEmailQuery(ctx, tx, email); err != nil {
+			return CustomerProfile{}, err
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO customer_profiles(email,display_name,phone,updated_at)
 			VALUES($1,$2,$3,$4) ON CONFLICT(email) DO UPDATE SET
 			display_name=EXCLUDED.display_name,phone=EXCLUDED.phone,updated_at=EXCLUDED.updated_at`,
@@ -226,6 +264,29 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, err := customerAccountByEmailJSONLocked(s, email); err != nil {
+		return CustomerProfile{}, err
+	}
+	if old, exists := s.CustomerProfiles[email]; exists && old == nil {
+		return CustomerProfile{}, errCustomerStoreUnavailable
+	}
+	matchedUsers := 0
+	for _, user := range s.AuthUsers {
+		if user == nil {
+			return CustomerProfile{}, errCustomerStoreUnavailable
+		}
+		if user.Email == email {
+			matchedUsers++
+			if matchedUsers > 1 {
+				return CustomerProfile{}, errCustomerStoreUnavailable
+			}
+		}
+	}
+	for _, stored := range s.Sessions {
+		if stored == nil {
+			return CustomerProfile{}, errCustomerStoreUnavailable
+		}
+	}
 	if s.CustomerProfiles == nil {
 		s.CustomerProfiles = map[string]*CustomerProfile{}
 	}

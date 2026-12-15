@@ -33,11 +33,88 @@ type customerInvoices struct {
 }
 
 var (
-	errCustomerNotFound    = errors.New("customer workspace not found")
-	errPlanNotUpgrade      = errors.New("choose a higher published plan")
-	errPlanPending         = errors.New("another plan change is pending; withdraw it before requesting a different plan")
-	errPlanRequestNotFound = errors.New("pending plan request not found")
+	errCustomerNotFound         = errors.New("customer workspace not found")
+	errCustomerStoreUnavailable = errors.New("customer store unavailable")
+	errPlanNotUpgrade           = errors.New("choose a higher published plan")
+	errPlanPending              = errors.New("another plan change is pending; withdraw it before requesting a different plan")
+	errPlanRequestNotFound      = errors.New("pending plan request not found")
 )
+
+type customerAccountQueryer interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+// customerAccountByEmailQuery resolves one account row from a query source.
+// Case-insensitive duplicate legacy emails are an integrity failure, not an
+// arbitrary first-row match. A genuinely absent account is nil,nil.
+func customerAccountByEmailQuery(ctx context.Context, q customerAccountQueryer, email string) (*Account, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	rows, err := q.Query(ctx,
+		`SELECT id,email,COALESCE(owner_name,''),restaurant_name,slug,created_at
+		 FROM accounts WHERE lower(email)=$1 ORDER BY id LIMIT 2`, email)
+	if err != nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if rows.Err() != nil {
+			return nil, errCustomerStoreUnavailable
+		}
+		return nil, nil
+	}
+	account := &Account{}
+	if err := rows.Scan(&account.ID, &account.Email, &account.OwnerName, &account.Restaurant, &account.Slug, &account.CreatedAt); err != nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	if account.ID == "" || normalizeEmail(account.Email) != email || rows.Next() {
+		return nil, errCustomerStoreUnavailable
+	}
+	if rows.Err() != nil || ctx.Err() != nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	return account, nil
+}
+
+// customerAccountByEmailJSONLocked resolves an account while the JSON store
+// mutex is held. Nil records and duplicate normalized emails fail closed.
+func customerAccountByEmailJSONLocked(s *Store, email string) (*Account, error) {
+	var found *Account
+	for _, candidate := range s.Accounts {
+		if candidate == nil {
+			return nil, errCustomerStoreUnavailable
+		}
+		if normalizeEmail(candidate.Email) != email {
+			continue
+		}
+		if found != nil || candidate.ID == "" {
+			return nil, errCustomerStoreUnavailable
+		}
+		copy := *candidate
+		found = &copy
+	}
+	return found, nil
+}
+
+func (s *Store) customerAccountByEmail(ctx context.Context, email string) (*Account, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	email = normalizeEmail(email)
+	if email == "" {
+		return nil, nil
+	}
+	if s.pg != nil {
+		return customerAccountByEmailQuery(ctx, s.pg, email)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	return customerAccountByEmailJSONLocked(s, email)
+}
 
 func customerPage(r *http.Request) (int, int, bool) {
 	limit, offset := 25, 0
@@ -59,57 +136,101 @@ func customerPage(r *http.Request) (int, int, bool) {
 
 func (s *Store) listCustomerInvoices(ctx context.Context, email, status string, limit, offset int) (customerInvoices, error) {
 	out := customerInvoices{Invoices: []Invoice{}}
+	if ctx == nil || ctx.Err() != nil {
+		return out, errCustomerStoreUnavailable
+	}
 	email = normalizeEmail(email)
+	if email == "" {
+		return out, nil
+	}
+
 	if s.pg != nil {
-		rows, err := s.pg.Query(ctx, `SELECT i.id,i.account_id,i.amount_paisa,i.status,i.kind,
-			COALESCE(i.period_start,i.created_at),COALESCE(i.period_end,i.created_at),i.created_at,i.paid_at
-			FROM invoices i JOIN accounts a ON a.id=i.account_id
-			WHERE a.email=$1 AND ($2='' OR i.status=$2)
-			ORDER BY i.created_at DESC,i.id DESC LIMIT $3 OFFSET $4`, email, status, limit+1, offset)
+		tx, err := s.pg.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return out, errCustomerStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		account, err := customerAccountByEmailQuery(ctx, tx, email)
 		if err != nil {
 			return out, err
 		}
-		defer rows.Close()
+		if account == nil {
+			if err := tx.Commit(ctx); err != nil {
+				return out, errCustomerStoreUnavailable
+			}
+			return out, nil
+		}
+		rows, err := tx.Query(ctx, `SELECT id,account_id,amount_paisa,status,kind,
+			COALESCE(period_start,created_at),COALESCE(period_end,created_at),created_at,paid_at
+			FROM invoices WHERE account_id=$1 AND ($2='' OR status=$2)
+			ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $4`, account.ID, status, limit+1, offset)
+		if err != nil {
+			return out, errCustomerStoreUnavailable
+		}
 		for rows.Next() {
 			var inv Invoice
 			if err := rows.Scan(&inv.ID, &inv.AccountID, &inv.AmountPaisa, &inv.Status, &inv.Kind, &inv.PeriodStart, &inv.PeriodEnd, &inv.CreatedAt, &inv.PaidAt); err != nil {
-				return out, err
+				rows.Close()
+				return out, errCustomerStoreUnavailable
+			}
+			if inv.ID == "" || inv.AccountID != account.ID {
+				rows.Close()
+				return out, errCustomerStoreUnavailable
 			}
 			out.Invoices = append(out.Invoices, inv)
 		}
 		if err := rows.Err(); err != nil {
-			return out, err
+			rows.Close()
+			return out, errCustomerStoreUnavailable
 		}
-	} else {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		accountID := ""
-		for _, a := range s.Accounts {
-			if a.Email == email {
-				accountID = a.ID
-				break
-			}
+		rows.Close()
+		if ctx.Err() != nil {
+			return out, errCustomerStoreUnavailable
 		}
-		if accountID == "" {
-			return out, nil
+		if len(out.Invoices) > limit {
+			out.HasMore = true
+			out.Invoices = out.Invoices[:limit]
 		}
-		for _, inv := range s.Invoices {
-			if inv.AccountID == accountID && (status == "" || inv.Status == status) {
-				out.Invoices = append(out.Invoices, *inv)
-			}
+		if err := tx.Commit(ctx); err != nil {
+			return customerInvoices{Invoices: []Invoice{}}, errCustomerStoreUnavailable
 		}
-		sort.Slice(out.Invoices, func(i, j int) bool {
-			if out.Invoices[i].CreatedAt.Equal(out.Invoices[j].CreatedAt) {
-				return out.Invoices[i].ID > out.Invoices[j].ID
-			}
-			return out.Invoices[i].CreatedAt.After(out.Invoices[j].CreatedAt)
-		})
-		if offset >= len(out.Invoices) {
-			out.Invoices = []Invoice{}
-			return out, nil
-		}
-		out.Invoices = out.Invoices[offset:]
+		return out, nil
 	}
+
+	account, err := s.customerAccountByEmail(ctx, email)
+	if err != nil {
+		return out, err
+	}
+	if account == nil {
+		return out, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return out, errCustomerStoreUnavailable
+	}
+	for _, inv := range s.Invoices {
+		if inv == nil {
+			return out, errCustomerStoreUnavailable
+		}
+		if inv.AccountID != account.ID || (status != "" && inv.Status != status) {
+			continue
+		}
+		if inv.ID == "" {
+			return out, errCustomerStoreUnavailable
+		}
+		out.Invoices = append(out.Invoices, *inv)
+	}
+	sort.Slice(out.Invoices, func(i, j int) bool {
+		if out.Invoices[i].CreatedAt.Equal(out.Invoices[j].CreatedAt) {
+			return out.Invoices[i].ID > out.Invoices[j].ID
+		}
+		return out.Invoices[i].CreatedAt.After(out.Invoices[j].CreatedAt)
+	})
+	if offset >= len(out.Invoices) {
+		return out, nil
+	}
+	out.Invoices = out.Invoices[offset:]
 	if len(out.Invoices) > limit {
 		out.HasMore = true
 		out.Invoices = out.Invoices[:limit]

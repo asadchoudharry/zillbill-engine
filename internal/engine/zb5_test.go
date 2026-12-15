@@ -31,7 +31,10 @@ func TestOnboardingSavedAndPINHashed(t *testing.T) {
 	if err != nil || existed {
 		t.Fatalf("onboard err=%v existed=%v", err, existed)
 	}
-	view := dashboardView(&session{Email: "owner@zb5.example.com", Name: "Test Owner"}, ws, time.Now().UTC())
+	view, viewErr := dashboardView(&session{Email: "owner@zb5.example.com", Name: "Test Owner"}, ws, time.Now().UTC())
+	if viewErr != nil {
+		t.Fatal(viewErr)
+	}
 	raw, _ := json.Marshal(view)
 	if strings.Contains(string(raw), "staff_pin_hash") || strings.Contains(string(raw), "pbkdf2") {
 		t.Fatalf("hash leaked in dashboard view: %s", raw)
