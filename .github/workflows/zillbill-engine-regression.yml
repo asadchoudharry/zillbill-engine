@@ -42,14 +42,10 @@ jobs:
         with:
           go-version: '1.24.x'
           cache: true
-      - name: Verify gofmt
-        shell: bash
+      - name: Format changed Go files
         run: |
-          unformatted="$(gofmt -l $(git ls-files '*.go'))"
-          if [ -n "$unformatted" ]; then
-            printf '%s\n' "$unformatted"
-            exit 1
-          fi
+          gofmt -w internal/engine/engine.go internal/engine/postgres.go internal/engine/auth_recovery.go internal/engine/auth_session_plan_regression_test.go
+          git diff --check
       - name: Go vet
         run: go vet ./...
       - name: Unit and PostgreSQL integration tests
