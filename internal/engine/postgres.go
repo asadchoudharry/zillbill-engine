@@ -222,7 +222,8 @@ func (s *Store) signupPG(email, password, restaurant string, plan Plan, sendqon 
 		return nil, nil, nil, nil, err
 	}
 	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE lower(email)=$1)`, normalizeEmail(email)).Scan(&exists); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE lower(email)=$1)
+		OR EXISTS(SELECT 1 FROM auth_users WHERE lower(email)=$1)`, normalizeEmail(email)).Scan(&exists); err != nil {
 		return nil, nil, nil, nil, err
 	}
 	if exists {

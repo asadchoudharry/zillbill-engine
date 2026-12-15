@@ -96,7 +96,10 @@ func (s *Store) issueAuthToken(email, purpose string, now time.Time) (string, er
 
 // Consume and mutate credentials in one transaction; reset invalidates all
 // durable sessions for that email, including Rektrs ID sessions.
-func (s *Store) consumeAuthToken(token, purpose, password string, now time.Time) (string, error) {
+func (s *Store) consumeAuthToken(ctx context.Context, token, purpose, password string, now time.Time) (string, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return "", errAuthStoreUnavailable
+	}
 	if purpose != "reset" && purpose != "verify" {
 		return "", errInvalidAuthToken
 	}
@@ -115,12 +118,11 @@ func (s *Store) consumeAuthToken(token, purpose, password string, now time.Time)
 		}
 	}
 	if s.pg != nil {
-		ctx := context.Background()
 		tx, err := s.pg.Begin(ctx)
 		if err != nil {
-			return "", err
+			return "", errAuthStoreUnavailable
 		}
-		defer tx.Rollback(ctx)
+		defer func() { _ = tx.Rollback(context.Background()) }()
 		var email string
 		err = tx.QueryRow(ctx, `DELETE FROM auth_tokens WHERE token_hash=$1 AND purpose=$2 AND expires_at>$3 RETURNING email`,
 			sessionIDHash(token), purpose, now).Scan(&email)
@@ -128,83 +130,119 @@ func (s *Store) consumeAuthToken(token, purpose, password string, now time.Time)
 			return "", errInvalidAuthToken
 		}
 		if err != nil {
-			return "", err
+			return "", errAuthStoreUnavailable
 		}
 		if purpose == "reset" {
-			if _, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash=$1,failed_attempts=0,locked_until=NULL,email_verified=TRUE WHERE email=$2`, hash, email); err != nil {
-				return "", err
+			tag, err := tx.Exec(ctx, `UPDATE auth_users SET password_hash=$1,failed_attempts=0,locked_until=NULL,email_verified=TRUE WHERE email=$2`, hash, email)
+			if err != nil || tag.RowsAffected() != 1 {
+				return "", errAuthStoreUnavailable
 			}
 			if _, err = tx.Exec(ctx, `DELETE FROM auth_sessions WHERE email=$1`, email); err != nil {
-				return "", err
+				return "", errAuthStoreUnavailable
 			}
 			if _, err = tx.Exec(ctx, `DELETE FROM auth_tokens WHERE email=$1`, email); err != nil {
-				return "", err
+				return "", errAuthStoreUnavailable
 			}
 		} else {
-			if _, err = tx.Exec(ctx, `UPDATE auth_users SET email_verified=TRUE WHERE email=$1`, email); err != nil {
-				return "", err
+			tag, err := tx.Exec(ctx, `UPDATE auth_users SET email_verified=TRUE WHERE email=$1`, email)
+			if err != nil || tag.RowsAffected() != 1 {
+				return "", errAuthStoreUnavailable
 			}
 		}
-		return email, tx.Commit(ctx)
+		if err := tx.Commit(ctx); err != nil {
+			return "", errAuthStoreUnavailable
+		}
+		return email, nil
 	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return "", errAuthStoreUnavailable
+	}
 	var key string
-	var t *AuthToken
-	for k, v := range s.AuthTokens {
-		if v.Hash == sessionIDHash(token) && v.Purpose == purpose && now.Before(v.ExpiresAt) {
-			key, t = k, v
-			break
+	var tokenRecord *AuthToken
+	for k, candidate := range s.AuthTokens {
+		if candidate == nil {
+			return "", errAuthStoreUnavailable
+		}
+		if candidate.Hash == sessionIDHash(token) && candidate.Purpose == purpose && now.Before(candidate.ExpiresAt) {
+			if tokenRecord != nil {
+				return "", errAuthStoreUnavailable
+			}
+			key, tokenRecord = k, candidate
 		}
 	}
-	if t == nil {
+	if tokenRecord == nil {
 		return "", errInvalidAuthToken
 	}
 	var user *AuthUser
-	for _, u := range s.AuthUsers {
-		if u.Email == t.Email {
-			user = u
-			break
+	for _, candidate := range s.AuthUsers {
+		if candidate == nil {
+			return "", errAuthStoreUnavailable
 		}
+		if normalizeEmail(candidate.Email) != normalizeEmail(tokenRecord.Email) {
+			continue
+		}
+		if user != nil {
+			return "", errAuthStoreUnavailable
+		}
+		user = candidate
 	}
 	if user == nil {
 		return "", errInvalidAuthToken
 	}
+	for _, candidate := range s.Sessions {
+		if candidate == nil {
+			return "", errAuthStoreUnavailable
+		}
+	}
 	before := *user
 	removed := map[string]*StoredSession{}
-	removedTokens := map[string]*AuthToken{key: t}
+	removedTokens := map[string]*AuthToken{key: tokenRecord}
+	if purpose == "reset" {
+		for k, candidate := range s.AuthTokens {
+			if candidate == nil {
+				return "", errAuthStoreUnavailable
+			}
+			if normalizeEmail(candidate.Email) == normalizeEmail(tokenRecord.Email) {
+				removedTokens[k] = candidate
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return "", errAuthStoreUnavailable
+	}
 	user.EmailVerified = true
 	delete(s.AuthTokens, key)
 	if purpose == "reset" {
 		user.PasswordHash = hash
 		user.FailedAttempts = 0
 		user.LockedUntil = nil
-		for k, v := range s.Sessions {
-			if v.Email == t.Email {
-				removed[k] = v
+		for k, candidate := range s.Sessions {
+			if normalizeEmail(candidate.Email) == normalizeEmail(tokenRecord.Email) {
+				removed[k] = candidate
 				delete(s.Sessions, k)
 			}
 		}
-		for k, v := range s.AuthTokens {
-			if v.Email == t.Email {
-				removedTokens[k] = v
+		for k, candidate := range s.AuthTokens {
+			if normalizeEmail(candidate.Email) == normalizeEmail(tokenRecord.Email) {
 				delete(s.AuthTokens, k)
 			}
 		}
 	}
 	if err := s.save(); err != nil {
 		*user = before
-		for k, v := range removed {
-			s.Sessions[k] = v
+		for k, candidate := range removed {
+			s.Sessions[k] = candidate
 		}
-		for k, v := range removedTokens {
-			s.AuthTokens[k] = v
+		for k, candidate := range removedTokens {
+			s.AuthTokens[k] = candidate
 		}
-		return "", err
+		return "", errAuthStoreUnavailable
 	}
-	return t.Email, nil
+	return tokenRecord.Email, nil
 }
-
 type authIdentityQueryer interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
@@ -403,7 +441,7 @@ func registerAuthRecoveryRoutes(mux *http.ServeMux, a *authService, ownEnabled f
 			writeJSON(w, 400, map[string]string{"error": "Invalid request"})
 			return
 		}
-		email, err := a.store.consumeAuthToken(in.Token, "reset", in.Password, a.now().UTC())
+		email, err := a.store.consumeAuthToken(r.Context(), in.Token, "reset", in.Password, a.now().UTC())
 		if err != nil {
 			writeAuthTokenError(w, err)
 			return
@@ -420,7 +458,7 @@ func registerAuthRecoveryRoutes(mux *http.ServeMux, a *authService, ownEnabled f
 			writeJSON(w, 400, map[string]string{"error": "Invalid request"})
 			return
 		}
-		email, err := a.store.consumeAuthToken(in.Token, "verify", "", a.now().UTC())
+		email, err := a.store.consumeAuthToken(r.Context(), in.Token, "verify", "", a.now().UTC())
 		if err != nil {
 			writeAuthTokenError(w, err)
 			return

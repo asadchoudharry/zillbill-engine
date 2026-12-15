@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -205,11 +207,24 @@ func runRegisterOnboardingRace(t *testing.T, signupStore, registerStore *Store, 
 	}()
 	close(start)
 	wg.Wait()
-	if signupErr != nil {
-		t.Fatalf("onboarding lost registration race: %v", signupErr)
+
+	signupWon, registerWon := signupErr == nil, registerErr == nil
+	if signupWon == registerWon {
+		t.Fatalf("registration/signup race must have exactly one winner: signupErr=%v registerErr=%v", signupErr, registerErr)
+	}
+	if signupErr != nil && signupErr.Error() != "account already exists" {
+		t.Fatalf("unexpected signup race error: %v", signupErr)
 	}
 	if registerErr != nil && !errors.Is(registerErr, errAuthExists) {
-		t.Fatalf("registration race error=%v, want nil or errAuthExists", registerErr)
+		t.Fatalf("unexpected registration race error: %v", registerErr)
+	}
+
+	wantAccounts, wantSubscriptions, wantTenants, wantAuthUsers := 0, 0, 0, 0
+	if signupWon {
+		wantAccounts, wantSubscriptions, wantTenants = 1, 1, 1
+	}
+	if registerWon {
+		wantAuthUsers = 1
 	}
 	if signupStore.pg != nil {
 		var accounts, subscriptions, tenants, authUsers int
@@ -225,25 +240,19 @@ func runRegisterOnboardingRace(t *testing.T, signupStore, registerStore *Store, 
 		if err := signupStore.pg.QueryRow(ctx, "SELECT count(*) FROM auth_users WHERE lower(email)=$1", email).Scan(&authUsers); err != nil {
 			t.Fatal(err)
 		}
-		wantAuthUsers := 0
-		if registerErr == nil {
-			wantAuthUsers = 1
-		}
-		if accounts != 1 || subscriptions != 1 || tenants != 1 || authUsers != wantAuthUsers {
-			t.Fatalf("race produced accounts=%d subscriptions=%d tenants=%d authUsers=%d, registerErr=%v", accounts, subscriptions, tenants, authUsers, registerErr)
+		if accounts != wantAccounts || subscriptions != wantSubscriptions || tenants != wantTenants || authUsers != wantAuthUsers {
+			t.Fatalf("race produced accounts=%d subscriptions=%d tenants=%d authUsers=%d; want %d/%d/%d/%d",
+				accounts, subscriptions, tenants, authUsers, wantAccounts, wantSubscriptions, wantTenants, wantAuthUsers)
 		}
 		return
 	}
-	wantAuthUsers := 0
-	if registerErr == nil {
-		wantAuthUsers = 1
-	}
-	if len(signupStore.Accounts) != 1 || len(signupStore.Subs) != 1 || len(signupStore.Tenants) != 1 || len(signupStore.AuthUsers) != wantAuthUsers {
-		t.Fatalf("JSON race produced accounts=%d subscriptions=%d tenants=%d authUsers=%d, registerErr=%v",
-			len(signupStore.Accounts), len(signupStore.Subs), len(signupStore.Tenants), len(signupStore.AuthUsers), registerErr)
+	if len(signupStore.Accounts) != wantAccounts || len(signupStore.Subs) != wantSubscriptions ||
+		len(signupStore.Tenants) != wantTenants || len(signupStore.AuthUsers) != wantAuthUsers {
+		t.Fatalf("JSON race produced accounts=%d subscriptions=%d tenants=%d authUsers=%d; want %d/%d/%d/%d",
+			len(signupStore.Accounts), len(signupStore.Subs), len(signupStore.Tenants), len(signupStore.AuthUsers),
+			wantAccounts, wantSubscriptions, wantTenants, wantAuthUsers)
 	}
 }
-
 func runSetPasswordOnboardingRace(t *testing.T, signupStore, passwordStore *Store, suffix string) {
 	t.Helper()
 	ctx := context.Background()
@@ -264,27 +273,43 @@ func runSetPasswordOnboardingRace(t *testing.T, signupStore, passwordStore *Stor
 	}()
 	close(start)
 	wg.Wait()
-	if passwordErr != nil || signupErr != nil {
-		t.Fatalf("password migration/onboarding race failed: passwordErr=%v signupErr=%v", passwordErr, signupErr)
+	if passwordErr != nil {
+		t.Fatalf("password migration must succeed in either serialized order: %v", passwordErr)
+	}
+	if signupErr != nil && signupErr.Error() != "account already exists" {
+		t.Fatalf("unexpected onboarding/password migration race error: %v", signupErr)
+	}
+	wantAccounts, wantSubscriptions, wantTenants := 0, 0, 0
+	if signupErr == nil {
+		wantAccounts, wantSubscriptions, wantTenants = 1, 1, 1
 	}
 	if signupStore.pg != nil {
-		var accounts, authUsers int
+		var accounts, subscriptions, tenants, authUsers int
 		if err := signupStore.pg.QueryRow(ctx, "SELECT count(*) FROM accounts WHERE lower(email)=$1", email).Scan(&accounts); err != nil {
+			t.Fatal(err)
+		}
+		if err := signupStore.pg.QueryRow(ctx, "SELECT count(*) FROM subscriptions s JOIN accounts a ON a.id=s.account_id WHERE lower(a.email)=$1", email).Scan(&subscriptions); err != nil {
+			t.Fatal(err)
+		}
+		if err := signupStore.pg.QueryRow(ctx, "SELECT count(*) FROM tenants t JOIN accounts a ON a.id=t.account_id WHERE lower(a.email)=$1", email).Scan(&tenants); err != nil {
 			t.Fatal(err)
 		}
 		if err := signupStore.pg.QueryRow(ctx, "SELECT count(*) FROM auth_users WHERE lower(email)=$1", email).Scan(&authUsers); err != nil {
 			t.Fatal(err)
 		}
-		if accounts != 1 || authUsers != 1 {
-			t.Fatalf("migration race produced accounts=%d authUsers=%d", accounts, authUsers)
+		if accounts != wantAccounts || subscriptions != wantSubscriptions || tenants != wantTenants || authUsers != 1 {
+			t.Fatalf("migration race produced accounts=%d subscriptions=%d tenants=%d authUsers=%d; want %d/%d/%d/1",
+				accounts, subscriptions, tenants, authUsers, wantAccounts, wantSubscriptions, wantTenants)
 		}
 		return
 	}
-	if len(signupStore.Accounts) != 1 || len(signupStore.AuthUsers) != 1 {
-		t.Fatalf("JSON migration race produced accounts=%d authUsers=%d", len(signupStore.Accounts), len(signupStore.AuthUsers))
+	if len(signupStore.Accounts) != wantAccounts || len(signupStore.Subs) != wantSubscriptions ||
+		len(signupStore.Tenants) != wantTenants || len(signupStore.AuthUsers) != 1 {
+		t.Fatalf("JSON migration race produced accounts=%d subscriptions=%d tenants=%d authUsers=%d; want %d/%d/%d/1",
+			len(signupStore.Accounts), len(signupStore.Subs), len(signupStore.Tenants), len(signupStore.AuthUsers),
+			wantAccounts, wantSubscriptions, wantTenants)
 	}
 }
-
 func TestJSONRegistrationAndPasswordMigrationSerializeWithOnboarding(t *testing.T) {
 	s, err := NewStore("")
 	if err != nil {
@@ -423,4 +448,287 @@ func TestPostgresPlanChangeRejectsAmbiguousSubscriptionAndPendingRows(t *testing
 			t.Fatalf("duplicate pending rows error=%v, want errCustomerStoreUnavailable", err)
 		}
 	})
+}
+
+
+func newPersistedJSONSnapshotStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "zillbill-state.json")
+	s, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	return s, path
+}
+
+func breakJSONSaveWithoutChangingExistingSnapshot(s *Store, path string) {
+	// The persisted snapshot remains a regular file. Its child path cannot be
+	// written, so save fails before it can replace the original snapshot.
+	s.path = filepath.Join(path, "blocked-child")
+}
+
+func TestJSONRegistrationAndProfileFailuresPreservePersistedFileSnapshot(t *testing.T) {
+	t.Run("registration", func(t *testing.T) {
+		s, path := newPersistedJSONSnapshotStore(t)
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		breakJSONSaveWithoutChangingExistingSnapshot(s, path)
+		if _, err := s.RegisterAuthUser(context.Background(), "Owner", "snapshot-register@example.test", "", "Str0ngPass123", time.Now().UTC()); !errors.Is(err, errAuthStoreUnavailable) {
+			t.Fatalf("registration failure=%v, want errAuthStoreUnavailable", err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) || len(s.AuthUsers) != 0 {
+			t.Fatal("registration failure changed persisted snapshot or retained unsaved identity")
+		}
+	})
+
+	t.Run("profile linked records", func(t *testing.T) {
+		s, path := newPersistedJSONSnapshotStore(t)
+		email := "snapshot-profile@example.test"
+		account := &Account{ID: "snapshot-account", Email: email, OwnerName: "Before", Restaurant: "Cafe", Slug: "snapshot-cafe"}
+		user := &AuthUser{ID: "snapshot-auth", Email: email, Name: "Before", Phone: "111", PasswordHash: "test"}
+		profile := &CustomerProfile{Email: email, DisplayName: "Before", Phone: "111"}
+		storedSession := &StoredSession{Email: email, Name: "Before"}
+		s.Accounts[account.ID] = account
+		s.AuthUsers[user.ID] = user
+		s.CustomerProfiles[email] = profile
+		s.Sessions["snapshot-session"] = storedSession
+		if err := s.save(); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		breakJSONSaveWithoutChangingExistingSnapshot(s, path)
+		if _, err := s.updateCustomerProfile(context.Background(), email, "After", "222", time.Now().UTC()); !errors.Is(err, errCustomerStoreUnavailable) {
+			t.Fatalf("profile update failure=%v, want errCustomerStoreUnavailable", err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatal("profile update failure changed persisted JSON snapshot")
+		}
+		if account.OwnerName != "Before" || user.Name != "Before" || user.Phone != "111" ||
+			profile.DisplayName != "Before" || profile.Phone != "111" || storedSession.Name != "Before" {
+			t.Fatal("profile update failure did not restore every linked in-memory record")
+		}
+	})
+}
+
+func TestJSONPasswordResetFailurePreservesPersistedSnapshotAndSessions(t *testing.T) {
+	s, path := newPersistedJSONSnapshotStore(t)
+	now := time.Now().UTC()
+	email := "snapshot-reset@example.test"
+	locked := now.Add(time.Hour)
+	user := &AuthUser{ID: "snapshot-reset-auth", Email: email, Name: "Owner",
+		PasswordHash: regressionLegacyPasswordHash("OldStr0ngPass123"), FailedAttempts: 4, LockedUntil: &locked}
+	s.AuthUsers[user.ID] = user
+	s.Sessions["snapshot-reset-session"] = &StoredSession{Email: email, Name: "Owner"}
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	resetToken, err := s.issueAuthToken(email, "reset", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyToken, err := s.issueAuthToken(email, "verify", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	breakJSONSaveWithoutChangingExistingSnapshot(s, path)
+	if _, err := s.consumeAuthToken(context.Background(), resetToken, "reset", "NewStr0ngPass123", now); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("reset failure=%v, want errAuthStoreUnavailable", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("password reset failure changed persisted JSON snapshot")
+	}
+	if user.PasswordHash != regressionLegacyPasswordHash("OldStr0ngPass123") ||
+		user.FailedAttempts != 4 || user.LockedUntil == nil || !user.LockedUntil.Equal(locked) || user.EmailVerified {
+		t.Fatal("password reset failure did not restore auth-user state")
+	}
+	if s.Sessions["snapshot-reset-session"] == nil || len(s.AuthTokens) != 2 ||
+		s.AuthTokens["reset:"+email] == nil || s.AuthTokens["verify:"+email] == nil {
+		t.Fatal("password reset failure did not restore sessions and all reset/verify tokens")
+	}
+	_ = verifyToken
+}
+
+func TestPostgresAuthSuccessfulLoginCounterResetFailureReturnsUnavailable(t *testing.T) {
+	s, other := billingTestStores(t)
+	ctx := context.Background()
+	f := seedBillingFixture(t, s, "auth-reset-counter-failure", time.Now().UTC())
+	email := f.slug + "@example.test"
+	if _, err := s.pg.Exec(ctx, `INSERT INTO auth_users(id,email,name,phone,password_hash,failed_attempts,locked_until,created_at)
+		VALUES($1,$2,'Owner','111',$3,3,now()-interval '1 minute',now())`,
+		newID(), email, regressionLegacyPasswordHash("CorrectPass123")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pg.Exec(ctx, "CREATE FUNCTION fail_auth_user_success_reset() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced successful login reset failure'; END $$"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pg.Exec(ctx, "CREATE TRIGGER fail_auth_user_success_reset BEFORE UPDATE ON auth_users FOR EACH ROW EXECUTE FUNCTION fail_auth_user_success_reset()"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if _, err := other.AuthenticateOwn(ctx, email, "CorrectPass123", now); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("successful login reset error=%v, want errAuthStoreUnavailable", err)
+	}
+	var attempts int
+	var locked time.Time
+	if err := s.pg.QueryRow(ctx, "SELECT failed_attempts,locked_until FROM auth_users WHERE email=$1", email).Scan(&attempts, &locked); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 3 || !locked.Before(now) {
+		t.Fatalf("failed successful-login reset changed persisted state: attempts=%d locked=%v", attempts, locked)
+	}
+	h := HandlerWithConfig(other, OIDCConfig{AuthMode: "own", LoginRateLimit: -1, SignupRateLimit: -1})
+	rec := ownAuthCall(t, h, http.MethodPost, "/api/v1/auth/login",
+		`{"email":"`+email+`","password":"CorrectPass123"}`, "")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("successful-login storage failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPostgresPasswordResetTransactionRollsBackTokenPasswordAndSessions(t *testing.T) {
+	s, other := billingTestStores(t)
+	ctx := context.Background()
+	f := seedBillingFixture(t, s, "password-reset-rollback", time.Now().UTC())
+	email := f.slug + "@example.test"
+	oldHash := regressionLegacyPasswordHash("OldStr0ngPass123")
+	if _, err := s.pg.Exec(ctx, `INSERT INTO auth_users(id,email,name,phone,password_hash,failed_attempts,locked_until,created_at)
+		VALUES($1,$2,'Owner','111',$3,4,now()+interval '1 hour',now())`, newID(), email, oldHash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pg.Exec(ctx, `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,session_id)
+		VALUES($1,$2,'Owner',false,now()+interval '1 hour',$3)`, newID(), email, newID()); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	token, err := s.issueAuthToken(email, "reset", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pg.Exec(ctx, "CREATE FUNCTION fail_auth_session_reset_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced auth session delete failure'; END $$"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pg.Exec(ctx, "CREATE TRIGGER fail_auth_session_reset_delete BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION fail_auth_session_reset_delete()"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.consumeAuthToken(ctx, token, "reset", "NewStr0ngPass123", now); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("reset transaction failure=%v, want errAuthStoreUnavailable", err)
+	}
+	var passwordHash string
+	var attempts, tokens, sessions int
+	var verified bool
+	if err := s.pg.QueryRow(ctx, "SELECT password_hash,failed_attempts,email_verified FROM auth_users WHERE email=$1", email).Scan(&passwordHash, &attempts, &verified); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_tokens WHERE email=$1 AND purpose='reset'", email).Scan(&tokens); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE email=$1", email).Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if passwordHash != oldHash || attempts != 4 || verified || tokens != 1 || sessions != 1 {
+		t.Fatalf("reset partially committed: hashChanged=%v attempts=%d verified=%v tokens=%d sessions=%d",
+			passwordHash != oldHash, attempts, verified, tokens, sessions)
+	}
+	h := HandlerWithConfig(other, OIDCConfig{AuthMode: "own", LoginRateLimit: -1, SignupRateLimit: -1})
+	rec := ownAuthCall(t, h, http.MethodPost, "/api/v1/auth/reset/confirm",
+		`{"token":"`+token+`","password":"NewStr0ngPass123"}`, "")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("reset route failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+	}
+}
+
+func regressionCustomerRoutes(t *testing.T, s *Store, email string) (http.Handler, string) {
+	t.Helper()
+	auth := newAuthService(OIDCConfig{AuthMode: "both"}, nil)
+	rec := httptest.NewRecorder()
+	if _, err := auth.createSession(rec, email, "Regression Owner", 0); err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookieValue(t, rec)
+	mux := http.NewServeMux()
+	registerCustomerRoutes(mux, s, auth)
+	registerPlanReviewRoutes(mux, s, func(next http.HandlerFunc) http.HandlerFunc { return next })
+	return mux, cookie
+}
+
+func TestJSONPlanChangeListAndResolveStorageFailuresMapTo503(t *testing.T) {
+	s, email, account := newJSONPlanChangeStore(t)
+	pending := &PlanChangeRequest{ID: "pending-storage", AccountID: account.ID, FromPlan: "starter",
+		ToPlan: "growth", Status: "pending", CreatedAt: time.Now().UTC()}
+	s.PlanChanges = map[string]*PlanChangeRequest{pending.ID: pending}
+	h, cookie := regressionCustomerRoutes(t, s, email)
+
+	s.PlanChanges["corrupt"] = nil
+	rec := ownAuthCall(t, h, http.MethodGet, "/api/v1/customer/plan-change", "", cookie)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("corrupt plan list HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+	}
+	delete(s.PlanChanges, "corrupt")
+
+	s.path = filepath.Join(t.TempDir(), "blocked-state")
+	if err := os.Mkdir(s.path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rec = ownAuthCall(t, h, http.MethodPost, "/api/v1/customer/plan-change/"+pending.ID+"/withdraw", "{}", cookie)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("plan resolve persistence failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+	}
+	if s.PlanChanges[pending.ID].Status != "pending" {
+		t.Fatal("failed JSON plan resolve changed pending request in memory")
+	}
+}
+
+func TestPostgresPlanChangeListAndResolveStorageFailuresMapTo503(t *testing.T) {
+	s, other := billingTestStores(t)
+	ctx := context.Background()
+	f := seedBillingFixture(t, s, "plan-route-storage-failure", time.Now().UTC())
+	plan, err := PlanByID("pro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestID := newID()
+	if _, err := s.pg.Exec(ctx, `INSERT INTO customer_plan_changes(id,account_id,from_plan,to_plan,quoted_monthly_paisa,status,created_at)
+		VALUES($1,$2,'growth','pro',$3,'pending',now())`, requestID, f.account, plan.MonthlyPaisa); err != nil {
+		t.Fatal(err)
+	}
+	h, cookie := regressionCustomerRoutes(t, other, f.slug+"@example.test")
+	if _, err := s.pg.Exec(ctx, "ALTER TABLE customer_plan_changes RENAME TO customer_plan_changes_unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		method, path, body, cookie string
+	}{
+		{http.MethodGet, "/api/v1/customer/plan-change", "", cookie},
+		{http.MethodPost, "/api/v1/customer/plan-change/"+requestID+"/withdraw", "{}", cookie},
+		{http.MethodGet, "/api/v1/admin/plan-changes", "", ""},
+		{http.MethodPost, "/api/v1/admin/plan-changes/"+requestID+"/decline", `{"reason":"test failure mapping"}`, ""},
+	} {
+		rec := ownAuthCall(t, h, tc.method, tc.path, tc.body, tc.cookie)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s %s storage failure HTTP=%d body=%s, want 503", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
 }

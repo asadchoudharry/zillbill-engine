@@ -400,7 +400,18 @@ func (s *Store) SignupPlan(email, password, restaurant, planID string, sendqon b
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.Accounts {
-		if a.Email == email {
+		if a == nil {
+			return nil, nil, nil, nil, errors.New("account store unavailable")
+		}
+		if normalizeEmail(a.Email) == normalizeEmail(email) {
+			return nil, nil, nil, nil, errors.New("account already exists")
+		}
+	}
+	for _, u := range s.AuthUsers {
+		if u == nil {
+			return nil, nil, nil, nil, errors.New("authentication store unavailable")
+		}
+		if normalizeEmail(u.Email) == normalizeEmail(email) {
 			return nil, nil, nil, nil, errors.New("account already exists")
 		}
 	}

@@ -1,0 +1,58 @@
+name: Zill Bill Go 1.24 regression gate
+
+on:
+  push:
+    branches:
+      - 'chatgpt/auth-session-plan-regression-followup-*'
+  pull_request:
+    paths:
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/zillbill-engine-regression.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  go-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: zillbill_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d zillbill_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ZILLBILL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/zillbill_test?sslmode=disable
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Go 1.24
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: true
+      - name: Verify gofmt
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l $(git ls-files '*.go'))"
+          if [ -n "$unformatted" ]; then
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+      - name: Go vet
+        run: go vet ./...
+      - name: Unit and PostgreSQL integration tests
+        run: go test -count=1 ./...
+      - name: Race and PostgreSQL integration tests
+        run: go test -race -count=1 ./...
