@@ -1,3 +1,44 @@
+## Auth audit read-path and call-site audit — 2026-12-15
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/auth-audit-read-coverage-20261215-2345.
+Implementation commit: 2d6e1e883b4634d750c70544ec0d8b8af9f69b13.
+Parent: e67868b0e6734cb017edf82cea5d8d09c1149164.
+Tree: c30ccd8368117aad9a303add590441016fd9c667.
+
+### Files changed
+- internal/engine/auth_recovery.go
+- internal/engine/auth_recovery_test.go
+- REPORT.md — appended while preserving the complete prior report.
+
+### Audit findings and corrections
+- Full repository Go call-site audit covered auth_recovery.go, ownauth.go, auth.go, customer.go and session_management.go, plus route wiring in http.go. No legacy auditAuth call sites remain on the corrected base; all 24 runtime audit events use the explicitly named auditAuthBestEffort helper. recordAuthAudit remains available for operations that require confirmed persistence.
+- Best-effort events are strictly post-transition telemetry (registration/login/logout/password/profile/session/plan changes and reset/verification outcomes). They do not change established success/error contracts after the credential/session operation already committed. Failures emit a sanitized generic log marker without email, token, password or raw database error.
+- Token issuance is required state, not telemetry. PostgreSQL and JSON persistence failures map to errAuthStoreUnavailable; JSON rollback restores previous token.
+- Auth audit endpoint is wired through the shared admin middleware. That middleware permits only a valid master-admin session, verified master-admin bearer token, or explicit development-only header mode; unauthenticated/non-master requests are denied.
+- PostgreSQL audit reads already returned generic 503 on query, scan and rows.Err failures and selected newest 100 ordered by created_at DESC,id DESC. Added a 5-second query context.
+- JSON audit reads now use deterministic created_at DESC then ID DESC ordering and cap to 100. Added no-store response headers for both backends.
+- Added tests for missing/non-master admin authorization, JSON ordering/tie-break/100 cap/no mutation, PostgreSQL ordering/tie-break/100 cap and no-store header.
+- Audit writes now use a bounded 3-second DB context.
+
+### Fresh Go 1.24 CI
+- Run 49611826951 for source commit 2d6e1e883b4634d750c70544ec0d8b8af9f69b13: IN PROGRESS at report update.
+- Go 1.24 setup, formatter, vet, unit/PostgreSQL integration and race: NOT RUN to completion at report update. Do not infer PASS from source inspection.
+- Prior run 49607509602: Go 1.24, formatting, vet PASS; unit/PostgreSQL FAIL on nil AuthTokens test fixture. That fixture has since been corrected in the previous branch, but this fresh branch is the current validation target.
+- Prior run 49606457363: Go 1.24/format PASS; vet FAIL on unconverted call sites, then corrected on later branch.
+
+### Honest verification
+- Implementation commit and branch: PASS by GitHub ref verification.
+- Audit call-site source inspection: PASS.
+- New regression test source: PASS (execution pending).
+- Fresh Go 1.24/format/vet/unit/PostgreSQL/race: NOT RUN to completion.
+- Production acceptance: NOT RUN.
+- Muse gate/merge/deployment: PENDING; not performed.
+
+Next: inspect run 49611826951 to completion, fix only evidence-backed failures, and then advance to the next unblocked auth reliability item after audit read/write behavior is green.
+
+---
+
 ## Auth recovery/audit CI failure correction — 2026-12-15
 
 ### Run 49606457363
