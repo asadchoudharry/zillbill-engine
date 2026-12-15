@@ -748,6 +748,51 @@ func (a *authService) loadStoredSessionResult(id string) (*session, error) {
 	}, nil
 }
 
+
+// deleteStoredSessions revokes a set of browser cookie IDs as one durable
+// operation. PostgreSQL uses one transaction; JSON performs one save and
+// restores the complete prior map if persistence fails.
+func (s *Store) deleteStoredSessions(ids []string) error {
+	if s == nil || (s.pg == nil && s.path == "") {
+		return errAuthStoreUnavailable
+	}
+	keys := make([]string, 0, len(ids))
+	seen := map[string]struct{}{}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" { continue }
+		key := sessionIDHash(id)
+		if _, ok := seen[key]; ok { continue }
+		seen[key] = struct{}{}
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 { return nil }
+	if s.pg != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		tx, err := s.pg.Begin(ctx)
+		if err != nil { return errAuthStoreUnavailable }
+		defer func(){ _ = tx.Rollback(context.Background()) }()
+		for _, key := range keys {
+			if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash=$1`, key); err != nil {
+				return errAuthStoreUnavailable
+			}
+		}
+		if err := tx.Commit(ctx); err != nil { return errAuthStoreUnavailable }
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous := make(map[string]*StoredSession, len(keys))
+	for _, key := range keys {
+		if value, ok := s.Sessions[key]; ok { previous[key] = value; delete(s.Sessions, key) }
+	}
+	if err := s.save(); err != nil {
+		for key, value := range previous { s.Sessions[key] = value }
+		return errAuthStoreUnavailable
+	}
+	return nil
+}
+
 func (a *authService) deleteStoredSession(id string) error {
 	if a.store == nil || strings.TrimSpace(id) == "" {
 		return errAuthStoreUnavailable

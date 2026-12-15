@@ -866,3 +866,47 @@ func TestLogoutClearsHostOnlyAndDomainCookiesAfterRevocation(t *testing.T) {
  for _,c:=range cookies {if c.Name==sessionCookieName && c.MaxAge<0 {clears++}}
  if clears!=2 {t.Fatalf("logout emitted %d session-cookie invalidations, want host-only and domain",clears)}
 }
+
+
+func TestLogoutMultiCookieRevocationRollsBackAsOneOperation(t *testing.T) {
+ s,err:=NewStore("");if err!=nil{t.Fatal(err)}
+ s.path=filepath.Join(t.TempDir(),"missing-parent","sessions.json")
+ auth:=newAuthService(OIDCConfig{},nil);auth.store=s
+ now:=time.Now().Add(time.Hour)
+ for _,id:=range []string{"host-cookie","domain-cookie"} {
+  if err:=auth.persistSession(id,&session{Email:"owner@example.test",ExpiresAt:now});err==nil {t.Fatal("expected persistence failure with missing parent")}
+ }
+ // Use a valid store first, then make the destination unwritable by moving
+ // its parent out of the way; the revoke save must fail without partial map loss.
+ good,err:=NewStore("");if err!=nil{t.Fatal(err)}
+ dir:=t.TempDir();good.path=filepath.Join(dir,"sessions.json")
+ auth.store=good
+ for _,id:=range []string{"host-cookie","domain-cookie"} {
+  if err:=auth.persistSession(id,&session{Email:"owner@example.test",ExpiresAt:now});err!=nil{t.Fatal(err)}
+ }
+ if err:=os.Remove(good.path);err!=nil{t.Fatal(err)}
+ if err:=os.Mkdir(good.path,0700);err!=nil{t.Fatal(err)}
+ req:=httptest.NewRequest(http.MethodPost,"/api/v1/auth/logout",nil)
+ req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:"host-cookie"})
+ req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:"domain-cookie"})
+ rec:=httptest.NewRecorder();auth.handleLogout(rec,req)
+ if rec.Code!=http.StatusServiceUnavailable {t.Fatalf("logout failure status=%d want 503",rec.Code)}
+ if len(good.Sessions)!=2 {t.Fatalf("failed atomic logout left %d sessions, want 2",len(good.Sessions))}
+ if len(rec.Result().Cookies())!=0 {t.Fatal("failed logout emitted cookie invalidation headers")}
+}
+
+func TestCurrentIndividualSessionRevocationClearsBothCookieScopes(t *testing.T) {
+ s,err:=NewStore("");if err!=nil{t.Fatal(err)}
+ auth:=newAuthService(OIDCConfig{},nil);auth.store=s
+ h:=handlerWithAuth(s,OIDCConfig{},auth)
+ id:="current-session-cookie"
+ sess:=&session{Email:"owner@example.test",SessionID:"public-current",ExpiresAt:time.Now().Add(time.Hour)}
+ if err:=auth.persistSession(id,sess);err!=nil{t.Fatal(err)}
+ req:=httptest.NewRequest(http.MethodDelete,"/api/v1/customer/sessions/public-current",nil)
+ req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:id})
+ rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+ if rec.Code!=http.StatusOK {t.Fatalf("current revoke=%d %s",rec.Code,rec.Body)}
+ if len(s.Sessions)!=0 {t.Fatalf("current session remains persisted")}
+ clears:=0;for _,cookie:=range rec.Result().Cookies(){if cookie.Name==sessionCookieName&&cookie.MaxAge<0{clears++}}
+ if clears!=2 {t.Fatalf("current revoke emitted %d invalidation cookies, want 2",clears)}
+}

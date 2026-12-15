@@ -1783,3 +1783,30 @@ Run 49639624027 tested HEAD dc7c5b6ac3f06f2e8b8c3eba757fef40c3de026b and failed 
 - The previous exact-HEAD run 49637265030 completed SUCCESS on 7c25877aed33895e56b906bbe37b1fbdf9c63b73. This confirms Go 1.24 format, vet, unit/PostgreSQL integration and race/PostgreSQL integration for that SHA only.
 - Run 49639624027 failed at vet on dc7c5b6ac3f06f2e8b8c3eba757fef40c3de026b because pgxpool was not imported. The import was added in the descendant commits; the failure remains a historical FAIL, not a green result.
 - New status/cookie tests are committed but still NOT RUN.
+
+
+---
+
+## Logout atomicity and current-session revocation acceptance — 2026-12-16
+
+Starting HEAD: `baf08f114f4dd2d9cfcc87866187396dc9279e38`.
+
+### Implementation
+- `internal/engine/ownauth.go`: added `Store.deleteStoredSessions`. PostgreSQL deletes the deduplicated cookie hashes in a single transaction; JSON removes all keys in memory, performs one durable save and restores every removed entry if save fails.
+- `internal/engine/auth.go`: logout now gathers all same-name cookie values and calls the atomic multi-delete operation. It emits host-only/domain cookie invalidation headers only after successful durable revocation. On failure it returns 503 and emits no clear-cookie headers; JSON rollback restores all records.
+- `internal/engine/auth_session_plan_regression_test.go`: added a multi-cookie failure rollback test and a current-session individual revoke test asserting both cookie scopes are invalidated.
+
+### Explicit partial-failure policy
+Logout is all-or-nothing at the storage layer: PostgreSQL transaction commit is atomic; JSON persistence is one snapshot save with in-memory rollback. If the store cannot persist, response is 503, cookies are not cleared and no successful logout is claimed. Cookie clearing is sent only after all presented session identifiers are revoked.
+
+### Verification
+- Exact HEAD `baf08f114f4dd2d9cfcc87866187396dc9279e38` workflow: previous CI status must be checked separately; no PASS claimed for these new changes.
+- New tests: source authored; execution NOT RUN.
+- Go format/vet/unit/PostgreSQL/race on this change: NOT RUN.
+- HTTP 401/403/503 matrix: partial source coverage exists (missing cookie 401, non-master admin 403, auth/me store failure 503, tenant gate/launcher store failure 503); broad route-by-route outage matrix remains NOT RUN.
+- Duplicate-cookie logout success and atomic failure tests: NOT RUN.
+- Current individual-session revoke cookie invalidation test: NOT RUN.
+- Muse gate/merge/deploy: NOT RUN.
+
+### Next queue
+Run Go 1.24 formatting, vet, unit/PostgreSQL and race gates on the exact new HEAD. Correct any failures. Then expand 503 injection across customer invoice/profile/session routes, verification resend, OIDC issuer authorize, onboarding and dashboard. Keep HTTP and cookie tests distinct from source-only assertions.
