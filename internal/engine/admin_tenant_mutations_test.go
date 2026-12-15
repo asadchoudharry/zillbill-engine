@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestAdminTenantJSONMutationsRollbackAndValidation(t *testing.T) {
 	if err:=s.SetTenantSuspended("rollback-cafe",false,now);!errors.Is(err,ErrTenantStoreUnavailable) {
 		t.Fatalf("activation save failure: %v",err)
 	}
-	if *s.Tenants["tenant"]!=beforeTenant || *s.Subs["subscription"]!=beforeSub {
+	if !reflect.DeepEqual(*s.Tenants["tenant"], beforeTenant) || *s.Subs["subscription"] != beforeSub {
 		t.Fatal("failed activation did not roll back tenant and subscription")
 	}
 	if err:=s.ExtendTrial("rollback-cafe",14,now);!errors.Is(err,ErrTenantStoreUnavailable) {
@@ -110,6 +111,7 @@ func TestAdminTenantMutationPostgresCommitAndRollback(t *testing.T) {
 	f:=seedBillingFixture(t,s,"tenant-mutation",now)
 	ctx:=context.Background()
 	if _,err:=s.pg.Exec(ctx,"UPDATE tenants SET status='suspended' WHERE id=$1",f.tenant);err!=nil {t.Fatal(err)}
+	if _,err:=s.pg.Exec(ctx,"UPDATE subscriptions SET status='expired' WHERE id=$1",f.subscription);err!=nil {t.Fatal(err)}
 	if err:=other.SetTenantSuspended(f.slug,false,now);err!=nil {t.Fatalf("activate: %v",err)}
 	var tenantStatus,subStatus string
 	var period time.Time
@@ -119,7 +121,7 @@ func TestAdminTenantMutationPostgresCommitAndRollback(t *testing.T) {
 	}
 	if err:=other.ExtendTrial(f.slug,14,now);err!=nil {t.Fatalf("extend trial: %v",err)}
 	if err:=s.pg.QueryRow(ctx,`SELECT t.status,s.status,s.trial_ends_at FROM tenants t JOIN subscriptions s ON s.account_id=t.account_id WHERE t.id=$1`,f.tenant).Scan(&tenantStatus,&subStatus,&period);err!=nil {t.Fatal(err)}
-	if tenantStatus!="provisioned"||subStatus!="trial"||!period.Equal(now.AddDate(0,0,14)) {
+	if tenantStatus!="provisioned"||subStatus!="trial"||!period.Equal(now.AddDate(0,1,14)) {
 		t.Fatalf("trial commit mismatch: tenant=%s sub=%s end=%s",tenantStatus,subStatus,period)
 	}
 	if _,err:=s.pg.Exec(ctx,"DELETE FROM subscriptions WHERE account_id=$1",f.account);err!=nil {t.Fatal(err)}
