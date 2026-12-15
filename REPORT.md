@@ -1,3 +1,16 @@
+## Follow-up CI run after evidence-backed vet correction — 2026-12-15 20:20 PKT
+
+- Corrected run 49569770072's exact `undefined: errors` vet diagnostic by adding the missing standard-library import in `internal/engine/postgres_test.go`.
+- Added the corrected test file to the targeted formatter command.
+- Expanded the workflow push branch filter from the single regression-followup prefix to `chatgpt/auth-session-*`, so the separate fix branch also receives the same Go 1.24/PostgreSQL gate.
+- Fix branch: chatgpt/auth-session-ci-vet-fix-20261215-2015.
+- Latest source/report HEAD before this report append: df13b7ba9d461b9f14835071ded05df1183be9f5.
+- The workflow was observed as run 49574355999, status IN_PROGRESS at the time of this update. No vet/unit/race outcome is claimed yet.
+- Original run 49569770072: formatter PASS; vet FAIL; unit/PostgreSQL and race tests SKIPPED.
+- Go 1.24 vet after fix, unit/PostgreSQL tests, race tests: NOT RUN to completion at this point.
+- The earlier Go 1.23.2 local toolchain limitation remains; compatible execution is delegated to the observed GitHub Actions Go 1.24 runner.
+- Muse review/merge/deployment remains pending and has not been performed.
+
 ## CI log inspection and evidence-backed vet fix — 2026-12-15
 
 ### Inspected run 49569770072
