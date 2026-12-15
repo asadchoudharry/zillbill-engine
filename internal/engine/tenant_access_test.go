@@ -113,4 +113,10 @@ func TestTenantAccessPostgresParityAndFailures(t *testing.T) {
 	if accessRec.Code != http.StatusServiceUnavailable || strings.Contains(accessRec.Body.String(), `"allowed"`) {
 		t.Fatalf("PostgreSQL public access failure: %d %s", accessRec.Code, accessRec.Body.String())
 	}
+	if _, err := s.pg.Exec(ctx, "ALTER TABLE accounts RENAME TO accounts_unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.workspaceByTenant(ctx, ten); !errors.Is(err, ErrTenantStoreUnavailable) {
+		t.Fatalf("PostgreSQL workspace query failure: %v", err)
+	}
 }
