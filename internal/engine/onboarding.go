@@ -412,7 +412,7 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 			return
 		}
-		if err != nil {
+		if err != nil || ten == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant lookup unavailable; retry the request"})
 			return
 		}
@@ -441,7 +441,10 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 
 // tenantSurfaceAccess: POS surface sirf tenant owner/master admin ke
 // Zill Bill session ya is tenant ke staff PIN session par khulti hai.
-func tenantSurfaceAccess(s *Store, auth *authService, slug string, r *http.Request) (bool, error) {
+func tenantSurfaceAccess(ctx context.Context, s *Store, auth *authService, slug string, r *http.Request) (bool, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return false, ErrTenantStoreUnavailable
+	}
 	if auth == nil {
 		return false, nil
 	}
@@ -455,8 +458,6 @@ func tenantSurfaceAccess(s *Store, auth *authService, slug string, r *http.Reque
 	if sess.MasterAdmin {
 		return true, nil
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
 	ten, err := s.TenantBySlug(ctx, slug)
 	if err != nil {
 		return false, err
@@ -481,7 +482,7 @@ func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, auth *aut
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 		return
 	}
-	if err != nil {
+	if err != nil || ten == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant lookup unavailable; retry the request"})
 		return
 	}
@@ -490,7 +491,7 @@ func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, auth *aut
 		return
 	}
 	ws, err := s.workspaceByTenant(ctx, ten)
-	if err != nil {
+	if err != nil || ws == nil || ws.Account == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant workspace unavailable; retry the request"})
 		return
 	}
@@ -519,32 +520,32 @@ func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, auth *aut
 
 // workspaceByTenant finds the account behind a tenant (for display name).
 func (s *Store) workspaceByTenant(ctx context.Context, ten *Tenant) (*Workspace, error) {
-	if ten == nil {
-		return nil, ErrTenantNotFound
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctx == nil || ctx.Err() != nil || ten == nil || ten.AccountID == "" {
+		return nil, ErrTenantStoreUnavailable
 	}
 	if s.pg != nil {
 		acc := &Account{}
 		err := s.pg.QueryRow(ctx,
 			`SELECT id,email,COALESCE(owner_name,''),restaurant_name,slug,created_at FROM accounts WHERE id=$1`, ten.AccountID).
 			Scan(&acc.ID, &acc.Email, &acc.OwnerName, &acc.Restaurant, &acc.Slug, &acc.CreatedAt)
-		if err != nil {
+		if err != nil || ctx.Err() != nil {
 			return nil, ErrTenantStoreUnavailable
 		}
 		return &Workspace{Account: acc, Tenant: ten}, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if ctx.Err() != nil {
+		return nil, ErrTenantStoreUnavailable
 	}
 	acc, ok := s.Accounts[ten.AccountID]
 	if !ok || acc == nil {
 		return nil, ErrTenantStoreUnavailable
 	}
 	copy := *acc
+	if ctx.Err() != nil {
+		return nil, ErrTenantStoreUnavailable
+	}
 	return &Workspace{Account: &copy, Tenant: ten}, nil
 }
 

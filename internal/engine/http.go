@@ -362,7 +362,7 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 			writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})
 			return
 		}
-		surfaceAllowed, surfaceErr := tenantSurfaceAccess(s, auth, slug, r)
+		surfaceAllowed, surfaceErr := tenantSurfaceAccess(ctx, s, auth, slug, r)
 		if surfaceErr != nil {
 			if errors.Is(surfaceErr, ErrTenantNotFound) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "tenant access not allowed"})
