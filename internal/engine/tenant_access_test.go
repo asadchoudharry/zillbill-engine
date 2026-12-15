@@ -39,6 +39,10 @@ func TestTenantAccessJSONDeterministicAndErrorAware(t *testing.T) {
 	if _, _, _, err := s.TenantAccess(context.Background(), "access-cafe", now); !errors.Is(err, ErrTenantStoreUnavailable) {
 		t.Fatalf("invalid JSON store: %v", err)
 	}
+	rec := adminReq(Handler(s), "GET", "/api/v1/tenant/access-cafe/access", "", "")
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), `"allowed"`) {
+		t.Fatalf("public access route returned partial data: %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 func TestWorkspaceByTenantJSONRequiresAccount(t *testing.T) {
@@ -104,5 +108,9 @@ func TestTenantAccessPostgresParityAndFailures(t *testing.T) {
 	Handler(reader).ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("PostgreSQL gate failure: %d %s", rec.Code, rec.Body.String())
+	}
+	accessRec := adminReq(Handler(reader), "GET", "/api/v1/tenant/"+f.slug+"/access", "", "")
+	if accessRec.Code != http.StatusServiceUnavailable || strings.Contains(accessRec.Body.String(), `"allowed"`) {
+		t.Fatalf("PostgreSQL public access failure: %d %s", accessRec.Code, accessRec.Body.String())
 	}
 }
