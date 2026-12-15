@@ -1,6 +1,10 @@
 name: Zill Bill real-browser auth cookie acceptance
 
 on:
+  push:
+    paths:
+      - '.github/workflows/zillbill-browser-auth.yml'
+      - 'browser-tests/**'
   workflow_dispatch:
 
 permissions:
@@ -8,7 +12,6 @@ permissions:
 
 jobs:
   chromium-session-cookie:
-    if: ${{ secrets.ZILLBILL_E2E_BASE_URL != '' && secrets.ZILLBILL_E2E_EMAIL != '' && secrets.ZILLBILL_E2E_PASSWORD != '' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -22,6 +25,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Require disposable test environment
+        run: |
+          test -n "$ZILLBILL_E2E_BASE_URL"
+          test -n "$ZILLBILL_E2E_EMAIL"
+          test -n "$ZILLBILL_E2E_PASSWORD"
       - run: npm install
       - run: npx playwright install --with-deps chromium
       - run: npm test

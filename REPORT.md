@@ -1935,3 +1935,9 @@ Run the new Go suite on exact updated HEAD and fix any compile/runtime failures.
 - The Go regression workflow run `49652392271` is running against exact HEAD `8e12daba52cdc64f0a47859cdbe755753106b5a8`; latest status to be polled.
 - Static review of new OIDC outage test identified missing `encoding/base64` and `net/url` imports in the Go test file. These are added in this follow-up commit before treating that test as executable.
 - Browser tests remain NOT RUN; no disposable environment credentials or workflow_dispatch were supplied. Do not treat zero-job browser workflow as a test pass.
+
+
+### Corrective CI follow-up — imports and browser workflow trigger — 2026-12-16
+- Run `49652392271` on HEAD `8e12daba52cdc64f0a47859cdbe755753106b5a8` failed at vet: missing `encoding/base64` import in the newly added OIDC authorization test. The import (and `net/url`) was added in commit `e6a8912ffdfb450885ce2ccdc769d6ad43b2473c`. That earlier failure is historical and does not include the import fix.
+- Browser workflow run `49652389013` had zero jobs and failed because the workflow only supported `workflow_dispatch` but was triggered by a push. Additionally, job-level `if` referenced the `secrets` context, which is not supported there. Workflow is corrected to accept a push path trigger for validation, and the browser job now performs explicit environment-secret preflight at runtime. A manual dispatch without disposable environment secrets will fail preflight, not silently skip or report PASS.
+- Real browser test execution remains NOT RUN; no disposable base URL/test credentials have been supplied and no workflow_dispatch was initiated.
