@@ -1772,3 +1772,14 @@ The new HTTP acceptance test references `pgxpool.New`; its missing import was de
 
 ### Follow-up CI import fix — 2026-12-16
 Run 49639624027 tested HEAD dc7c5b6ac3f06f2e8b8c3eba757fef40c3de026b and failed at vet: `internal/engine/auth_session_plan_regression_test.go:855:15: undefined: pgxpool`. The newly added acceptance test used pgxpool without importing it. The test import is corrected in the next commit. Go 1.24 setup and formatting/diff-check: PASS; vet: FAIL; unit/PostgreSQL and race stages: SKIPPED. The subsequent commit 026e7c03774ece1e8f978d72d911964ea0af86ce adds the import, but its workflow result is pending; do not mark vet/tests PASS until observed.
+
+
+### Latest feature branch state — 2026-12-16
+- Current verified branch HEAD: `4a1cde5523c7b9d65f372b8f217f88d482dcd334`.
+- Parent: `026e7c03774ece1e8f978d72d911964ea0af86ce`.
+- Latest test source now imports `github.com/jackc/pgx/v5/pgxpool`; remote file read confirms the import.
+- No push-triggered workflow was returned for HEAD 4a1cde5523c7b9d65f372b8f217f88d482dcd334 at the time of this report refresh.
+- Exact HEAD Go 1.24 format, vet, unit, PostgreSQL integration and race: NOT RUN / no workflow result yet.
+- The previous exact-HEAD run 49637265030 completed SUCCESS on 7c25877aed33895e56b906bbe37b1fbdf9c63b73. This confirms Go 1.24 format, vet, unit/PostgreSQL integration and race/PostgreSQL integration for that SHA only.
+- Run 49639624027 failed at vet on dc7c5b6ac3f06f2e8b8c3eba757fef40c3de026b because pgxpool was not imported. The import was added in the descendant commits; the failure remains a historical FAIL, not a green result.
+- New status/cookie tests are committed but still NOT RUN.
