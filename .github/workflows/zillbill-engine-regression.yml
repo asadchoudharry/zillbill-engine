@@ -44,7 +44,7 @@ jobs:
           cache: true
       - name: Format changed Go files
         run: |
-          gofmt -w internal/engine/engine.go internal/engine/postgres.go internal/engine/auth_recovery.go internal/engine/auth_session_plan_regression_test.go internal/engine/postgres_test.go internal/engine/admin_demo_status_test.go
+          gofmt -w internal/engine/engine.go internal/engine/postgres.go internal/engine/auth_recovery.go internal/engine/auth_session_plan_regression_test.go internal/engine/postgres_test.go internal/engine/admin_demo_status_test.go internal/engine/customer_workspace_consistency_test.go
           git diff --check
       - name: Go vet
         run: go vet ./...
