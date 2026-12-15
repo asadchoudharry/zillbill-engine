@@ -263,15 +263,22 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		writeJSON(w, 200, map[string]any{"invoice": inv})
 	}))
 	// Tenant resolution for <slug>.zillbill.com (ZB-4). Public and
-	// minimal: slug/status/branch only. Unknown or reserved slug: 404.
+	// minimal: slug/status/branch only. Unknown or reserved slug: 404;
+	// storage failures are reported separately so they are never false 404s.
 	mux.HandleFunc("GET /api/v1/tenant/resolve", func(w http.ResponseWriter, r *http.Request) {
 		slug := r.URL.Query().Get("slug")
 		if slug == "" {
 			slug = TenantSlugFromHost(r.Host)
 		}
-		ten := s.TenantBySlug(slug)
-		if ten == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		ten, err := s.TenantBySlug(ctx, slug)
+		if errors.Is(err, ErrTenantNotFound) {
 			writeJSON(w, 404, map[string]string{"error": "tenant not found"})
+			return
+		}
+		if err != nil || ten == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant resolution unavailable; retry the request"})
 			return
 		}
 		writeJSON(w, 200, map[string]any{"tenant": tenantPublicView(ten)})
@@ -286,8 +293,19 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		}
 		domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
 		slug := TenantSlugFromHost(domain)
-		if slug == "" || s.TenantBySlug(slug) == nil {
+		if slug == "" {
 			writeJSON(w, 403, map[string]string{"error": "not a tenant hostname"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		ten, err := s.TenantBySlug(ctx, slug)
+		if errors.Is(err, ErrTenantNotFound) {
+			writeJSON(w, 403, map[string]string{"error": "not a tenant hostname"})
+			return
+		}
+		if err != nil || ten == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant lookup unavailable"})
 			return
 		}
 		writeJSON(w, 200, map[string]string{"status": "ok", "slug": slug})

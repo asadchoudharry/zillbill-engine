@@ -12,6 +12,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // TenantDomain is the parent domain tenant subdomains live under.
@@ -55,37 +57,72 @@ func TenantSlugFromHost(host string) string {
 	return label
 }
 
-// TenantBySlug returns the tenant for a slug, or nil when none exists.
-func (s *Store) TenantBySlug(slug string) *Tenant {
+// TenantBySlug performs a context-aware tenant lookup. A missing or reserved
+// slug is distinct from a store that cannot reliably answer the lookup.
+func (s *Store) TenantBySlug(ctx context.Context, slug string) (*Tenant, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return nil, ErrTenantStoreUnavailable
+	}
 	slug = strings.ToLower(strings.TrimSpace(slug))
 	if slug == "" || IsReservedSlug(slug) {
-		return nil
+		return nil, ErrTenantNotFound
 	}
 	if s.pg != nil {
-		return s.tenantBySlugPG(slug)
+		return s.tenantBySlugPG(ctx, slug)
 	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, t := range s.Tenants {
-		if t.Slug == slug {
-			cp := *t
-			return &cp
-		}
+	if ctx.Err() != nil {
+		return nil, ErrTenantStoreUnavailable
 	}
-	return nil
+
+	var found *Tenant
+	for _, ten := range s.Tenants {
+		if ten == nil {
+			return nil, ErrTenantStoreUnavailable
+		}
+		if ten.Slug != slug {
+			continue
+		}
+		if found != nil {
+			return nil, ErrTenantStoreUnavailable
+		}
+		found = ten
+	}
+	if ctx.Err() != nil {
+		return nil, ErrTenantStoreUnavailable
+	}
+	if found == nil {
+		return nil, ErrTenantNotFound
+	}
+
+	cp := *found
+	if found.MenuItems != nil {
+		cp.MenuItems = append([]MenuItem{}, found.MenuItems...)
+	}
+	return &cp, nil
 }
 
-func (s *Store) tenantBySlugPG(slug string) *Tenant {
+func (s *Store) tenantBySlugPG(ctx context.Context, slug string) (*Tenant, error) {
 	t := &Tenant{}
 	var menuJSON []byte
-	err := s.pg.QueryRow(context.Background(),
+	err := s.pg.QueryRow(ctx,
 		`SELECT id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash FROM tenants WHERE slug=$1`, slug).
 		Scan(&t.ID, &t.AccountID, &t.Slug, &t.Status, &t.Branch, &t.TablesCount, &menuJSON, &t.StaffPINHash)
-	if err != nil {
-		return nil
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrTenantNotFound
 	}
-	_ = json.Unmarshal(menuJSON, &t.MenuItems)
-	return t
+	if err != nil {
+		return nil, ErrTenantStoreUnavailable
+	}
+	if err := json.Unmarshal(menuJSON, &t.MenuItems); err != nil {
+		return nil, ErrTenantStoreUnavailable
+	}
+	if ctx.Err() != nil {
+		return nil, ErrTenantStoreUnavailable
+	}
+	return t, nil
 }
 
 var ErrReservedSlug = errors.New("reserved slug")
