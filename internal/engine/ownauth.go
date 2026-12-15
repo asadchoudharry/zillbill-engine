@@ -416,7 +416,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 		}
 		sess, err := auth.createSessionForRequest(w, r, u.Email, u.Name, 0)
 		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": "could not create session"})
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Session service unavailable. Please retry."})
 			return
 		}
 		s.auditAuthBestEffort(u.Email, "register", "success", auth.now())
@@ -532,8 +532,8 @@ func sessionIDHash(id string) string {
 }
 
 func (a *authService) persistSession(id string, sess *session, requests ...*http.Request) error {
-	if a.store == nil {
-		return errors.New("session store unavailable")
+	if a.store == nil || sess == nil || strings.TrimSpace(id) == "" {
+		return errAuthStoreUnavailable
 	}
 	now := a.now().UTC()
 	if sess.SessionID == "" {
@@ -561,11 +561,16 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 	}
 	s := a.store
 	if s.pg != nil {
-		_, err := s.pg.Exec(context.Background(), `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := s.pg.Exec(ctx, `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 			sess.IDHash, stored.Email, stored.Name, stored.MasterAdmin, stored.ExpiresAt, stored.Subject,
 			stored.SessionID, stored.CreatedAt, stored.LastSeenAt, stored.DeviceLabel)
-		return err
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -573,10 +578,15 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 		s.Sessions = map[string]*StoredSession{}
 	}
 	key := sess.IDHash
+	previous, existed := s.Sessions[key]
 	s.Sessions[key] = stored
 	if err := s.save(); err != nil {
-		delete(s.Sessions, key)
-		return err
+		if existed {
+			s.Sessions[key] = previous
+		} else {
+			delete(s.Sessions, key)
+		}
+		return errAuthStoreUnavailable
 	}
 	return nil
 }
