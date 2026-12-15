@@ -1,3 +1,60 @@
+## Go 1.24 unit/PostgreSQL run 49583599057 — failures and evidence-backed test corrections
+
+### Actual run result
+
+- Run 49583599057: FAIL.
+- PostgreSQL service initialization: PASS.
+- Go 1.24 setup: PASS.
+- Changed-file formatting: PASS.
+- `go vet ./...`: PASS.
+- `go test -count=1 ./...`: FAIL (20.384s).
+- Race suite: SKIPPED because the unit/integration step failed.
+- No full test-suite or race PASS is claimed.
+
+### Exact failing tests and diagnosis
+
+- `TestAdminListSnapshotPostgresParity`: fixture owner email differed (PostgreSQL seed uses `snapshot-parity@example.test`, JSON fixture still used `owner@example.test`). Updated the JSON fixture to match; the PostgreSQL fixture also now sets OwnerName to the same value as JSON.
+- `TestAdminOverviewPostgresParity`: JSON and PostgreSQL result structs differ in representation but the intended assertion is public response parity. Replaced pointer-sensitive `reflect.DeepEqual` with JSON serialization comparison and detailed marshal/query diagnostics.
+- JSON/PostgreSQL profile rollback tests: invalid phone `222` caused validation to return before the storage failure path. Replaced with valid `+1 (555) 123-4567`.
+- JSON registration/password-migration race: both independent races reused one store, so absolute record counts included the prior race. Split into fresh JSON stores for each independent race.
+- PostgreSQL failed-login test: scanning nullable `locked_until` into `time.Time` failed on NULL. Changed to `*time.Time` and assert nil.
+- JSON/PostgreSQL plan-change list/resolve tests: the route test helper created an auth service without assigning its Store, so requests failed at session storage before reaching plan-change routes. Bound `auth.store = s`.
+- Tenant host account-workspace gate test: seeded subscription period had already expired, so the gate correctly returned 403 before the workspace lookup. Seed now uses a future period to exercise the intended account-storage failure path.
+- Workspace missing/duplicate tenant tests: record counts were captured before intentional corruption. Moved baseline capture after the test setup so the assertion measures only unintended mutations.
+- Optional invoice dashboard tests: the map contains a typed nil `*Invoice`, not an untyped nil interface. Tests now assert the pointer type and nil value explicitly.
+
+### Fix delivery
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/auth-session-ci-unit-failure-fixes-20261215-2120.
+Parent: db678ede98168b6d72d1226068108ab293f1d63d.
+Implementation commit: 3e550ae4adc46d1216781717e3e0592fc79e06e4.
+Tree: d631c3f19f7eb45dffb9a27243f8cdd0c35cd8fb.
+
+Files changed:
+- internal/engine/admin_list_snapshot_test.go
+- internal/engine/admin_overview_test.go
+- internal/engine/auth_session_plan_regression_test.go
+- internal/engine/tenant_host_resolution_test.go
+- internal/engine/workspace_lookup_test.go
+- internal/engine/postgres_test.go
+- .github/workflows/zillbill-engine-regression.yml
+- REPORT.md — this evidence record.
+
+### Verification status
+
+- Run 49583599057 Go 1.24 setup / formatter / vet: PASS.
+- Run 49583599057 unit + PostgreSQL integration: FAIL.
+- Run 49583599057 race: SKIPPED.
+- Test-fixture corrections committed: PASS (source/commit verification).
+- New Go 1.24 run for this correction branch: NOT RUN at report creation.
+- Unit/PostgreSQL integration after corrections: NOT RUN.
+- Race after corrections: NOT RUN.
+- CI/browser/production acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed.
+
+Next: inspect this branch's CI run. Fix only new compiler/test diagnostics backed by logs. Continue until Go 1.24 vet, full unit/PostgreSQL integration and race jobs all complete with actual results. Only then advance to the next reliability item in this report.
+
 ## Third Go vet failure — evidence and correction — 2026-12-15
 
 - Run 49580398125: FAIL. Go 1.24 setup and changed-file formatting passed. Go vet failed with exact diagnostic `internal/engine/customer_workspace_consistency_test.go:5:2: "encoding/json" imported and not used`. Unit/PostgreSQL and race steps were skipped.
