@@ -80,6 +80,9 @@ func TestAdminTenantMutationRoutesConfirmOnlyCommittedChanges(t *testing.T) {
 	if rec:=adminReq(h,"POST","/api/v1/admin/tenants/missing/suspend","",MasterAdminEmail);rec.Code!=http.StatusNotFound {
 		t.Fatalf("missing tenant status %d",rec.Code)
 	}
+	if rec:=adminReq(h,"GET","/api/v1/admin/tenants/missing","",MasterAdminEmail);rec.Code!=http.StatusNotFound {
+		t.Fatalf("missing tenant detail status %d",rec.Code)
+	}
 	if rec:=adminReq(h,"POST",path+"/extend-trial",`{"days":7}`,"ordinary@example.test");rec.Code!=http.StatusForbidden {
 		t.Fatalf("non-admin status %d",rec.Code)
 	}
