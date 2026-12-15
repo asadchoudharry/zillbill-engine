@@ -1,3 +1,20 @@
+## Second Go vet failure — evidence and correction — 2026-12-15
+
+- Follow-up run 49574355999: FAIL. Changed-file formatting passed. Go vet failed with exact diagnostic `internal/engine/admin_demo_status_test.go:11:2: "time" imported and not used`. Unit/PostgreSQL and race steps were skipped.
+- Removed the unused `time` import from `internal/engine/admin_demo_status_test.go`. The file already uses no time symbol; no production code changed.
+- Added this changed test file to the workflow's targeted gofmt command.
+- New fix branch: chatgpt/auth-session-ci-vet-fix-2-20261215-2030.
+- Parent: e3ebb94c98f890baf480321e8f9b6cadd89f8254.
+- Implementation commit: 6b004578cabeebc5491ae9d82e43cf1f362ee45e.
+- Tree: 8a2f58929350454cc83724264d58189b8d5f9218.
+- Files changed: internal/engine/admin_demo_status_test.go; .github/workflows/zillbill-engine-regression.yml; REPORT.md.
+- Go vet after this second correction: NOT RUN.
+- Unit/PostgreSQL and race suites: NOT RUN.
+- The prior two CI failures remain FAIL; no green status is inferred.
+- Muse gate/merge/deployment: PENDING; not performed.
+
+Next: inspect the Go 1.24 run for this second fix branch. Continue fixing exact diagnostics until go vet, unit/PostgreSQL integration and race steps complete. Avoid blanket gofmt changes to unrelated files.
+
 ## Follow-up CI run after evidence-backed vet correction — 2026-12-15 20:20 PKT
 
 - Corrected run 49569770072's exact `undefined: errors` vet diagnostic by adding the missing standard-library import in `internal/engine/postgres_test.go`.
