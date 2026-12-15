@@ -13,7 +13,6 @@ import (
 	"net/mail"
 	"os"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -733,25 +732,3 @@ func (s *Store) CreateDemoRequest(in DemoRequest, now time.Time) (*DemoRequest, 
 	return &stored, nil
 }
 
-// DemoRequestCount is the total number of stored demo leads (admin overview).
-// DemoRequestList returns demo leads newest-first (master admin only at the
-// HTTP layer). limit <= 0 means the default page of 100.
-func (s *Store) DemoRequestList(limit int) []*DemoRequest {
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
-	if s.pg != nil {
-		return s.demoRequestListPG(limit)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]*DemoRequest, 0, len(s.DemoRequests))
-	for _, v := range s.DemoRequests {
-		out = append(out, v)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
-	if len(out) > limit {
-		out = out[:limit]
-	}
-	return out
-}
