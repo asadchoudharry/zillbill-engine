@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"bytes"
 	"encoding/json"
 	"net/http"
@@ -102,7 +103,7 @@ func TestOwnHostedLoginCycle(t *testing.T) {
 func TestOwnLoginCannotClaimExistingAccount(t *testing.T) {
 	store, _ := NewStore("")
 	// Existing Keycloak-created workspace (onboarding random password).
-	if _, _, err := store.Onboard("boss@test.pk", "Boss", "Boss Diner", "growth", false, Onboarding{}, time.Now().UTC()); err != nil {
+	if _, _, err := store.Onboard(context.Background(), "boss@test.pk", "Boss", "Boss Diner", "growth", false, Onboarding{}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	h := HandlerWithConfig(store, OIDCConfig{AuthMode: "both", LoginRateLimit: -1, SignupRateLimit: -1})

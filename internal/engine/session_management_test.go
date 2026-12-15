@@ -42,7 +42,7 @@ func runCustomerAccountManagement(t *testing.T, s *Store) {
 	makeOwner := func(label string, ua string) (*Workspace, string) {
 		t.Helper()
 		email := label + "-" + newID() + "@example.test"
-		ws, _, err := s.Onboard(email, label, label+" Restaurant "+newID(), "starter", false, Onboarding{OwnerName: label, BranchName: "Main"}, now)
+		ws, _, err := s.Onboard(context.Background(), email, label, label+" Restaurant "+newID(), "starter", false, Onboarding{OwnerName: label, BranchName: "Main"}, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -96,8 +96,8 @@ func runCustomerAccountManagement(t *testing.T, s *Store) {
 	if !strings.Contains(rec.Body.String(), `"name":"Updated Owner"`) {
 		t.Fatalf("session name did not update: %s", rec.Body.String())
 	}
-	ws := s.WorkspaceByEmail(one.Account.Email)
-	if ws == nil || ws.Account.OwnerName != "Updated Owner" {
+	ws, err := s.WorkspaceByEmail(context.Background(), one.Account.Email)
+	if err != nil || ws == nil || ws.Account.OwnerName != "Updated Owner" {
 		t.Fatal("SaaS account owner name did not update")
 	}
 	if s.pg == nil {

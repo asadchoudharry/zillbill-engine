@@ -23,7 +23,7 @@ func TestOnboardingSavedAndPINHashed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, existed, err := s.Onboard("owner@zb5.example.com", "Test Owner", "ZB5 Diner", "growth", true, Onboarding{
+	ws, existed, err := s.Onboard(context.Background(), "owner@zb5.example.com", "Test Owner", "ZB5 Diner", "growth", true, Onboarding{
 		OwnerName: "Test Owner", BranchName: "Gulberg Branch", TablesCount: 14,
 		MenuItems: []MenuItem{{Name: "Chicken Karahi", PricePaisa: 245000}, {Name: "Naan", PricePaisa: 6000}, {Name: "  "}},
 		StaffPIN:  "1234",
@@ -50,13 +50,13 @@ func TestOnboardingSavedAndPINHashed(t *testing.T) {
 		}
 	}
 	// Duplicate onboarding returns the existing workspace, never a second tenant.
-	ws2, existed, err := s.Onboard("owner@zb5.example.com", "Test Owner", "Another Name", "pro", false, Onboarding{}, time.Now().UTC())
+	ws2, existed, err := s.Onboard(context.Background(), "owner@zb5.example.com", "Test Owner", "Another Name", "pro", false, Onboarding{}, time.Now().UTC())
 	if err != nil || !existed || ws2.Tenant.Slug != ws.Tenant.Slug || len(s.Tenants) != 1 {
 		t.Fatalf("duplicate onboarding: existed=%v err=%v tenants=%d", existed, err, len(s.Tenants))
 	}
 	// Bad PIN / tables rejected, nothing stored.
 	for _, ob := range []Onboarding{{StaffPIN: "12"}, {TablesCount: 9999}} {
-		if _, _, err := s.Onboard("a@b.example.com", "A", "X", "growth", false, ob, time.Now().UTC()); err == nil {
+		if _, _, err := s.Onboard(context.Background(), "a@b.example.com", "A", "X", "growth", false, ob, time.Now().UTC()); err == nil {
 			t.Fatal("invalid onboarding accepted")
 		}
 	}

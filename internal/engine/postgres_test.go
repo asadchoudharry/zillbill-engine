@@ -29,7 +29,7 @@ func TestPostgresStoreCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
-	ws, existed, err := s.Onboard("pg@example.com", "PG Owner", "PG Diner", "growth", true, Onboarding{
+	ws, existed, err := s.Onboard(ctx, "pg@example.com", "PG Owner", "PG Diner", "growth", true, Onboarding{
 		OwnerName: "PG Owner", BranchName: "PG Branch", TablesCount: 9,
 		MenuItems: []MenuItem{{Name: "Karahi", PricePaisa: 245000}}, StaffPIN: "4321",
 	}, now)
@@ -53,7 +53,7 @@ func TestPostgresStoreCycle(t *testing.T) {
 		t.Fatalf("invoice/tenant wrong: %+v", ws)
 	}
 	// Duplicate onboarding returns existing workspace, no second tenant.
-	if _, existed, err := s.Onboard("pg@example.com", "PG Owner", "PG Diner", "pro", false, Onboarding{}, now); err != nil || !existed {
+	if _, existed, err := s.Onboard(ctx, "pg@example.com", "PG Owner", "PG Diner", "pro", false, Onboarding{}, now); err != nil || !existed {
 		t.Fatalf("duplicate onboarding existed=%v err=%v", existed, err)
 	}
 	// rows really in Postgres
@@ -72,8 +72,8 @@ func TestPostgresStoreCycle(t *testing.T) {
 	h2 := zb5Handler(s2)
 	rec := httptest.NewRecorder()
 	// Workspace survives restart via Postgres; public password login is gone.
-	if ws2 := s2.WorkspaceByEmail("pg@example.com"); ws2 == nil || ws2.Tenant == nil || ws2.Tenant.Slug != "pg-diner" {
-		t.Fatalf("workspace after restart: %+v", ws2)
+	if ws2, err := s2.WorkspaceByEmail(ctx, "pg@example.com"); err != nil || ws2 == nil || ws2.Tenant == nil || ws2.Tenant.Slug != "pg-diner" {
+		t.Fatalf("workspace after restart: %+v err=%v", ws2, err)
 	}
 	h2.ServeHTTP(rec, httptest.NewRequest("POST", "/api/v1/login", bytes.NewBufferString(`{}`)))
 	if rec.Code != 410 {

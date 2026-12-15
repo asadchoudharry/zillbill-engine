@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Workspace is everything the dashboard shows for one identity.
@@ -26,91 +28,177 @@ type Workspace struct {
 	Invoice      *Invoice // latest
 }
 
-// WorkspaceByEmail returns the workspace linked to an identity email, or
-// nil when onboarding has not happened yet.
-func (s *Store) WorkspaceByEmail(email string) *Workspace {
+// ErrWorkspaceStoreUnavailable means the account/workspace lookup could not
+// establish a trustworthy snapshot. It is distinct from an identity that has
+// not completed onboarding (which returns nil, nil).
+var ErrWorkspaceStoreUnavailable = errors.New("workspace store unavailable")
+
+// WorkspaceByEmail resolves the latest workspace for a verified identity.
+// A missing account is a normal not-onboarded result; storage/record errors
+// are returned explicitly and must not be presented as an empty dashboard.
+func (s *Store) WorkspaceByEmail(ctx context.Context, email string) (*Workspace, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return nil, ErrWorkspaceStoreUnavailable
+	}
 	email = strings.ToLower(strings.TrimSpace(email))
 	if email == "" {
-		return nil
+		return nil, nil
 	}
 	if s.pg != nil {
-		return s.workspaceByEmailPG(email)
+		return s.workspaceByEmailPG(ctx, email)
 	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var acc *Account
-	for _, a := range s.Accounts {
-		if a.Email == email {
-			cp := *a
-			acc = &cp
+	if ctx.Err() != nil {
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+
+	var account *Account
+	for _, candidate := range s.Accounts {
+		if ctx.Err() != nil || candidate == nil {
+			return nil, ErrWorkspaceStoreUnavailable
+		}
+		if candidate.Email != email {
+			continue
+		}
+		if account != nil {
+			return nil, ErrWorkspaceStoreUnavailable
+		}
+		copy := *candidate
+		account = &copy
+	}
+	if account == nil {
+		return nil, nil
+	}
+
+	ws := &Workspace{Account: account}
+	for _, candidate := range s.Subs {
+		if ctx.Err() != nil || candidate == nil {
+			return nil, ErrWorkspaceStoreUnavailable
+		}
+		if candidate.AccountID != account.ID {
+			continue
+		}
+		if ws.Subscription == nil || candidate.CreatedAt.After(ws.Subscription.CreatedAt) ||
+			(candidate.CreatedAt.Equal(ws.Subscription.CreatedAt) && candidate.ID > ws.Subscription.ID) {
+			copy := *candidate
+			ws.Subscription = &copy
 		}
 	}
-	if acc == nil {
-		return nil
-	}
-	ws := &Workspace{Account: acc}
-	for _, sub := range s.Subs {
-		if sub.AccountID == acc.ID {
-			cp := *sub
-			ws.Subscription = &cp
+	for _, candidate := range s.Tenants {
+		if ctx.Err() != nil || candidate == nil {
+			return nil, ErrWorkspaceStoreUnavailable
+		}
+		if candidate.AccountID != account.ID {
+			continue
+		}
+		if ws.Tenant == nil || candidate.CreatedAt.After(ws.Tenant.CreatedAt) ||
+			(candidate.CreatedAt.Equal(ws.Tenant.CreatedAt) && candidate.ID > ws.Tenant.ID) {
+			copy := *candidate
+			if candidate.MenuItems != nil {
+				copy.MenuItems = append([]MenuItem{}, candidate.MenuItems...)
+			}
+			ws.Tenant = &copy
 		}
 	}
-	for _, t := range s.Tenants {
-		if t.AccountID == acc.ID {
-			cp := *t
-			ws.Tenant = &cp
+	for _, candidate := range s.Invoices {
+		if ctx.Err() != nil || candidate == nil {
+			return nil, ErrWorkspaceStoreUnavailable
+		}
+		if candidate.AccountID == account.ID &&
+			(ws.Invoice == nil || candidate.CreatedAt.After(ws.Invoice.CreatedAt)) {
+			copy := *candidate
+			ws.Invoice = &copy
 		}
 	}
-	for _, inv := range s.Invoices {
-		if inv.AccountID == acc.ID && (ws.Invoice == nil || inv.CreatedAt.After(ws.Invoice.CreatedAt)) {
-			cp := *inv
-			ws.Invoice = &cp
-		}
+	if ctx.Err() != nil {
+		return nil, ErrWorkspaceStoreUnavailable
 	}
-	return ws
+	return ws, nil
 }
 
-func (s *Store) workspaceByEmailPG(email string) *Workspace {
-	ctx := context.Background()
-	acc := &Account{}
-	err := s.pg.QueryRow(ctx,
-		`SELECT id,email,COALESCE(owner_name,''),restaurant_name,slug,created_at FROM accounts WHERE email=$1`, email).
-		Scan(&acc.ID, &acc.Email, &acc.OwnerName, &acc.Restaurant, &acc.Slug, &acc.CreatedAt)
+func (s *Store) workspaceByEmailPG(ctx context.Context, email string) (*Workspace, error) {
+	if ctx == nil || ctx.Err() != nil {
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	tx, err := s.pg.BeginTx(ctx, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	})
 	if err != nil {
-		return nil
+		return nil, ErrWorkspaceStoreUnavailable
 	}
-	ws := &Workspace{Account: acc}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+
+	account := &Account{}
+	err = tx.QueryRow(ctx,
+		`SELECT id,email,COALESCE(owner_name,''),restaurant_name,slug,created_at
+		 FROM accounts WHERE email=$1`, email).
+		Scan(&account.ID, &account.Email, &account.OwnerName, &account.Restaurant, &account.Slug, &account.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	ws := &Workspace{Account: account}
+
 	sub := &Subscription{}
-	if err := s.pg.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		`SELECT id,account_id,status,COALESCE(plan_id,'growth'),sendqon_addon,monthly_paisa,trial_ends_at,current_period_end
-		 FROM subscriptions WHERE account_id=$1 ORDER BY created_at DESC LIMIT 1`, acc.ID).
-		Scan(&sub.ID, &sub.AccountID, &sub.Status, &sub.PlanID, &sub.SendqonAddon, &sub.MonthlyPaisa, &sub.TrialEndsAt, &sub.CurrentPeriodEnd); err == nil {
+		 FROM subscriptions WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, account.ID).
+		Scan(&sub.ID, &sub.AccountID, &sub.Status, &sub.PlanID, &sub.SendqonAddon, &sub.MonthlyPaisa, &sub.TrialEndsAt, &sub.CurrentPeriodEnd)
+	if err == nil {
 		ws.Subscription = sub
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrWorkspaceStoreUnavailable
 	}
-	ten := &Tenant{}
+
+	tenant := &Tenant{}
 	var menuJSON []byte
-	if err := s.pg.QueryRow(ctx,
-		`SELECT id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash FROM tenants WHERE account_id=$1 ORDER BY created_at DESC LIMIT 1`, acc.ID).
-		Scan(&ten.ID, &ten.AccountID, &ten.Slug, &ten.Status, &ten.Branch, &ten.TablesCount, &menuJSON, &ten.StaffPINHash); err == nil {
-		if json.Unmarshal(menuJSON, &ten.MenuItems) == nil {
-			ws.Tenant = ten
+	err = tx.QueryRow(ctx,
+		`SELECT id,account_id,slug,status,branch_name,tables_count,menu_items,staff_pin_hash
+		 FROM tenants WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, account.ID).
+		Scan(&tenant.ID, &tenant.AccountID, &tenant.Slug, &tenant.Status, &tenant.Branch, &tenant.TablesCount, &menuJSON, &tenant.StaffPINHash)
+	if err == nil {
+		if err := json.Unmarshal(menuJSON, &tenant.MenuItems); err != nil {
+			return nil, ErrWorkspaceStoreUnavailable
 		}
+		ws.Tenant = tenant
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrWorkspaceStoreUnavailable
 	}
-	inv := &Invoice{}
-	if err := s.pg.QueryRow(ctx,
+
+	invoice := &Invoice{}
+	err = tx.QueryRow(ctx,
 		`SELECT id,account_id,amount_paisa,status,kind,COALESCE(period_start,created_at),COALESCE(period_end,created_at),created_at,paid_at
-		 FROM invoices WHERE account_id=$1 ORDER BY created_at DESC LIMIT 1`, acc.ID).
-		Scan(&inv.ID, &inv.AccountID, &inv.AmountPaisa, &inv.Status, &inv.Kind, &inv.PeriodStart, &inv.PeriodEnd, &inv.CreatedAt, &inv.PaidAt); err == nil {
-		ws.Invoice = inv
+		 FROM invoices WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, account.ID).
+		Scan(&invoice.ID, &invoice.AccountID, &invoice.AmountPaisa, &invoice.Status, &invoice.Kind, &invoice.PeriodStart, &invoice.PeriodEnd, &invoice.CreatedAt, &invoice.PaidAt)
+	if err == nil {
+		ws.Invoice = invoice
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrWorkspaceStoreUnavailable
 	}
-	return ws
+
+	if ctx.Err() != nil {
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, ErrWorkspaceStoreUnavailable
+	}
+	return ws, nil
 }
 
 // Onboard creates the workspace for a verified identity. Idempotent per
 // email: a second call returns the existing workspace (existed=true)
 // instead of creating a duplicate tenant.
-func (s *Store) Onboard(email, name, restaurant, planID string, sendqon bool, ob Onboarding, now time.Time) (ws *Workspace, existed bool, err error) {
-	if existing := s.WorkspaceByEmail(email); existing != nil && existing.Tenant != nil {
+func (s *Store) Onboard(ctx context.Context, email, name, restaurant, planID string, sendqon bool, ob Onboarding, now time.Time) (ws *Workspace, existed bool, err error) {
+	existing, lookupErr := s.WorkspaceByEmail(ctx, email)
+	if lookupErr != nil {
+		return nil, false, lookupErr
+	}
+	if existing != nil && existing.Tenant != nil {
 		return existing, true, nil
 	}
 	if ob.OwnerName == "" {
@@ -126,7 +214,11 @@ func (s *Store) Onboard(email, name, restaurant, planID string, sendqon bool, ob
 	acc, sub, ten, inv, err := s.SignupPlan(email, hex.EncodeToString(raw), restaurant, planID, sendqon, ob, now)
 	if err != nil {
 		// Lost a race with a parallel onboarding for the same email.
-		if existing := s.WorkspaceByEmail(email); existing != nil && existing.Tenant != nil {
+		existing, lookupErr := s.WorkspaceByEmail(ctx, email)
+		if lookupErr != nil {
+			return nil, false, lookupErr
+		}
+		if existing != nil && existing.Tenant != nil {
 			return existing, true, nil
 		}
 		return nil, false, err
@@ -240,7 +332,13 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 		if planID == "" {
 			planID = in.PlanID
 		}
-		ws, existed, err := s.Onboard(sess.Email, sess.Name, in.Restaurant, planID, in.Sendqon, in.Onboarding, time.Now().UTC())
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		ws, existed, err := s.Onboard(ctx, sess.Email, sess.Name, in.Restaurant, planID, in.Sendqon, in.Onboarding, time.Now().UTC())
+		if errors.Is(err, ErrWorkspaceStoreUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "workspace lookup unavailable; retry the request"})
+			return
+		}
 		if err != nil {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
@@ -259,7 +357,14 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 			writeJSON(w, 401, map[string]any{"authenticated": false})
 			return
 		}
-		writeJSON(w, 200, dashboardView(sess, s.WorkspaceByEmail(sess.Email), time.Now().UTC()))
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		ws, err := s.WorkspaceByEmail(ctx, sess.Email)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "dashboard workspace unavailable; retry the request"})
+			return
+		}
+		writeJSON(w, 200, dashboardView(sess, ws, time.Now().UTC()))
 	})
 	// Tenant launcher + surface entry pages on <slug>.zillbill.com.
 	for _, sf := range Surfaces {
