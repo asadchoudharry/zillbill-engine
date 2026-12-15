@@ -1,5 +1,61 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Context-aware tenant access and storage-failure classification — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/tenant-access-reliability-20261215-1710.
+Parent: daa803f7d08235ff54a64130867594d25411d241 (chatgpt/demo-request-list-retirement-20261215-1646).
+Initial implementation commit: ba823f2da064012e2c509ddef9043b5a5d62a96a.
+Final source commit: 2f16e7acb9604d2bd01b161d681294b76e530a44.
+Final tree: 0fd2d0d44155825c16f2c2e98ced8c2915ec6f38.
+
+### Audit findings
+
+- Audited TenantAccess/tenantAccessPG references across the 61-file Go tree. Production call sites were the public GET /api/v1/tenant/{slug}/access route and loopback GET /internal/tenant-gate. Remaining calls were test-only in admin_test.go, zb5_test.go and postgres_test.go.
+- Previous tenantAccessPG mapped both pgx.ErrNoRows and all other PostgreSQL errors to found=false. Both routes therefore confused infrastructure failures with absent/denied tenants.
+
+### Delivered
+
+- TenantAccess now accepts context.Context and returns typed error as its fourth result. ErrTenantNotFound means the slug is empty/reserved/absent; ErrTenantStoreUnavailable covers canceled contexts, corrupt/nil JSON-store records, duplicate slugs, nil subscription records, and PostgreSQL query/scan/context failures.
+- tenantAccessPG now uses the request context, maps only pgx.ErrNoRows to ErrTenantNotFound, and maps all other database/context failures to ErrTenantStoreUnavailable.
+- JSON lookup checks cancellation during and after the locked scan, rejects nil/duplicate records rather than returning a misleading access decision, and preserves the previous access calculation: tenant must be provisioned, subscription trial/active, and current period not elapsed. A tenant with no subscription remains a found-but-denied tenant, preserving the existing behavior.
+- Public GET /api/v1/tenant/{slug}/access keeps 404 for genuinely missing tenants and the existing 200 response contract for found tenants (including denied tenants with allowed:false); storage failure returns a generic 503.
+- Loopback GET /internal/tenant-gate preserves 403 for invalid/missing/denied tenants and external callers; lookup/storage failure returns a generic 503. Existing authentication/surface behavior after a successful access decision is unchanged.
+- Migrated all existing TenantAccess test callers to the context-aware signature.
+- Added JSON allowed/denied/missing/reserved/canceled/corrupt/duplicate/no-subscription coverage; route 404/403/200/503 contract tests; PostgreSQL allowed/missing/denied/query-failure and canceled-context tests.
+- No database schema, billing mutation, pricing, payments, accounts/sessions, POS, Keycloak, Operqon or production data changes. Original POS repository untouched.
+
+### Files changed
+
+- internal/engine/engine.go
+- internal/engine/http.go
+- internal/engine/postgres.go
+- internal/engine/admin_test.go
+- internal/engine/zb5_test.go
+- internal/engine/postgres_test.go
+- internal/engine/tenant_access_test.go
+- REPORT.md — this delivery record; prior report history preserved below.
+
+### Verification
+
+- GitHub source tree and feature branch creation: PASS.
+- Final feature branch ref updated with a non-force, expected-SHA guard: PASS.
+- Source call-site migration: PASS by inspected branch files; all previously identified TenantAccess call sites use the new context/error contract.
+- Regression tests authored: PASS (authored only; execution is separate).
+- Go formatting: NOT RUN.
+- Go 1.24 compile, go vet, unit tests and race suite: NOT RUN. Available local Go is 1.23.2; repository go.mod requires Go 1.24.
+- PostgreSQL integration regressions: NOT RUN; require ZILLBILL_TEST_DATABASE_URL pointing to a disposable database.
+- GitHub Actions CI and production API/forward-auth acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed here.
+
+### Next queue
+
+Next independent item: review tenant host root/launcher resolution and other host-derived tenant reads for consistent typed storage failure behavior. Specifically audit serveTenantPage and any root/tenant surface path that still uses TenantBySlug or TenantAccess through nil/best-effort helpers; preserve public route contracts and fail closed on infrastructure errors. Muse gates, merges and deploys.
+
+---
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Legacy demo request reader retirement — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
