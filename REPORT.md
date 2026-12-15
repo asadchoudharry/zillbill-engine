@@ -1,5 +1,64 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Auth/session/plan-change regression follow-up — source delivered, execution pending, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/auth-session-plan-regression-followup-20261215-1950.
+Parent: 15f523f87f4dc078c664c98b1e0f09daf72d9754 (chatgpt/auth-session-plan-regression-hardening-20261215-1930).
+Source commit: 8c440558536053a6424901c106a8a69b3badd649.
+Tree: 34d7d2700a5e89e2eab174fab437f3e869fcceb0.
+
+### Delivered
+
+- PostgreSQL successful-login counter-reset failure regression: trigger rejects the reset UPDATE, verifies persisted failed-attempt/lock state remains unchanged, and asserts the login HTTP route returns generic 503.
+- PostgreSQL password-reset rollback regression: trigger rejects auth_sessions deletion after token consumption and password update have been attempted in the transaction. Verifies the password hash, failed counter, email verification, reset token and durable session all remain unchanged, and reset HTTP route returns 503.
+- JSON persisted-file snapshot regressions for failed registration and linked customer profile updates. Byte-compares the persisted file before/after the failed save and verifies in-memory account/auth/profile/session records are restored.
+- JSON password-reset persisted-file rollback regression. Confirms prior password hash, lockout counters, reset/verify tokens and sessions remain intact after a forced save failure.
+- JSON plan-change list/resolve failure tests: corrupt list record and failed persisted resolve map to HTTP 503; failed resolution leaves the pending request unchanged.
+- PostgreSQL customer/admin plan-change list/resolve route failure tests: renamed isolated test-schema table causes all four routes to return generic 503 rather than 404/500.
+- Changed consumeAuthToken to accept request context, return typed storage-unavailable errors, enforce exactly one auth user update, normalize transaction/commit failures, and restore JSON token/user/session state on save failure.
+- Fixed a cross-table identity race in SignupPlan: JSON signup now rejects existing auth_users as well as accounts; PostgreSQL signup checks both tables under the same normalized-email advisory lock used by registration and password migration.
+- Corrected registration/onboarding race assertions: exactly one operation must win, with record counts checked against the actual winning operation. Password migration may legitimately win first, followed by onboarding being rejected as an existing identity.
+- Added .github/workflows/zillbill-engine-regression.yml: Go 1.24.x, gofmt check, go vet, full unit/PostgreSQL integration suite and race suite against a dedicated PostgreSQL 16 service.
+
+### Files changed
+
+- internal/engine/engine.go
+- internal/engine/postgres.go
+- internal/engine/auth_recovery.go
+- internal/engine/auth_session_plan_regression_test.go
+- .github/workflows/zillbill-engine-regression.yml
+- REPORT.md — this delivery record; prior history preserved below.
+
+### Verification
+
+- GitHub source commit and feature branch creation: PASS.
+- New workflow source present: PASS by source inspection; no workflow run is claimed.
+- New regression test source present: PASS by source inspection; tests have not been executed.
+- GitHub Actions status/workflow run for parent delivery: no checks and no runs were returned. The new workflow has not yet produced execution evidence on this feature branch.
+- Go version available in this execution container: go1.23.2; repository go.mod requires Go 1.24. Go formatting, Go 1.24 compile, go vet, unit tests and race tests: NOT RUN.
+- PostgreSQL integration: NOT RUN; no ZILLBILL_TEST_DATABASE_URL was available in this execution environment. The new workflow provisions PostgreSQL 16 for the CI runner, but that workflow has not been observed running.
+- Container checkout attempt: FAIL — GitHub DNS/network unavailable from the container; no local source checkout was available for test execution.
+- Browser/production acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed here.
+
+### Execution notes / risks for Muse gate
+
+- The workflow triggers on pushes to this feature-branch prefix and relevant pull requests. Branch creation alone is not evidence that the workflow ran; inspect Actions after a push event or PR event.
+- Confirm Go 1.24 compile first; only then rely on unit/race/PostgreSQL results.
+- PostgreSQL failure-injection tests use the disposable schema helper; destructive table/index/trigger operations are scoped to that random schema.
+- The registration race must produce exactly one winner. If either operation returns an infrastructure error rather than the documented duplicate outcome, treat it as a test failure.
+- Password reset rollback asserts the token DELETE and password UPDATE are rolled back when session invalidation fails.
+- No production deployment, database migration, POS repository change, billing activation or live-data mutation was performed.
+
+### Next queue
+
+Next item: review Muse's Go 1.24 CI output. Fix only failures backed by compiler/test logs. If CI has not run, obtain the runner execution first; do not report tests as green from source inspection. Follow with any PostgreSQL/race failures, then a separate audit of auth recovery token issuing and auth audit persistence error mapping. Muse gates, merges and deploys.
+
+---
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Auth/session/plan-change regression hardening — tests authored, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
