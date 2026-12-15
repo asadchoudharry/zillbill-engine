@@ -1844,3 +1844,9 @@ Resolve any failures in run 49643081439, then execute this expanded exact-HEAD m
 
 ### In-memory JSON-store edge case found during source review — 2026-12-16
 `NewStore("")` intentionally supports an in-memory JSON-backed store where `save()` is a no-op. The first atomic multi-cookie helper incorrectly rejected that valid mode because it treated an empty file path as an unavailable store. Corrected `deleteStoredSessions` to reject only a nil Store; the in-memory mode now uses the same locked remove/rollback semantics, with save as a successful no-op. This correction is required for the logout acceptance tests using in-memory stores. Exact execution remains pending.
+
+
+### Latest CI failure diagnosis — 2026-12-16
+- Run 49643081439 (HEAD 908110919c307619bdd2e43cd85d3e48b3353561): Go 1.24 format PASS, vet PASS, unit/PostgreSQL integration FAIL; race stage SKIPPED. Captured PostgreSQL logs show missing `accounts`, `subscriptions`, `tenants`, and `invoices` relations during test queries. Root cause investigation is still required; this run is not green.
+- Run 49643246787 (HEAD 5cb4baa7779eb6194432fb75e7a068c30aaebc05): format PASS, vet FAIL because `strings` was not imported in the new authorization outage test; unit/PostgreSQL and race stages SKIPPED. Added the missing `strings` import in the next source commit.
+- The in-memory store guard correction and missing import are both in the next commit; their exact-HEAD CI is pending.
