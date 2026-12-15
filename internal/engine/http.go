@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -226,16 +227,15 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		}
 	}
 	mux.HandleFunc("GET /api/v1/admin/overview", admin(func(w http.ResponseWriter, r *http.Request) {
-		a, sub, t, inv := s.AdminList()
-		views := make([]AccountView, 0, len(a))
-		for _, acc := range a {
-			views = append(views, acc.Public())
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		overview, err := s.adminOverviewView(ctx)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Admin overview unavailable; retry the refresh"})
+			return
 		}
-		tenantViews := make([]TenantView, 0, len(t))
-		for _, ten := range t {
-			tenantViews = append(tenantViews, ten.Public())
-		}
-		writeJSON(w, 200, map[string]any{"accounts": views, "subscriptions": sub, "tenants": tenantViews, "invoices": inv, "demo_requests": s.DemoRequestCount()})
+		writeJSON(w, http.StatusOK, overview)
 	}))
 	mux.HandleFunc("GET /api/v1/admin/demo-requests", admin(s.handleAdminDemoPage))
 	mux.HandleFunc("POST /api/v1/admin/billing/run", admin(func(w http.ResponseWriter, r *http.Request) {

@@ -16,10 +16,47 @@ type adminListSnapshot struct {
 	accounts    []*Account
 	subs        []*Subscription
 	tenants     []*Tenant
-	invoices    []*Invoice
-	staffPINSet map[string]bool
+	invoices     []*Invoice
+	demoRequests int64
+	staffPINSet  map[string]bool
 }
 
+type AdminOverviewView struct {
+	Accounts      []AccountView   `json:"accounts"`
+	Subscriptions []*Subscription `json:"subscriptions"`
+	Tenants       []TenantView    `json:"tenants"`
+	Invoices      []*Invoice      `json:"invoices"`
+	DemoRequests  int64           `json:"demo_requests"`
+}
+
+// adminOverviewView preserves the original five-key overview contract while
+// reading all required collections and the demo count from one store snapshot.
+func (s *Store) adminOverviewView(ctx context.Context) (AdminOverviewView, error) {
+	snapshot, err := s.adminListSnapshot(ctx)
+	if err != nil {
+		return AdminOverviewView{}, err
+	}
+	out := AdminOverviewView{
+		Accounts: make([]AccountView, 0, len(snapshot.accounts)),
+		Tenants: make([]TenantView, 0, len(snapshot.tenants)),
+		DemoRequests: snapshot.demoRequests,
+	}
+	if len(snapshot.subs) > 0 {
+		out.Subscriptions = snapshot.subs
+	}
+	if len(snapshot.invoices) > 0 {
+		out.Invoices = snapshot.invoices
+	}
+	for _, account := range snapshot.accounts {
+		out.Accounts = append(out.Accounts, account.Public())
+	}
+	for _, tenant := range snapshot.tenants {
+		view := tenant.Public()
+		view.StaffPINSet = snapshot.staffPINSet[tenant.ID]
+		out.Tenants = append(out.Tenants, view)
+	}
+	return out, nil
+}
 type AdminInvoiceView struct {
 	*Invoice
 	Restaurant string `json:"restaurant_name"`
@@ -75,6 +112,15 @@ func (s *Store) adminListSnapshot(ctx context.Context) (adminListSnapshot, error
 			copy.PaidAt = &paidAt
 		}
 		out.invoices = append(out.invoices, &copy)
+	}
+	for _, v := range s.DemoRequests {
+		if v == nil {
+			return adminListSnapshot{}, errAdminListInvalid
+		}
+	}
+	out.demoRequests = int64(len(s.DemoRequests))
+	if out.demoRequests > (1<<53)-1 {
+		return adminListSnapshot{}, errAdminListInvalid
 	}
 	if err := ctx.Err(); err != nil {
 		return adminListSnapshot{}, err
@@ -298,6 +344,12 @@ func (s *Store) adminListSnapshotPG(ctx context.Context) (adminListSnapshot, err
 		return adminListSnapshot{}, err
 	}
 
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM demo_requests").Scan(&out.demoRequests); err != nil {
+		return adminListSnapshot{}, err
+	}
+	if out.demoRequests < 0 || out.demoRequests > (1<<53)-1 {
+		return adminListSnapshot{}, errAdminListInvalid
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return adminListSnapshot{}, err
 	}
