@@ -10,8 +10,8 @@ import (
 )
 
 var (
-	ErrInvalidDemoRequestStatus = errors.New("invalid demo request status")
-	ErrDemoRequestNotFound = errors.New("demo request not found")
+	ErrInvalidDemoRequestStatus    = errors.New("invalid demo request status")
+	ErrDemoRequestNotFound         = errors.New("demo request not found")
 	ErrDemoRequestStoreUnavailable = errors.New("demo request store unavailable")
 )
 
@@ -62,4 +62,3 @@ func (s *Store) SetDemoRequestStatus(id, status string) (*DemoRequest, error) {
 	confirmed := *d
 	return &confirmed, nil
 }
-
