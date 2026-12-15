@@ -246,10 +246,11 @@ type Store struct {
 	AuthTokens   map[string]*AuthToken         `json:"auth_tokens,omitempty"`
 	AuthAudit    []AuthAuditEvent              `json:"auth_audit,omitempty"`
 	PlanChanges  map[string]*PlanChangeRequest `json:"plan_changes,omitempty"`
+	CustomerProfiles map[string]*CustomerProfile `json:"customer_profiles,omitempty"`
 }
 
 func NewStore(path string) (*Store, error) {
-	s := &Store{path: path, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}, Reminders: map[string]*Reminder{}, AuthUsers: map[string]*AuthUser{}, Sessions: map[string]*StoredSession{}}
+	s := &Store{path: path, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}, Reminders: map[string]*Reminder{}, AuthUsers: map[string]*AuthUser{}, Sessions: map[string]*StoredSession{}, CustomerProfiles: map[string]*CustomerProfile{}}
 	if path != "" {
 		if b, err := os.ReadFile(path); err == nil {
 			if err := json.Unmarshal(b, s); err != nil {
@@ -278,6 +279,9 @@ func NewStore(path string) (*Store, error) {
 			}
 			if s.Sessions == nil {
 				s.Sessions = map[string]*StoredSession{}
+			}
+			if s.CustomerProfiles == nil {
+				s.CustomerProfiles = map[string]*CustomerProfile{}
 			}
 		}
 	}

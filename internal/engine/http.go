@@ -172,6 +172,7 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	mux.HandleFunc("POST /api/v1/auth/logout", auth.handleLogout)
 	registerOnboardingRoutes(mux, s, auth)
 	registerCustomerRoutes(mux, s, auth)
+	registerCustomerAccountRoutes(mux, s, auth)
 	// Tenant access gate for subdomain routing (ZB-4): allowed only while
 	// the tenant is provisioned and its subscription is in period.
 	mux.HandleFunc("GET /api/v1/tenant/{slug}/access", func(w http.ResponseWriter, r *http.Request) {

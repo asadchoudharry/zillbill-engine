@@ -231,7 +231,9 @@ func (s *Store) SetOwnPassword(email, name, password string, now time.Time) erro
 	}
 	if s.pg != nil {
 		tag, err := s.pg.Exec(context.Background(), `INSERT INTO auth_users(id,email,name,phone,password_hash,created_at)
-			VALUES($1,$2,$3,'',$4,$5) ON CONFLICT(email) DO NOTHING`,
+			SELECT $1,$2,COALESCE(NULLIF(p.display_name,''),$3),COALESCE(p.phone,''),$4,$5
+			FROM (SELECT 1) seed LEFT JOIN customer_profiles p ON p.email=$2
+			ON CONFLICT(email) DO NOTHING`,
 			newID(), email, strings.TrimSpace(name), hash, now)
 		if err == nil && tag.RowsAffected() == 0 {
 			return errAuthExists
@@ -248,7 +250,11 @@ func (s *Store) SetOwnPassword(email, name, password string, now time.Time) erro
 			return errAuthExists
 		}
 	}
-	u := &AuthUser{ID: newID(), Email: email, Name: strings.TrimSpace(name),
+	displayName, phone := strings.TrimSpace(name), ""
+	if profile := s.CustomerProfiles[email]; profile != nil {
+		displayName, phone = profile.DisplayName, profile.Phone
+	}
+	u := &AuthUser{ID: newID(), Email: email, Name: displayName, Phone: phone,
 		PasswordHash: hash, CreatedAt: now, Provider: "local"}
 	s.AuthUsers[u.ID] = u
 	return s.save()
@@ -272,21 +278,27 @@ func (s *Store) DeleteAuthUser(email string) {
 }
 
 func (a *authService) createSession(w http.ResponseWriter, email, name string, ttl time.Duration) (*session, error) {
+	return a.createSessionForRequest(w, nil, email, name, ttl)
+}
+
+func (a *authService) createSessionForRequest(w http.ResponseWriter, r *http.Request, email, name string, ttl time.Duration) (*session, error) {
 	if ttl <= 0 {
 		ttl = a.cfg.SessionTTL
 	}
 	if ttl <= 0 {
 		ttl = 8 * time.Hour
 	}
-	expires := a.now().Add(ttl)
+	now := a.now().UTC()
+	expires := now.Add(ttl)
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, err
 	}
 	id := base64.RawURLEncoding.EncodeToString(raw)
-	sess := &session{Subject: "own:" + email, Email: email, Name: name,
+	sess := &session{SessionID: newID(), CreatedAt: now, LastSeenAt: now, DeviceLabel: requestDeviceLabel(r),
+		Subject: "own:" + email, Email: email, Name: name,
 		MasterAdmin: IsMasterAdmin(email), ExpiresAt: expires, Durable: true}
-	if err := a.persistSession(id, sess); err != nil {
+	if err := a.persistSession(id, sess, r); err != nil {
 		return nil, err
 	}
 	setSessionCookie(w, id, expires, ttl)
@@ -343,7 +355,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			}
 			return
 		}
-		sess, err := auth.createSession(w, u.Email, u.Name, 0)
+		sess, err := auth.createSessionForRequest(w, r, u.Email, u.Name, 0)
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": "could not create session"})
 			return
@@ -386,7 +398,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 		if in.Remember {
 			ttl = 30 * 24 * time.Hour
 		}
-		sess, err := auth.createSession(w, normalizeEmail(in.Email), name, ttl)
+		sess, err := auth.createSessionForRequest(w, r, normalizeEmail(in.Email), name, ttl)
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": "could not create session"})
 			return
@@ -443,6 +455,10 @@ type StoredSession struct {
 	Name        string    `json:"name"`
 	MasterAdmin bool      `json:"master_admin"`
 	ExpiresAt   time.Time `json:"expires_at"`
+	SessionID   string    `json:"session_id,omitempty"`
+	CreatedAt   time.Time `json:"created_at,omitempty"`
+	LastSeenAt  time.Time `json:"last_seen_at,omitempty"`
+	DeviceLabel string    `json:"device_label,omitempty"`
 }
 
 func sessionIDHash(id string) string {
@@ -450,64 +466,83 @@ func sessionIDHash(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (a *authService) persistSession(id string, sess *session) error {
+func (a *authService) persistSession(id string, sess *session, requests ...*http.Request) error {
 	if a.store == nil {
 		return errors.New("session store unavailable")
 	}
-	stored := &StoredSession{Subject: sess.Subject, Email: sess.Email, Name: sess.Name,
-		MasterAdmin: sess.MasterAdmin, ExpiresAt: sess.ExpiresAt}
+	now := a.now().UTC()
+	if sess.SessionID == "" { sess.SessionID = newID() }
+	if sess.CreatedAt.IsZero() { sess.CreatedAt = now }
+	if sess.LastSeenAt.IsZero() { sess.LastSeenAt = sess.CreatedAt }
+	if sess.DeviceLabel == "" {
+		var r *http.Request
+		if len(requests) > 0 { r = requests[0] }
+		sess.DeviceLabel = requestDeviceLabel(r)
+	}
+	sess.IDHash = sessionIDHash(id)
+	stored := &StoredSession{
+		Subject: sess.Subject, Email: sess.Email, Name: sess.Name,
+		MasterAdmin: sess.MasterAdmin, ExpiresAt: sess.ExpiresAt,
+		SessionID: sess.SessionID, CreatedAt: sess.CreatedAt,
+		LastSeenAt: sess.LastSeenAt, DeviceLabel: sess.DeviceLabel,
+	}
 	s := a.store
 	if s.pg != nil {
-		_, err := s.pg.Exec(context.Background(), `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject)
-			VALUES($1,$2,$3,$4,$5,$6)`,
-			sessionIDHash(id), stored.Email, stored.Name, stored.MasterAdmin, stored.ExpiresAt, stored.Subject)
+		_, err := s.pg.Exec(context.Background(), `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			sess.IDHash, stored.Email, stored.Name, stored.MasterAdmin, stored.ExpiresAt, stored.Subject,
+			stored.SessionID, stored.CreatedAt, stored.LastSeenAt, stored.DeviceLabel)
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.Sessions == nil {
-		s.Sessions = map[string]*StoredSession{}
-	}
-	s.Sessions[sessionIDHash(id)] = stored
-	if err := s.save(); err != nil {
-		delete(s.Sessions, sessionIDHash(id))
-		return err
-	}
+	if s.Sessions == nil { s.Sessions = map[string]*StoredSession{} }
+	key := sess.IDHash
+	s.Sessions[key] = stored
+	if err := s.save(); err != nil { delete(s.Sessions, key); return err }
 	return nil
 }
 
 func (a *authService) loadStoredSession(id string) *session {
-	if a.store == nil {
-		return nil
-	}
+	if a.store == nil { return nil }
 	s := a.store
 	var stored *StoredSession
 	if s.pg != nil {
 		st := &StoredSession{}
-		err := s.pg.QueryRow(context.Background(), `SELECT email,name,master_admin,expires_at,subject
+		err := s.pg.QueryRow(context.Background(), `SELECT email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label
 			FROM auth_sessions WHERE id_hash=$1`, sessionIDHash(id)).
-			Scan(&st.Email, &st.Name, &st.MasterAdmin, &st.ExpiresAt, &st.Subject)
-		if err != nil {
-			return nil
-		}
+			Scan(&st.Email, &st.Name, &st.MasterAdmin, &st.ExpiresAt, &st.Subject,
+				&st.SessionID, &st.CreatedAt, &st.LastSeenAt, &st.DeviceLabel)
+		if err != nil { return nil }
 		stored = st
 	} else {
 		s.mu.Lock()
-		stored = s.Sessions[sessionIDHash(id)]
+		if current := s.Sessions[sessionIDHash(id)]; current != nil {
+			copy := *current
+			stored = &copy
+		}
 		s.mu.Unlock()
 	}
 	if stored == nil || !a.now().Before(stored.ExpiresAt) {
-		if stored != nil {
-			a.deleteStoredSession(id)
-		}
+		if stored != nil { _ = a.deleteStoredSession(id) }
 		return nil
 	}
-	subject := stored.Subject
-	if subject == "" {
-		subject = "own:" + stored.Email
+	if stored.SessionID == "" { stored.SessionID = legacySessionPublicID(sessionIDHash(id)) }
+	if stored.CreatedAt.IsZero() { stored.CreatedAt = stored.ExpiresAt.Add(-8 * time.Hour) }
+	if stored.LastSeenAt.IsZero() { stored.LastSeenAt = stored.CreatedAt }
+	if stored.DeviceLabel == "" { stored.DeviceLabel = "Previously signed-in device" }
+	now := a.now().UTC()
+	if now.Sub(stored.LastSeenAt) >= sessionLastSeenInterval {
+		if err := a.touchStoredSession(id, now); err == nil { stored.LastSeenAt = now }
 	}
-	return &session{Subject: subject, Email: stored.Email, Name: stored.Name,
-		MasterAdmin: stored.MasterAdmin && IsMasterAdmin(stored.Email), ExpiresAt: stored.ExpiresAt, Durable: true}
+	subject := stored.Subject
+	if subject == "" { subject = "own:" + stored.Email }
+	return &session{
+		Subject: subject, Email: stored.Email, Name: stored.Name,
+		MasterAdmin: stored.MasterAdmin && IsMasterAdmin(stored.Email), ExpiresAt: stored.ExpiresAt,
+		SessionID: stored.SessionID, IDHash: sessionIDHash(id), CreatedAt: stored.CreatedAt,
+		LastSeenAt: stored.LastSeenAt, DeviceLabel: stored.DeviceLabel, Durable: true,
+	}
 }
 
 func (a *authService) deleteStoredSession(id string) error {

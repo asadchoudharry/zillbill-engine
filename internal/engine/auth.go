@@ -33,6 +33,11 @@ type session struct {
 	Name        string
 	MasterAdmin bool
 	ExpiresAt   time.Time
+	SessionID   string
+	IDHash      string
+	CreatedAt   time.Time
+	LastSeenAt  time.Time
+	DeviceLabel string
 	// Durable sessions are backed by the store; revocation there
 	// (logout/reset) must win over this process's cache.
 	Durable bool
@@ -210,9 +215,10 @@ func (a *authService) handleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := base64.RawURLEncoding.EncodeToString(raw)
-	sess := &session{Subject: idClaims.Subject, Email: normalizeEmail(idClaims.Email), Name: name,
+	sess := &session{SessionID: newID(), CreatedAt: now.UTC(), LastSeenAt: now.UTC(), DeviceLabel: requestDeviceLabel(r),
+		Subject: idClaims.Subject, Email: normalizeEmail(idClaims.Email), Name: name,
 		MasterAdmin: IsMasterAdmin(idClaims.Email), ExpiresAt: expires, Durable: true}
-	if err := a.persistSession(id, sess); err != nil {
+	if err := a.persistSession(id, sess, r); err != nil {
 		writeJSON(w, 503, map[string]string{"error": "could not create session"})
 		return
 	}

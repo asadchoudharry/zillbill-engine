@@ -118,6 +118,18 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS subject TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS auth_sessions_email_idx ON auth_sessions(email);
 CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
+ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS session_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS device_label TEXT NOT NULL DEFAULT 'Previously signed-in device';
+UPDATE auth_sessions SET session_id=substr(md5(id_hash),1,24) WHERE session_id='';
+CREATE UNIQUE INDEX IF NOT EXISTS auth_sessions_session_id_idx ON auth_sessions(session_id);
+CREATE TABLE IF NOT EXISTS customer_profiles (
+	email TEXT PRIMARY KEY,
+	display_name TEXT NOT NULL,
+	phone TEXT NOT NULL DEFAULT '',
+	updated_at TIMESTAMPTZ NOT NULL
+);
 CREATE TABLE IF NOT EXISTS auth_tokens (
 	email TEXT NOT NULL REFERENCES auth_users(email) ON DELETE CASCADE,
 	purpose TEXT NOT NULL CHECK (purpose IN ('reset','verify')),
@@ -173,7 +185,7 @@ func NewPostgresStore(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("migrate postgres: %w", err)
 	}
-	return &Store{pg: pool, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}, Reminders: map[string]*Reminder{}, AuthUsers: map[string]*AuthUser{}, Sessions: map[string]*StoredSession{}}, nil
+	return &Store{pg: pool, Accounts: map[string]*Account{}, Subs: map[string]*Subscription{}, Invoices: map[string]*Invoice{}, Tenants: map[string]*Tenant{}, DemoRequests: map[string]*DemoRequest{}, Reminders: map[string]*Reminder{}, AuthUsers: map[string]*AuthUser{}, Sessions: map[string]*StoredSession{}, CustomerProfiles: map[string]*CustomerProfile{}}, nil
 }
 
 // Close releases the Postgres pool (no-op for the JSON store).

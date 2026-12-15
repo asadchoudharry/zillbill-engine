@@ -475,7 +475,7 @@ func authRequestSafety(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/auth/") || strings.HasPrefix(r.URL.Path, "/api/v1/admin/") || strings.HasPrefix(r.URL.Path, "/api/v1/customer/") {
 			w.Header().Set("Cache-Control", "no-store")
-			if r.Method == http.MethodPost {
+			if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
 				origin := r.Header.Get("Origin")
 				if origin != "" && origin != "https://zillbill.com" && origin != "https://www.zillbill.com" && origin != "https://app.zillbill.com" {
 					writeJSON(w, 403, map[string]string{"error": "Origin not allowed"})

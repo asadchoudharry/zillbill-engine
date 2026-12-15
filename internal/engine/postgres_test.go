@@ -25,7 +25,7 @@ func TestPostgresStoreCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.pg.Exec(ctx, `TRUNCATE customer_plan_changes, reminders, demo_requests, invoices, tenants, subscriptions, accounts`); err != nil {
+	if _, err := s.pg.Exec(ctx, `TRUNCATE customer_plan_changes, customer_profiles, reminders, demo_requests, invoices, tenants, subscriptions, accounts`); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
