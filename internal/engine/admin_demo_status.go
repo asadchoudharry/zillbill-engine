@@ -31,8 +31,8 @@ func (s *Store) SetDemoRequestStatus(id, status string) (*DemoRequest, error) {
 		defer cancel()
 		var d DemoRequest
 		err := s.pg.QueryRow(ctx,
-			§UPDATE demo_requests SET status=$1 WHERE id=$2
-			 RETURNING id,full_name,business_email,phone,restaurant_name,business_type,locations,country,message,status,created_at§,
+			`UPDATE demo_requests SET status=$1 WHERE id=$2
+			 RETURNING id,full_name,business_email,phone,restaurant_name,business_type,locations,country,message,status,created_at`,
 			status, id).
 			Scan(&d.ID, &d.FullName, &d.BusinessEmail, &d.Phone, &d.RestaurantName,
 				&d.BusinessType, &d.Locations, &d.Country, &d.Message, &d.Status, &d.CreatedAt)

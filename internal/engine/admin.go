@@ -240,6 +240,7 @@ func registerAdminRoutes(mux *http.ServeMux, s *Store, admin func(http.HandlerFu
 		writeJSON(w, 200, map[string]any{"invoices": out, "count": len(out)})
 	}))
 	mux.HandleFunc("POST /api/v1/admin/demo-requests/{id}/status", admin(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		var in struct {
 			Status string `json:"status"`
 		}
