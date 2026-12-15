@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type AuthUser struct {
@@ -39,6 +41,7 @@ type AuthUser struct {
 var (
 	errAuthExists      = errors.New("account already exists")
 	errAuthInvalid     = errors.New("invalid credentials")
+	errAuthUnavailable = errors.New("authentication service unavailable")
 	errAuthLocked      = errors.New("account temporarily locked")
 	errWeakPassword    = errors.New("password must be 10 to 256 characters with upper, lower and a number")
 	errInvalidIdentity = errors.New("name and a valid email are required")
@@ -137,19 +140,44 @@ const (
 // AuthenticateOwn checks email+password against auth_users, with
 // lockout after repeated failures. A legacy tenant account whose
 // password hash was set by the old signup may also sign in.
-func (s *Store) AuthenticateOwn(email, password string, now time.Time) (name string, err error) {
-	email = normalizeEmail(email)
-	if s.pg != nil {
-		return s.authenticateOwnPG(email, password, now)
+func authStoreReadError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+	return errAuthUnavailable
+}
+
+// AuthenticateOwn checks email+password against auth_users, with lockout
+// after repeated failures. Storage failures are distinct from bad credentials.
+func (s *Store) AuthenticateOwn(ctx context.Context, email, password string, now time.Time) (name string, err error) {
+	email = normalizeEmail(email)
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if s.pg != nil {
+		return s.authenticateOwnPG(ctx, email, password, now)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	for _, u := range s.AuthUsers {
+		if u == nil {
+			return "", errAuthUnavailable
+		}
 		if u.Email != email {
 			continue
 		}
 		if u.LockedUntil != nil && now.Before(*u.LockedUntil) {
 			return "", errAuthLocked
+		}
+		oldAttempts := u.FailedAttempts
+		var oldLocked *time.Time
+		if u.LockedUntil != nil {
+			previous := *u.LockedUntil
+			oldLocked = &previous
 		}
 		if ok, _ := verifyPassword(u.PasswordHash, password); !ok {
 			u.FailedAttempts++
@@ -158,29 +186,43 @@ func (s *Store) AuthenticateOwn(email, password string, now time.Time) (name str
 				u.LockedUntil = &until
 				u.FailedAttempts = 0
 			}
-			_ = s.save()
+			if err := s.save(); err != nil {
+				u.FailedAttempts, u.LockedUntil = oldAttempts, oldLocked
+				return "", errAuthUnavailable
+			}
 			return "", errAuthInvalid
 		}
 		u.FailedAttempts = 0
 		u.LockedUntil = nil
-		_ = s.save()
+		if err := s.save(); err != nil {
+			u.FailedAttempts, u.LockedUntil = oldAttempts, oldLocked
+			return "", errAuthUnavailable
+		}
 		return u.Name, nil
 	}
 	for _, a := range s.Accounts {
-		if a.Email == email {
-			if ok, _ := verifyPassword(a.PasswordHash, password); ok {
-				return a.OwnerName, nil
-			}
-			return "", errAuthInvalid
+		if a == nil {
+			return "", errAuthUnavailable
 		}
+		if normalizeEmail(a.Email) != email {
+			continue
+		}
+		if ok, _ := verifyPassword(a.PasswordHash, password); ok {
+			return a.OwnerName, nil
+		}
+		return "", errAuthInvalid
 	}
 	// Spend comparable time so unknown emails are not obvious.
-	_, _ = hashPassword(password)
+	if _, err := hashPassword(password); err != nil {
+		return "", errAuthUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	return "", errAuthInvalid
 }
 
-func (s *Store) authenticateOwnPG(email, password string, now time.Time) (string, error) {
-	ctx := context.Background()
+func (s *Store) authenticateOwnPG(ctx context.Context, email, password string, now time.Time) (string, error) {
 	u := &AuthUser{}
 	err := s.pg.QueryRow(ctx, `SELECT id,email,name,phone,password_hash,failed_attempts,locked_until,created_at
 		FROM auth_users WHERE email=$1`, email).
@@ -197,14 +239,23 @@ func (s *Store) authenticateOwnPG(email, password string, now time.Time) (string
 				locked = &until
 				failed = 0
 			}
-			_, _ = s.pg.Exec(ctx, `UPDATE auth_users SET failed_attempts=$1, locked_until=$2 WHERE id=$3`,
-				failed, locked, u.ID)
+			if _, err := s.pg.Exec(ctx, `UPDATE auth_users SET failed_attempts=$1, locked_until=$2 WHERE id=$3`,
+				failed, locked, u.ID); err != nil {
+				return "", authStoreReadError(ctx)
+			}
 			return "", errAuthInvalid
 		}
-		_, _ = s.pg.Exec(ctx, `UPDATE auth_users SET failed_attempts=0, locked_until=NULL WHERE id=$1`, u.ID)
+		if _, err := s.pg.Exec(ctx, `UPDATE auth_users SET failed_attempts=0, locked_until=NULL WHERE id=$1`, u.ID); err != nil {
+			return "", authStoreReadError(ctx)
+		}
 		return u.Name, nil
 	}
-	// Legacy tenant-account password fallback.
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", authStoreReadError(ctx)
+	}
+
+	// Legacy tenant-account password fallback. Only a genuine missing auth
+	// user reaches this query; infrastructure failures never become 401s.
 	var ownerName, hash string
 	err = s.pg.QueryRow(ctx, `SELECT COALESCE(owner_name,''),password_hash FROM accounts WHERE email=$1`, email).
 		Scan(&ownerName, &hash)
@@ -214,7 +265,15 @@ func (s *Store) authenticateOwnPG(email, password string, now time.Time) (string
 		}
 		return "", errAuthInvalid
 	}
-	_, _ = hashPassword(password)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", authStoreReadError(ctx)
+	}
+	if _, err := hashPassword(password); err != nil {
+		return "", errAuthUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	return "", errAuthInvalid
 }
 
@@ -383,15 +442,21 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 		if !auth.checkTurnstile(w, r, in.TurnstileToken) {
 			return
 		}
-		name, err := s.AuthenticateOwn(in.Email, in.Password, auth.now().UTC())
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		name, err := s.AuthenticateOwn(ctx, in.Email, in.Password, auth.now().UTC())
 		if errors.Is(err, errAuthLocked) {
 			s.auditAuth(in.Email, "lockout", "rejected", auth.now())
-			writeJSON(w, 429, map[string]string{"error": "Too many wrong attempts. Please wait 15 minutes and try again."})
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "Too many wrong attempts. Please wait 15 minutes and try again."})
+			return
+		}
+		if errors.Is(err, errAuthInvalid) {
+			s.auditAuth(in.Email, "login", "rejected", auth.now())
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Email or password is incorrect."})
 			return
 		}
 		if err != nil {
-			s.auditAuth(in.Email, "login", "rejected", auth.now())
-			writeJSON(w, 401, map[string]string{"error": "Email or password is incorrect."})
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Sign-in service is temporarily unavailable. Please retry."})
 			return
 		}
 		ttl := time.Duration(0)

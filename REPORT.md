@@ -1,5 +1,71 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Context-aware workspace snapshot and fail-closed dashboard/onboarding reads
+
+Repository: asadchoudharry/zillbill-engine
+Branch: chatgpt/tenant-lookup-errors
+Preserved parent: 6b6a04d8ec27829148adc19afbefd6f67f56eba2
+Implementation: 5121db8fd0bd9ca4231755a8b66b6b91f687052b
+Onboard call-site migration: e8a6cc4b2ab708a71035e14e664e1f963cc455fd
+Workspace JSON/PostgreSQL regression coverage: 94aad03b19b8d4137cdd895afa500d87b3f02ca4
+Additional duplicate-account and malformed-menu coverage: f2bbea846cc2f19ac58044009348bb32ee999428
+Final report update: pending.
+
+### Delivered
+
+- Replaced nil-only `WorkspaceByEmail(email)` with `WorkspaceByEmail(ctx, email) (*Workspace, error)` and context-aware `workspaceByEmailPG(ctx, email)`.
+- Added `ErrWorkspaceNotFound` for a genuinely absent account and `ErrWorkspaceUnavailable` for storage, query, scan, malformed-data, duplicate-account and required-relation failures. Request cancellation/deadline is propagated.
+- PostgreSQL workspace retrieval now runs in one read-only `REPEATABLE READ` transaction, reading account, required subscription, required tenant and optional latest invoice from one snapshot. Query, scan, JSON decode and commit failures are not converted into an empty workspace.
+- JSON-store retrieval holds the store lock for the whole snapshot, detects nil/duplicate/incomplete records, selects the latest subscription by period end then ID, the canonical tenant by slug then ID, and latest invoice by created time then ID. Returned account/subscription/tenant/menu/invoice/paid-at values are copied; the account password hash is omitted.
+- `GET /api/v1/dashboard` preserves the existing successful JSON contract and returns the existing `onboarded:false` response only for `ErrWorkspaceNotFound`. Required read/integrity failures now return generic HTTP 503 rather than a misleading successful empty dashboard.
+- `POST /api/v1/onboarding` uses the request context and does not treat an existing but incomplete workspace or a read failure as a new identity. A race is considered an idempotent success only when a complete workspace can be read.
+- Updated every in-repository `Onboard` and `WorkspaceByEmail` call site to the context-aware signatures.
+
+### Regression coverage authored
+
+- JSON: missing account vs incomplete account, deterministic subscription/tenant/invoice selection, copy isolation, password-hash omission, duplicate identity records, cancellation and idempotent onboarding.
+- HTTP/JSON: new identity remains HTTP 200 with `onboarded:false`; an existing incomplete account returns HTTP 503 from dashboard and onboarding without creating duplicate account rows.
+- PostgreSQL: repeatable-read workspace snapshot, missing account classification, required tenant missing, malformed menu JSON, subscription query failure, dashboard 503 propagation and fail-closed onboarding.
+- PostgreSQL tests use the existing disposable-schema helper and are gated by `ZILLBILL_TEST_DATABASE_URL`.
+
+### Files changed from preserved parent
+
+- `internal/engine/onboarding.go`
+- `internal/engine/customer_test.go`
+- `internal/engine/engine_test.go`
+- `internal/engine/ownauth_test.go`
+- `internal/engine/plans_test.go`
+- `internal/engine/postgres_test.go`
+- `internal/engine/session_management_test.go`
+- `internal/engine/zb5_test.go`
+- `internal/engine/workspace_test.go`
+- `REPORT.md`
+
+### Verification
+
+- Feature branch advanced by normal expected-head commits; no force push, merge, rebase or deployment: PASS.
+- Source review confirms the old nil-only workspace reader and old `Onboard` call signature are removed from the audited runtime/test call sites: PASS.
+- Successful dashboard response shape is preserved; only retrieval/integrity failures now fail with 503: source review PASS.
+- Full `gofmt`, `go test`, `go vet`, race tests and engine build: NOT RUN. Local Go is 1.23.2; repository `go.mod` requires Go 1.24.
+- JSON regression tests: NOT RUN.
+- PostgreSQL regression tests: NOT RUN; no disposable `ZILLBILL_TEST_DATABASE_URL`, PostgreSQL client or server is available in this execution environment.
+- GitHub Actions push workflow: NOT RUN; no workflow run was returned for the branch head.
+- Production deployment: NOT RUN. Muse remains the merge/deploy gate.
+
+### Scope and limitations
+
+No database schema changes or production data changes. No tenant/account/invoice records were read or modified in production. No website repository, original restaurant POS repository, POS/KDS code, Rektrs/Operqon Keycloak realm, pricing or deployment configuration was changed. Muse must run Go 1.24 and the disposable PostgreSQL tests before merge.
+
+### Next queue
+
+Next concrete reliability item: own-login authentication currently uses `context.Background()` for PostgreSQL credential reads and collapses non-`ErrNoRows` database failures into generic invalid credentials (HTTP 401); it also ignores failed-attempt/lockout update errors. Make `AuthenticateOwn` and its PostgreSQL reader context-aware, distinguish invalid credentials from infrastructure failure, return a generic HTTP 503 on storage failure, and add JSON/PostgreSQL plus login-route regression tests. Do not expose database errors or secrets. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery history (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Tenant lookup/access error propagation and legacy demo reader retirement
 
 Repository: asadchoudharry/zillbill-engine
