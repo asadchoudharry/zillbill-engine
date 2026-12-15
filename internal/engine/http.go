@@ -251,6 +251,7 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	mux.HandleFunc("GET /api/v1/admin/auth-audit", admin(auth.handleAuthAudit))
 	registerAdminRoutes(mux, s, admin)
 	registerPlanReviewRoutes(mux, s, admin)
+	registerReminderDeliveryRoutes(mux, s, admin, cfg.AuthMailer != nil)
 	mux.HandleFunc("POST /api/v1/admin/invoices/{id}/mark-paid", admin(func(w http.ResponseWriter, r *http.Request) {
 		inv, err := s.MarkInvoicePaid(r.PathValue("id"), time.Now().UTC())
 		if err != nil {

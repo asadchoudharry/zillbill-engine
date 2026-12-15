@@ -94,6 +94,12 @@ CREATE TABLE IF NOT EXISTS reminders (
 	created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS reminders_status_idx ON reminders(status);
+ALTER TABLE reminders ADD COLUMN IF NOT EXISTS attempt_count INT NOT NULL DEFAULT 0;
+ALTER TABLE reminders ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ;
+ALTER TABLE reminders ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMPTZ;
+ALTER TABLE reminders ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;
+ALTER TABLE reminders ADD COLUMN IF NOT EXISTS last_outcome TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS reminders_dispatch_idx ON reminders(status,next_attempt_at,created_at,id);
 -- Own hosted login identities (2026-12-14). Tenant accounts stay in
 -- accounts; onboarding links them by email after signup.
 CREATE TABLE IF NOT EXISTS auth_users (

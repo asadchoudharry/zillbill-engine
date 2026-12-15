@@ -203,17 +203,20 @@ func (t *Tenant) Public() TenantView {
 		StaffPINSet: t.StaffPINHash != ""}
 }
 
-// Reminder is a queued billing notification. The email sender is not wired
-// yet (SMTP owed), so reminders are queued durably here and dispatched once
-// a sender exists — they are never silently dropped.
+// Reminder tracks a durable delivery attempt separately from billing state.
 type Reminder struct {
-	ID        string    `json:"id"`
-	AccountID string    `json:"account_id"`
-	InvoiceID string    `json:"invoice_id,omitempty"`
-	Kind      string    `json:"kind"` // trial_ending | period_ending | renewal_invoice
-	DedupeKey string    `json:"dedupe_key"`
-	Status    string    `json:"status"` // queued | sent
-	CreatedAt time.Time `json:"created_at"`
+	ID            string     `json:"id"`
+	AccountID     string     `json:"account_id"`
+	InvoiceID     string     `json:"invoice_id,omitempty"`
+	Kind          string     `json:"kind"`
+	DedupeKey     string     `json:"dedupe_key"`
+	Status        string     `json:"status"` // queued | sending | sent | failed | uncertain | suppressed
+	CreatedAt     time.Time  `json:"created_at"`
+	AttemptCount  int        `json:"attempt_count"`
+	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
+	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
+	SentAt        *time.Time `json:"sent_at,omitempty"`
+	LastOutcome   string     `json:"last_outcome,omitempty"`
 }
 
 // DemoRequest is a Book-a-Demo lead from the public landing form.
