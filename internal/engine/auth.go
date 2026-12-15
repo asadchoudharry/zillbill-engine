@@ -222,7 +222,7 @@ func (a *authService) handleCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 503, map[string]string{"error": "could not create session"})
 		return
 	}
-	a.store.auditAuth(sess.Email, "login", "success", a.now())
+	a.store.auditAuthBestEffort(sess.Email, "login", "success", a.now())
 	setSessionCookie(w, id, expires, ttl)
 	writeJSON(w, 200, a.authSessionView(sess))
 }
@@ -311,7 +311,7 @@ func (a *authService) handleLogout(w http.ResponseWriter, r *http.Request) {
 		a.mu.Unlock()
 	}
 	if sess != nil {
-		a.store.auditAuth(sess.Email, "logout", "success", a.now())
+		a.store.auditAuthBestEffort(sess.Email, "logout", "success", a.now())
 	}
 	clearSessionCookies(w)
 	writeJSON(w, 200, map[string]any{"authenticated": false})

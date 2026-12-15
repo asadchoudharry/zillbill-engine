@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -46,7 +47,7 @@ func (s *Store) issueAuthToken(email, purpose string, now time.Time) (string, er
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return "", err
+		return "", errAuthStoreUnavailable
 	}
 	token := base64.RawURLEncoding.EncodeToString(b)
 	lifetime := time.Hour
@@ -238,8 +239,20 @@ func (a *authService) authSessionView(sess *session) map[string]any {
 	return view
 }
 
+// auditAuthBestEffort is reserved for post-transition telemetry. Authentication,
+// credential and session state is already committed at these call sites, so an
+// audit outage must not misreport a successful reset/logout/login as failed.
+// Callers that require durable audit confirmation use recordAuthAudit directly.
+func (s *Store) auditAuthBestEffort(email, action, outcome string, now time.Time) {
+	if err := s.recordAuthAudit(email, action, outcome, now); err != nil {
+		log.Printf("auth audit persistence unavailable")
+	}
+}
+
+// auditAuth kept for live callers outside the upstream rename set
+// (customer plan-change, session management); same best-effort logging.
 func (s *Store) auditAuth(email, action, outcome string, now time.Time) {
-	_ = s.recordAuthAudit(email, action, outcome, now)
+	s.auditAuthBestEffort(email, action, outcome, now)
 }
 
 func (s *Store) recordAuthAudit(email, action, outcome string, now time.Time) error {
@@ -324,7 +337,7 @@ func (a *authService) sendAuthToken(email, purpose, token string) bool {
 	if !ok {
 		outcome = "unavailable"
 	}
-	a.store.auditAuth(email, purpose+"_email", outcome, a.now())
+	a.store.auditAuthBestEffort(email, purpose+"_email", outcome, a.now())
 	return ok
 }
 
@@ -353,7 +366,7 @@ func registerAuthRecoveryRoutes(mux *http.ServeMux, a *authService, ownEnabled f
 			return
 		}
 		token, err := a.store.issueAuthToken(email, "reset", a.now().UTC())
-		a.store.auditAuth(email, "reset_request", "accepted", a.now())
+		a.store.auditAuthBestEffort(email, "reset_request", "accepted", a.now())
 		if err != nil {
 			return
 		}
@@ -361,7 +374,7 @@ func registerAuthRecoveryRoutes(mux *http.ServeMux, a *authService, ownEnabled f
 		case mailSlots <- struct{}{}:
 			go func() { defer func() { <-mailSlots }(); a.sendAuthToken(email, "reset", token) }()
 		default:
-			a.store.auditAuth(email, "reset_email", "unavailable", a.now())
+			a.store.auditAuthBestEffort(email, "reset_email", "unavailable", a.now())
 		}
 	})
 	mux.HandleFunc("POST /api/v1/auth/reset/confirm", rateLimited(confirm, func(w http.ResponseWriter, r *http.Request) {
@@ -381,7 +394,7 @@ func registerAuthRecoveryRoutes(mux *http.ServeMux, a *authService, ownEnabled f
 			writeAuthTokenError(w, err)
 			return
 		}
-		a.store.auditAuth(email, "reset", "success", a.now())
+		a.store.auditAuthBestEffort(email, "reset", "success", a.now())
 		http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: "", Path: "/", Domain: "." + TenantDomain, MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}))
@@ -398,7 +411,7 @@ func registerAuthRecoveryRoutes(mux *http.ServeMux, a *authService, ownEnabled f
 			writeAuthTokenError(w, err)
 			return
 		}
-		a.store.auditAuth(email, "verify", "success", a.now())
+		a.store.auditAuthBestEffort(email, "verify", "success", a.now())
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}))
 	mux.HandleFunc("POST /api/v1/auth/verify/resend", rateLimited(confirm, func(w http.ResponseWriter, r *http.Request) {
