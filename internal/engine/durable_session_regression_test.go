@@ -127,3 +127,27 @@ func TestCustomerRouteSessionStoreFailureIs503(t *testing.T) {
 		t.Fatalf("status=%d body=%s, want 503", rec.Code, rec.Body.String())
 	}
 }
+
+// Auth recovery and OIDC authorize must surface a durable session-store
+// failure as 503, not as 401 / a login redirect.
+func TestAuthHandlerSessionStoreFailureIs503(t *testing.T) {
+	a := newAuthService(OIDCConfig{}, nil) // nil store: lookup unavailable
+	mux := http.NewServeMux()
+	registerAuthRecoveryRoutes(mux, a, func(http.ResponseWriter) bool { return true })
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/verify/resend", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "cookie-secret"})
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("verify/resend status=%d body=%s, want 503", rec.Code, rec.Body.String())
+	}
+
+	svc := &oidcIssuerService{auth: a, codes: map[string]*oidcCode{}}
+	oreq := httptest.NewRequest(http.MethodGet, "/oidc/authorize?response_type=code&client_id=pos&redirect_uri=https://demo.zillbill.com/callback&code_challenge=abc", nil)
+	oreq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "cookie-secret"})
+	orec := httptest.NewRecorder()
+	svc.authorize(orec, oreq)
+	if orec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("oidc authorize status=%d body=%s, want 503", orec.Code, orec.Body.String())
+	}
+}
