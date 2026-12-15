@@ -1,5 +1,56 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Master-admin overview retrieval reliability — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/admin-overview-snapshot.
+Preserved tenant/invoice snapshot parent: 726d4f47b2f384c098fae6e1feecc340b0cc7c93.
+Implementation: 9adb00b4b4f62586d27a182897e20262f570a438.
+Regression tests: 81a46272c3540827d6cb56313aa3a99336779abf.
+Parity-fixture correction: c9ea986cb8ed96a90026bc3c6c28cb8334bd3b86.
+Formatting alignment correction: de71bd9eedc3c246260c04a011f7db2f050e07e5.
+
+### Delivered
+
+- GET /api/v1/admin/overview no longer calls best-effort AdminList() or DemoRequestCount(). It uses adminOverviewView(ctx), backed by the same typed adminListSnapshot(ctx) used for tenant/invoice list reads.
+- PostgreSQL account, subscription, tenant, invoice and demo_requests count reads all execute in the same read-only REPEATABLE READ transaction. Demo count uses SELECT count(*) inside that transaction. Any required Query, Scan, rows.Err, JSON menu decode, count or Commit error fails the whole snapshot.
+- JSON/dev store copies all required records and counts demo requests while holding the same store mutex. Nil account/subscription/tenant/invoice/demo records fail closed. Demo count is rejected if it exceeds the exact JavaScript safe-integer range.
+- The original five JSON keys are preserved: accounts, subscriptions, tenants, invoices, demo_requests. Accounts remain Account.Public() projections; tenants remain Tenant.Public() projections with the existing staff_pin_set boolean restored from a non-secret side map; subscription and invoice record arrays remain raw as before. Empty accounts/tenants remain arrays and empty subscriptions/invoices remain null as before. Demo count remains a JSON number.
+- Route retains existing master-admin middleware, sets Cache-Control: no-store, uses a request-derived ten-second timeout, returns HTTP 200 only for a complete snapshot and generic HTTP 503 without partial collections or database details for any required read failure.
+- Legacy AdminList/adminListPG and DemoRequestCount helpers remain in the package for compatibility but are no longer called by the /api/v1/admin/overview route. No schema, billing mutation, pricing, POS, Keycloak, Operqon or production data changes.
+
+### Files changed
+
+- internal/engine/admin_list_snapshot.go — add demo count to the snapshot and add AdminOverviewView projection.
+- internal/engine/http.go — migrate /api/v1/admin/overview to the context-aware snapshot and explicit 503 handling.
+- internal/engine/admin_overview_test.go — add JSON response-contract/failure tests, JSON/PostgreSQL parity test and PostgreSQL missing-table failure tests.
+- REPORT.md — this delivery report; prior report history preserved below.
+
+### Verification
+
+- GitHub source/test commits and feature branch pushes: PASS (remote commits retrieved).
+- Source inspection confirms /api/v1/admin/overview no longer references AdminList() or DemoRequestCount(): PASS.
+- go.mod requires Go 1.24; local runtime is Go 1.23.2. Full-engine `gofmt`, compile, `go vet`, `go test` and race suite: NOT RUN.
+- Full-file gofmt was NOT RUN. Struct alignment was checked/corrected against gofmt output for the changed declarations; do not treat this as full formatting verification.
+- JSON route contract and failure tests: authored, NOT RUN.
+- PostgreSQL parity and demo-count/collection query-failure tests: authored, NOT RUN. No disposable PostgreSQL DSN or psql executable is available.
+- Full engine HTTP/master-admin integration and live browser/API acceptance: NOT RUN.
+- Production deployment: NOT RUN. Muse remains the merge/deploy gate.
+
+### Limits and notes
+
+The PostgreSQL snapshot depends on the database's REPEATABLE READ transaction semantics; runtime confirmation is pending Muse's PostgreSQL gate. The existing JSON store mutex protects the complete in-process snapshot but does not provide cross-process coordination. The five-key JSON schema is unchanged; the numeric demo_requests Go field is int64 (the previous handler emitted int), with identical JSON number representation. No production records were read or changed.
+
+### Next queue
+
+Next independent item after this delivery: audit remaining consumers of legacy AdminList/adminListPG and DemoRequestCount helpers. The overview, tenant list/detail and invoice list routes now use typed snapshots, but legacy methods remain available and silently suppress PostgreSQL failures. Confirm whether any internal/test-only callers remain; remove dead best-effort helpers only after proving no runtime consumers, or migrate any remaining runtime consumer to the context-aware snapshot. Then review master-admin tenant suspend/activate/trial mutation persistence rollback and explicit response confirmation as a separate queue item. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery history (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Error-aware master-admin tenant and invoice list retrieval — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
