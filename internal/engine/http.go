@@ -177,12 +177,19 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	// Tenant access gate for subdomain routing (ZB-4): allowed only while
 	// the tenant is provisioned and its subscription is in period.
 	mux.HandleFunc("GET /api/v1/tenant/{slug}/access", func(w http.ResponseWriter, r *http.Request) {
-		allowed, tenantStatus, subStatus, found := s.TenantAccess(r.PathValue("slug"), time.Now().UTC())
-		if !found {
-			writeJSON(w, 404, map[string]string{"error": "tenant not found"})
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		allowed, tenantStatus, subStatus, err := s.TenantAccess(ctx, r.PathValue("slug"), time.Now().UTC())
+		if errors.Is(err, ErrTenantNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "tenant not found"})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"slug": r.PathValue("slug"), "allowed": allowed,
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "tenant access lookup unavailable; retry the request"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"slug": r.PathValue("slug"), "allowed": allowed,
 			"tenant_status": tenantStatus, "subscription_status": subStatus})
 	})
 	// Super admin only. Accepted credentials, in order: the BFF session
