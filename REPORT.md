@@ -1,5 +1,48 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Context-aware tenant lookup and fail-closed TLS resolution — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/tenant-lookup-error-awareness-20261215-1424.
+Parent: 0d5cc443ea47643bd797662ca7d442d521780e83 (chatgpt/admin-reader-retirement).
+Implementation commit: 3e34a6fcf5df9ae009b3953d1912fce38a2758f4.
+Tree: b991042ca9fa3c13e74e0375087d5d46d392e2ab.
+
+### Delivered
+
+- Replaced the nil-only TenantBySlug API with TenantBySlug(ctx, slug) returning (*Tenant, error). Empty/reserved/unknown slugs map to ErrTenantNotFound; canceled contexts, corrupt JSON-store records, duplicate matching slugs, PostgreSQL query/scan failures and invalid menu JSON map to ErrTenantStoreUnavailable.
+- PostgreSQL lookup now uses the caller's context, distinguishes pgx.ErrNoRows, and propagates menu JSON decoding failure as unavailable rather than silently returning a partial tenant.
+- JSON lookup checks context before/after the locked scan, rejects nil or ambiguous records, and copies the menu slice so callers cannot mutate the stored menu through the returned value.
+- GET /api/v1/tenant/resolve retains its public tenant projection and 404 for genuinely missing/reserved tenants; it returns generic 503 on storage/lookup failure. It uses a request-derived ten-second timeout.
+- Loopback /internal/tls-ask still denies external callers and unknown tenant hostnames (403). A real tenant is approved only after a successful lookup; storage failures return 503, so an infrastructure fault cannot be mistaken for an unknown tenant and TLS issuance remains fail-closed.
+- Added JSON lookup, context cancellation, missing/reserved slug, corrupt/ambiguous record, menu-copy isolation, PostgreSQL missing-row/menu-decode/query-failure, and public/TLS route classification regression tests.
+- No schema, billing, pricing, payment, account/session, POS, Keycloak, Operqon or production data changes. Original POS repository untouched.
+
+### Files changed
+
+- internal/engine/tenant.go
+- internal/engine/http.go
+- internal/engine/tenant_lookup_test.go (new)
+
+### Verification
+
+- GitHub tree and source commit created from the exact inspected parent: PASS.
+- Feature branch creation: PASS.
+- Changed-file scope is limited to the two engine files and the new lookup test file: PASS by authored tree contents; final GitHub changed-file compare still to verify.
+- Full Go formatting, compile, vet, unit tests and race suite: NOT RUN. No Go 1.24 execution environment or repository checkout was available in this session.
+- JSON and route regressions: authored, NOT RUN.
+- PostgreSQL integration regressions: authored, NOT RUN; require ZILLBILL_TEST_DATABASE_URL pointing to a disposable database.
+- Full engine CI and production API/TLS acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed here.
+
+### Follow-up queue
+
+Next: audit and retire or migrate DemoRequestList/demoRequestListPG, the remaining best-effort PostgreSQL reader identified in the previous audit. Check all call sites first; if it remains runtime-facing, add an error-aware context API and route-level 503 behavior with JSON/PostgreSQL regressions. Preserve existing response contracts. Muse gates, merges and deploys.
+
+---
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Legacy admin reader retirement and tenant mutation reliability — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
