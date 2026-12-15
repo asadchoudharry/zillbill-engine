@@ -1,5 +1,60 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Error-aware master-admin tenant and invoice list retrieval — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/admin-list-error-handling.
+Preserved demo-status mutation parent: 6f7e057ad3433a0a210836b0c2557281c6f2bc1b.
+Implementation: f330938ff7ddc78315556928ead52f244e9c7389.
+Regression tests: 34e6a1bc6393f086730de93c22c8e7a28fd4998f.
+Overview compatibility restore: e81d64ce0ba8e1637ee284416758f6bea0096b7f.
+Formatting commit: c10914d771e3ce9280d78b545af3e0db860431f6.
+No-store correction: a15c46e4bd7669e413a2d15946f0e40ccb84708c.
+Orphan relation fail-closed tests: f3657a656b100574dba3eb6a8d2dcc7621a01eb9.
+Final branch HEAD: f3657a656b100574dba3eb6a8d2dcc7621a01eb9.
+
+### Delivered
+
+- GET /api/v1/admin/tenants, GET /api/v1/admin/tenants/{slug} and GET /api/v1/admin/invoices now use typed error-returning snapshot reads. Preserve their existing JSON collection/detail shapes and count fields. Add Cache-Control: no-store and request-derived ten-second deadlines. Any required read, row scan, JSON menu decode or commit failure returns generic HTTP 503 without partial tenant/invoice arrays or raw database details.
+- PostgreSQL reads accounts, subscriptions, tenants and invoices through one read-only REPEATABLE READ transaction. Each query checks Query errors; a shared row collector checks every Scan and rows.Err and closes rows; commit errors propagate. No password hash is selected. Staff PIN is projected as a boolean, not read into the public view.
+- JSON store reads all maps under one store mutex, rejects nil records, copies subscription/invoice values and PaidAt, deep-copies menu items, omits account password hashes and converts staff PIN hashes to a boolean. It fails closed on orphaned tenant/invoice account references.
+- Tenant view preserves latest subscription and invoice selection, with deterministic ID tie-breaks; invoice view preserves existing invoice fields and due date. JSON and PostgreSQL use the same deterministic selection/order rules. Multiple tenants for one account select the lexicographically smallest slug for the invoice association.
+- Existing AdminList/adminListPG are retained solely for the pre-existing /api/v1/admin/overview path, which was explicitly outside this queue item. The tenant/invoice list and tenant detail routes no longer call those best-effort helpers. Overview behavior is preserved and remains a separately queued hardening item.
+- Existing master-admin route authorization remains unchanged. No website, billing, pricing, payment, native POS, Keycloak, Operqon or production data changes.
+
+### Files changed (diff from preserved parent)
+
+- internal/engine/admin.go — 28 additions / 79 deletions; route integration and removal of old best-effort view builder.
+- internal/engine/admin_list_snapshot.go — new; 306 lines, typed JSON/PG snapshot and view builders.
+- internal/engine/admin_list_snapshot_test.go — new; 204 lines, JSON, parity, auth, no-secret and failure regressions.
+
+### Verification evidence
+
+- GitHub branch push and final HEAD verified: PASS.
+- GitHub compare from preserved parent 6f7e057ad3433a0a210836b0c2557281c6f2bc1b confirms exactly 3 changed files (admin.go modified, snapshot source/test added): PASS.
+- Final committed source blob admin_list_snapshot.go: 0e11deb3bd9ac61194abc6bc4c6f3f87fa5df992; final committed test blob admin_list_snapshot_test.go: 72b47a7746bc5d83460df8a72fa43fb47903b3ed. Both match local git hash-object after gofmt: PASS.
+- gofmt -l on exact committed snapshot source/test: PASS (no output).
+- Isolated Go 1.23.2 harness compiled the exact committed production snapshot source with minimal domain types and a local pgx interface stub. `go test -race -v ./...`: 3 PASS, 0 FAIL, 0 SKIP; `go vet ./...`: PASS. Covered JSON tenant/invoice views, copy isolation, PIN-hash non-disclosure through boolean view, nil records and orphan relations. This harness does not execute the real pgx implementation or full engine.
+- Committed TestAdminListSnapshotJSONViewsAndRoutes, TestAdminListSnapshotJSONMissingRelationsFailClosed, TestAdminListSnapshotPostgresParity and TestAdminListSnapshotPostgresQueryAndScanFailures: authored, NOT RUN in the full engine.
+- Full engine gofmt/build, go vet, go test, race suite: NOT RUN. Repository requires Go 1.24; local Go 1.23.2. No complete checkout attempted.
+- Real PostgreSQL REPEATABLE READ integration, query/scan failure HTTP 503 tests and JSON/PG parity: NOT RUN. No disposable PostgreSQL server/DSN or psql binary was available.
+- Live master-admin browser/API acceptance: NOT RUN.
+- Production deployment: NOT RUN.
+
+### Limits and follow-up
+
+JSON mutex acquisition itself is not cancellable; context is checked before and after the locked copy. PostgreSQL query/scan/commit errors are propagated but not logged with raw SQL or returned to the client. The lexicographically smallest tenant slug is now the deterministic invoice slug association for multi-branch accounts; confirm this presentation choice with Muse if the owner expects a primary-branch designation. Existing /api/v1/admin/overview still uses legacy best-effort AdminList/adminListPG and remains out of scope for this slice. No production records were read or modified.
+
+### Next queue
+
+Next independent item: error-aware master-admin overview retrieval. The overview endpoint still calls AdminList/adminListPG and DemoRequestCount, whose PostgreSQL readers can silently suppress query/scan errors or return zero. Migrate overview to a single context-aware read-only snapshot (including demo-request count) and generic 503 on any required read failure; preserve the existing overview JSON contract and master-admin authorization. Add JSON/PostgreSQL parity and missing-table/scan failure tests. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery history (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Error-aware master-admin demo lead status mutations — source delivered, Muse gate pending
 
 Branch: chatgpt/demo-status-mutations.
