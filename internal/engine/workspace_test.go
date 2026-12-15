@@ -86,6 +86,10 @@ func TestWorkspaceByEmailJSONSnapshotAndIntegrity(t *testing.T) {
 	if _, err := s.WorkspaceByEmail(cancelled, email); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled workspace lookup: %v", err)
 	}
+	s.Accounts["duplicate"] = &Account{ID: "duplicate", Email: email}
+	if _, err := s.WorkspaceByEmail(ctx, email); !errors.Is(err, ErrWorkspaceUnavailable) {
+		t.Fatalf("duplicate identity account must fail closed: %v", err)
+	}
 }
 
 func TestWorkspaceDashboardNotFoundVersusUnavailable(t *testing.T) {
@@ -154,6 +158,20 @@ func TestWorkspaceByEmailPostgresSnapshotAndRouteFailures(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "\"onboarded\":true") ||
 		!strings.Contains(rec.Body.String(), fixture.slug) || strings.Contains(rec.Body.String(), "password_hash") {
 		t.Fatalf("PostgreSQL dashboard snapshot: %d %s", rec.Code, rec.Body.String())
+	}
+
+	if _, err := s.pg.Exec(ctx, "UPDATE tenants SET menu_items='{\"invalid\":true}'::jsonb WHERE account_id=$1", fixture.account); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.WorkspaceByEmail(ctx, email); !errors.Is(err, ErrWorkspaceUnavailable) {
+		t.Fatalf("malformed tenant menu JSON: %v", err)
+	}
+	rec = ownAuthCall(t, h, http.MethodGet, "/api/v1/dashboard", "", cookie)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("dashboard masked malformed tenant JSON: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := s.pg.Exec(ctx, "UPDATE tenants SET menu_items='[]'::jsonb WHERE account_id=$1", fixture.account); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := s.pg.Exec(ctx, "DELETE FROM tenants WHERE account_id=$1", fixture.account); err != nil {
