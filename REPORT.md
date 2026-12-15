@@ -1947,3 +1947,29 @@ Run the new Go suite on exact updated HEAD and fix any compile/runtime failures.
 - Push-triggered run `49654200614` on HEAD `98f211763a60139439b97c366780edae6026e107` entered the browser job but failed at `Require disposable test environment`: the three required `ZILLBILL_E2E_*` secrets are not configured. npm install, Chromium install and browser tests were skipped. This is NOT RUN, not a browser test failure and not a PASS.
 - Workflow updated to require repository variable `ZILLBILL_E2E_ENABLED=true` before provisioning the browser runner. Without that explicit opt-in, the job is skipped cleanly; when enabled, missing secrets still fail preflight. Actual browser execution remains blocked pending a disposable HTTPS endpoint and test credentials.
 - Go workflow run `49654200658` is the exact-HEAD `98f2117...` run; status was still IN PROGRESS at latest poll. Earlier run `49653045707` passed Go 1.24 format, vet, unit/PostgreSQL integration and race/PostgreSQL integration on `e6a8912...`.
+
+
+### Latest verified CI and browser environment gate — 2026-12-16
+
+#### Exact Go CI
+- Run `49653045707` on exact HEAD `e6a8912ffdfb450885ce2ccdc769d6ad43b2473c`: SUCCESS. Go 1.24 setup, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS.
+- Run `49654200658` on exact HEAD `98f211763a60139439b97c366780edae6026e107`: SUCCESS. All Go 1.24, format, vet, unit/PostgreSQL, race/PostgreSQL and cleanup steps PASS. This validates the expanded route outage matrix and OIDC outage test after imports were fixed.
+- Latest branch HEAD before this report append: `30586d594dab890a5dff5d50959ccd2e11c9bdf4`. Run `49657492849` is queued/running against this exact HEAD; latest poll shows job created but Go setup still in progress. Do not claim final status yet.
+
+#### Real Chromium test workflow
+- First push run `49652389013`: FAILURE / zero jobs because the workflow did not include a push trigger; no browser test executed.
+- Corrected push run `49654200614`: browser job started but failed the disposable-environment preflight because `ZILLBILL_E2E_BASE_URL`, `ZILLBILL_E2E_EMAIL`, and `ZILLBILL_E2E_PASSWORD` were not configured. npm install, Chromium installation and Playwright tests were SKIPPED. This is environment-blocked / NOT RUN, not a browser test failure or PASS.
+- Workflow now requires repository variable `ZILLBILL_E2E_ENABLED=true` to provision the browser runner; secrets are checked explicitly. Browser suite remains NOT RUN until an owner-provided disposable HTTPS test environment and test credentials exist.
+- No production site or live customer account was accessed.
+
+#### Source delivery
+- `browser-tests/package.json`, `browser-tests/playwright.config.mjs`, `browser-tests/session-cookie.spec.mjs` provide Chromium tests for duplicate host-only + parent-domain cookie logout and current-session revocation.
+- `.github/workflows/zillbill-browser-auth.yml` supports push validation and manual dispatch, gated by explicit disposable-environment opt-in.
+- `internal/engine/auth_session_plan_regression_test.go` adds 503 coverage for all customer account routes (profile read/update, sessions list/bulk revoke/individual revoke, password change, security events), customer invoices, verification resend, onboarding, dashboard and OIDC authorize. Source test is covered by run 49654200658 PASS.
+
+#### Remaining acceptance
+- Go unit/PostgreSQL/race gates: PASS on e6a8912 and 98f2117 exact SHAs.
+- Exact latest HEAD 30586d5: workflow in progress; NOT YET VERIFIED.
+- Browser Chromium duplicate-cookie jar tests: NOT RUN (disposable environment credentials unavailable).
+- Real browser logout and individual revocation: NOT RUN.
+- Muse release gate/merge/deploy: NOT RUN.
