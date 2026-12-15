@@ -1,5 +1,57 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Legacy demo request reader retirement — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/demo-request-list-retirement-20261215-1646.
+Parent: f2e0a8c40063fe9d962022375b6f9a2dd3667953 (chatgpt/tenant-lookup-error-awareness-20261215-1424).
+Source implementation commit: 4ed51f7cec84296253c7fcbe875ae9766f33e19a.
+Tree: c2bbc7f5d6b2dd4ea48be1ff270548a657754eb7.
+
+### Audit findings
+
+- Audited all 61 Go files in the repository tree (engine production code, tests and cmd entry point). The only runtime-source references were the legacy Store.DemoRequestList definition/call into demoRequestListPG and the PostgreSQL helper definition; the only actual call site was test-only in internal/engine/lead_test.go.
+- No production runtime route or service called DemoRequestList or demoRequestListPG. The live master-admin demo-request endpoint already uses listAdminDemoPage(ctx, params), which propagates PostgreSQL Query, Scan and rows.Err failures, checks request cancellation, rejects corrupt JSON-store records, and returns a generic HTTP 503 with Cache-Control: no-store on failure.
+- Existing admin demo pagination tests already cover authorization, filter/pagination validation, ordering, response fields/defaults, JSON nil-record failure and PostgreSQL query failure. Therefore no replacement API or route contract change was necessary.
+
+### Delivered
+
+- Removed the obsolete best-effort Store.DemoRequestList and Store.demoRequestListPG readers. Their silent nil/partial-list failure behavior is no longer available to future runtime callers.
+- Removed the stale DemoRequestCount/DemoRequestList comment and now-unused sort import from engine.go.
+- Migrated the sole test call site in lead_test.go to listAdminDemoPage(context.Background(), adminDemoParams{Limit: 1}), checking the returned error, has-more flag and item count before asserting the webhook mapping.
+- Added TestAdminDemoPageHonorsCanceledContext to ensure cancellation is surfaced as context.Canceled rather than converted into an empty successful page.
+- Preserved GET /api/v1/admin/demo-requests route, JSON response keys, pagination/filter defaults, sort order, status/search behavior, authorization and generic 503 failure response. No API, schema, billing, pricing, payment, account/session, POS, Keycloak, Operqon or production data changes. Original POS repository untouched.
+
+### Files changed
+
+- internal/engine/engine.go
+- internal/engine/postgres.go
+- internal/engine/lead_test.go
+- internal/engine/admin_demo_page_test.go
+- REPORT.md — this delivery record; prior history preserved below.
+
+### Verification
+
+- GitHub feature branch created from the exact inspected parent: PASS.
+- Source commit and branch ref creation: PASS.
+- Repository-wide Go call-site audit (61 files): PASS; only the legacy definitions and one test-only caller existed before retirement.
+- Changed-file scope: PASS by authored tree contents; final GitHub compare verification pending.
+- Legacy reader removal: source edits remove both method names and unused sort import; final ref/source audit pending.
+- Context-cancellation regression: authored, NOT RUN.
+- Existing JSON and PostgreSQL pagination/failure regressions: retained, NOT RUN in this session.
+- Full gofmt, Go 1.24 compile, go vet, unit tests and race suite: NOT RUN; no Go 1.24 execution environment or repository checkout was available.
+- PostgreSQL integration: NOT RUN; requires ZILLBILL_TEST_DATABASE_URL pointing to a disposable database.
+- GitHub Actions CI and production browser/API acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed here.
+
+### Next queue
+
+Next independent reliability item: error-aware TenantAccess lookup. tenantAccessPG currently maps both pgx.ErrNoRows and PostgreSQL query failures to found=false, and /internal/tenant-gate maps both to HTTP 403. Audit the runtime call sites and introduce context-aware typed not-found versus storage-unavailable handling; preserve 403 for genuinely missing/denied tenants and fail closed with a generic 503 on infrastructure failure. Add JSON/PostgreSQL and route regressions. Muse gates, merges and deploys.
+
+---
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Context-aware tenant lookup and fail-closed TLS resolution — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
