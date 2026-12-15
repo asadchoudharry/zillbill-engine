@@ -26,7 +26,12 @@ test.describe('real Chromium session cookie lifecycle', () => {
     }, { email, password });
     expect(response.status, response.body).toBe(200);
     const cookies = await context.cookies(baseURL);
-    const session = cookies.find(c => c.name === 'zillbill_session' && c.domain.replace(/^\./, '') === new URL(baseURL).hostname);
+    const requestHost = new URL(baseURL).hostname.toLowerCase();
+    const session = cookies.find(cookie => {
+      if (cookie.name !== 'zillbill_session') return false;
+      const cookieDomain = cookie.domain.replace(/^\\./, '').toLowerCase();
+      return requestHost === cookieDomain || requestHost.endsWith('.' + cookieDomain);
+    });
     expect(session, 'login must establish the production domain session cookie').toBeTruthy();
     return session.value;
   }

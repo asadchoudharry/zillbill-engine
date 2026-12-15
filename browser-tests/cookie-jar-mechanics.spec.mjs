@@ -1,9 +1,10 @@
 import { test, expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 
 test('Chromium sends both host-only and parent-domain same-name cookies', async ({ page, context }) => {
   const origin = 'https://tenant.example.test';
-  const hostOnlyValue = 'host-only-' + crypto.randomUUID();
-  const parentDomainValue = 'parent-domain-' + crypto.randomUUID();
+  const hostOnlyValue = 'host-only-' + randomUUID();
+  const parentDomainValue = 'parent-domain-' + randomUUID();
 
   await context.addCookies([
     {

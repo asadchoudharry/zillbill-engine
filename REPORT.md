@@ -2038,3 +2038,9 @@ Poll exact-HEAD Go run `49668843909` to completion and resolve any failure. Brow
 
 ### Next queue
 Run the browser workflow on the updated branch and confirm the offline Chromium mechanics test passes. Poll the still-running Go workflow `49668843909`; if the runner remains stalled, report the exact status and rely only on completed exact-HEAD runs. Actual app integration remains pending owner-provided disposable environment configuration.
+
+
+### Browser test domain-scope correction — 2026-12-16
+- Static review found the app-level Playwright login helper required cookie-domain equality with the configured engine hostname. Production session cookies use parent domain `.zillbill.com`, so an engine host such as `app.zillbill.com` must accept that parent-domain cookie. The helper now accepts exact host-only scope or a valid parent-domain suffix, without accepting unrelated domains.
+- The credential-free Chromium mechanics test now imports `randomUUID` from Node's crypto module explicitly rather than depending on a global crypto binding.
+- These are source corrections; no browser result is claimed until the workflow actually executes.
