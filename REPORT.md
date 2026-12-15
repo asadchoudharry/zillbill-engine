@@ -1850,3 +1850,7 @@ Resolve any failures in run 49643081439, then execute this expanded exact-HEAD m
 - Run 49643081439 (HEAD 908110919c307619bdd2e43cd85d3e48b3353561): Go 1.24 format PASS, vet PASS, unit/PostgreSQL integration FAIL; race stage SKIPPED. Captured PostgreSQL logs show missing `accounts`, `subscriptions`, `tenants`, and `invoices` relations during test queries. Root cause investigation is still required; this run is not green.
 - Run 49643246787 (HEAD 5cb4baa7779eb6194432fb75e7a068c30aaebc05): format PASS, vet FAIL because `strings` was not imported in the new authorization outage test; unit/PostgreSQL and race stages SKIPPED. Added the missing `strings` import in the next source commit.
 - The in-memory store guard correction and missing import are both in the next commit; their exact-HEAD CI is pending.
+
+
+### PostgreSQL multi-cookie rollback regression added — 2026-12-16
+Added `TestPostgresDeleteStoredSessionsRollsBackAllCookiesOnFailure` in `internal/engine/auth_session_plan_regression_test.go`. It creates two disposable durable sessions, injects a failure on the second DELETE using a temporary PostgreSQL trigger, invokes the multi-cookie deletion helper, and asserts both rows remain after transaction rollback. Test is environment-gated by `ZILLBILL_TEST_DATABASE_URL`; execution is pending until the next exact-HEAD workflow.

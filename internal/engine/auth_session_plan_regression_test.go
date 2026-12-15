@@ -934,3 +934,26 @@ func TestAuthorizationHandlersReturn503OnSessionStoreOutage(t *testing.T) {
   if rec.Code!=http.StatusServiceUnavailable{t.Fatalf("%s %s status=%d body=%s want 503",tc.method,tc.path,rec.Code,rec.Body)}
  })}
 }
+
+
+func TestPostgresDeleteStoredSessionsRollsBackAllCookiesOnFailure(t *testing.T) {
+ dsn:=os.Getenv("ZILLBILL_TEST_DATABASE_URL")
+ if dsn=="" { t.Skip("requires disposable PostgreSQL database") }
+ ctx:=context.Background()
+ s,err:=NewPostgresStore(ctx,dsn);if err!=nil{t.Fatal(err)};defer s.Close()
+ ids:=[]string{"pg-logout-first-"+newID(),"pg-logout-second-"+newID()}
+ expiry:=time.Now().Add(time.Hour)
+ for _,id:=range ids { if err:=(&authService{store:s}).persistSession(id,&session{Email:"atomic-logout@example.test",ExpiresAt:expiry});err!=nil{t.Fatal(err)} }
+ secondHash:=sessionIDHash(ids[1])
+ triggerName:="zillbill_test_fail_delete_"+newID()
+ functionName:=triggerName+"_fn"
+ if _,err:=s.pg.Exec(ctx,"CREATE FUNCTION "+functionName+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '"+secondHash+"' THEN RAISE EXCEPTION 'injected delete failure'; END IF; RETURN OLD; END $$");err!=nil{t.Fatal(err)}
+ if _,err:=s.pg.Exec(ctx,"CREATE TRIGGER "+triggerName+" BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION "+functionName+"()");err!=nil{t.Fatal(err)}
+ t.Cleanup(func(){_,_=s.pg.Exec(context.Background(),"DROP TRIGGER IF EXISTS "+triggerName+" ON auth_sessions");_,_=s.pg.Exec(context.Background(),"DROP FUNCTION IF EXISTS "+functionName+"()");_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)",sessionIDHash(ids[0]),sessionIDHash(ids[1]))})
+ if err:=s.deleteStoredSessions(ids);!errors.Is(err,errAuthStoreUnavailable){t.Fatalf("deleteStoredSessions error=%v want unavailable",err)}
+ for _,id:=range ids {
+  var count int
+  if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE id_hash=$1",sessionIDHash(id)).Scan(&count);err!=nil{t.Fatal(err)}
+  if count!=1{t.Fatalf("session %q count=%d after failed transaction; want 1",id,count)}
+ }
+}
