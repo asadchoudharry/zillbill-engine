@@ -237,14 +237,7 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 		}
 		writeJSON(w, 200, map[string]any{"accounts": views, "subscriptions": sub, "tenants": tenantViews, "invoices": inv, "demo_requests": s.DemoRequestCount()})
 	}))
-	mux.HandleFunc("GET /api/v1/admin/demo-requests", admin(func(w http.ResponseWriter, r *http.Request) {
-		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		list := s.DemoRequestList(limit)
-		if list == nil {
-			list = []*DemoRequest{}
-		}
-		writeJSON(w, 200, map[string]any{"demo_requests": list, "count": len(list)})
-	}))
+	mux.HandleFunc("GET /api/v1/admin/demo-requests", admin(s.handleAdminDemoPage))
 	mux.HandleFunc("POST /api/v1/admin/billing/run", admin(func(w http.ResponseWriter, r *http.Request) {
 		result := s.RunBilling(time.Now().UTC())
 		if result.Failed > 0 {
