@@ -231,6 +231,10 @@ func registerAdminRoutes(mux *http.ServeMux, s *Store, admin func(http.HandlerFu
 					return
 				}
 			}
+			if !confirmed {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "Tenant not found"})
+				return
+			}
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Tenant update may have committed; refresh before retrying"})
 		})
 	}
