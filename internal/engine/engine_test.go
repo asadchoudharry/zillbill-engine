@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -88,7 +89,7 @@ func TestHTTPAsUser(t *testing.T) {
 	if rec.Code != 401 {
 		t.Fatalf("onboarding without session want 401 got %d", rec.Code)
 	}
-	ws, existed, err := s.Onboard("u@x.com", "Test User", "Test Diner", "growth", false, Onboarding{}, time.Now().UTC())
+	ws, existed, err := s.Onboard(context.Background(), "u@x.com", "Test User", "Test Diner", "growth", false, Onboarding{}, time.Now().UTC())
 	if err != nil || existed {
 		t.Fatalf("onboard err=%v existed=%v", err, existed)
 	}

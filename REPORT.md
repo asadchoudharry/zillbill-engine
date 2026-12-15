@@ -1,5 +1,89 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Tenant lookup/access error propagation and legacy demo reader retirement
+
+Repository: asadchoudharry/zillbill-engine
+Branch: chatgpt/tenant-lookup-errors
+Parent: chatgpt/admin-reader-retirement @ 0d5cc443ea47643bd797662ca7d442d521780e83
+Source/test delivery HEAD before this report update: 059adfe2d1d0fb3e5fe4e610de65d34b5031330f
+
+### 1. Error-aware tenant lookup
+
+- Replaced nil-only `TenantBySlug(slug)` with `TenantBySlug(ctx, slug) (*Tenant, error)` and `tenantBySlugPG(ctx, slug)`. `ErrTenantNotFound` is distinct from `ErrTenantStoreUnavailable`; context cancellation is propagated.
+- JSON-store lookups reject nil/colliding tenant records and return a copied tenant/menu slice so callers cannot mutate the stored record through the lookup result.
+- PostgreSQL lookups use the request context, distinguish `pgx.ErrNoRows`, and fail closed on query/scan or menu JSON decode errors.
+- `GET /api/v1/tenant/resolve` preserves 404 for unknown/reserved tenants and now returns a generic 503 on storage/query/decode failures; response remains the same minimal public tenant projection and sets `Cache-Control: no-store`.
+- Loopback-only `/internal/tls-ask` preserves 403 for unknown/non-tenant hosts and now returns 503 for storage failures, never approving a certificate when lookup state is unavailable.
+
+### 2. Tenant access and workspace lookup reliability
+
+- Changed `TenantAccess` to accept a context and return a typed error in addition to the existing allowed/tenant/subscription state.
+- JSON tenant access fails closed for malformed tenant/subscription records and deterministically selects the latest subscription by period end then ID.
+- PostgreSQL tenant access uses a request-context query with deterministic tie-breaking and distinguishes no tenant from storage failures.
+- `GET /api/v1/tenant/{slug}/access` returns 404 for a missing tenant, 200 only for a completed access lookup, and generic 503 on storage failure (no partial `allowed` response).
+- Loopback `/internal/tenant-gate` preserves 403 for unknown or disallowed tenants and returns 503 when access or owner identity lookup fails.
+- `tenantSurfaceAccess`, tenant launcher rendering and `workspaceByTenant` now propagate lookup/account-relation errors rather than treating database failures as an unauthenticated/unknown tenant. PostgreSQL account lookup and JSON account relation failures are surfaced as `ErrTenantStoreUnavailable`.
+- Existing Zill Bill tenant-host routing, POS reverse-proxy paths, POS authentication, API contracts for successful lookups, Keycloak/Operqon and the original POS repository were not changed.
+
+### 3. Legacy DemoRequestList audit and retirement
+
+- Audited all 62 Go source/test files in the branch tree for `DemoRequestList()` and `demoRequestListPG()` consumers.
+- No production/runtime consumer remained. The only non-definition caller was `internal/engine/lead_test.go`; the master-admin HTTP route already uses the newer context-aware, paginated `listAdminDemoPage(ctx, params)` reader.
+- Removed the obsolete best-effort `Store.DemoRequestList` and `demoRequestListPG` methods. The PostgreSQL implementation silently returned nil on query failure and skipped individual row scan errors.
+- Migrated the lead webhook regression test to the typed paginated reader. This preserves the test's newest-first lookup without retaining a failure-suppressing compatibility path.
+- Existing `admin_demo_page.go` remains the runtime source for demo lead retrieval: it propagates Query, Scan and rows.Err failures and returns HTTP 503 instead of an empty successful list.
+
+### Files changed from the preserved parent
+
+- `internal/engine/tenant.go`
+- `internal/engine/engine.go`
+- `internal/engine/postgres.go`
+- `internal/engine/http.go`
+- `internal/engine/onboarding.go`
+- `internal/engine/admin_test.go`
+- `internal/engine/postgres_test.go`
+- `internal/engine/zb5_test.go`
+- `internal/engine/tenant_lookup_test.go`
+- `internal/engine/tenant_access_test.go`
+- `internal/engine/lead_test.go`
+- `REPORT.md`
+
+### Commit sequence
+
+- `3db49535b4098e727f387dcb87c12b1932f4f4d7` — typed tenant lookup and public/TLS route propagation.
+- `59cdc7a2ff92d128651bef6041a98cfcd7e82eec` — JSON/PostgreSQL tenant lookup and route regressions.
+- `fb08e85777856430fc346284a92255fcb3add3da` — tenant access and workspace lookup error propagation.
+- `bb23b73f33b677d8aa682712e55acf0fb5be64f2`, `35ba35142e35a87ff621417d964686c22b2665ec`, `6f505b57ff48bd7b5cc0030fb151c2fa52630486` — update existing tenant access tests for context-aware API.
+- `68e07372d9502975557d540b9070a9210bff9c84`, `d9b18060ab514a26d163dc86778ee04be1341652`, `67378ae0dbd4ffc8796c87e0a6edbea4300f8926`, `78a1163e7bb986b0dc94d87079ee3a76fa5c1111` — tenant access/route/workspace failure regressions and follow-up.
+- `13c75a4ccba0ebd33619373179b977643e6f4ef7` — fix missing test import.
+- `059adfe2d1d0fb3e5fe4e610de65d34b5031330f` — retire legacy demo list helpers and migrate the only test consumer.
+
+### Verification
+
+- Feature branch created from the previous report's final head; all source/test commits pushed as fast-forward updates: PASS.
+- Final branch ref and commit ancestry checked against the preserved parent: PASS.
+- Tenant lookup/access source review: PASS; successful JSON projections remain minimal, missing tenant vs storage failure are distinct, and internal TLS/gate checks fail closed.
+- Demo list consumer audit: PASS; all 62 Go files scanned, no runtime consumer found, one test-only consumer migrated, both obsolete helper definitions removed.
+- Existing context-aware demo pagination handler remains the production reader and its JSON/PostgreSQL failure tests are present: source inspection PASS.
+- Full `gofmt`, `go test`, `go vet`, race tests and engine build: NOT RUN. Local Go is 1.23.2 while `go.mod` requires Go 1.24; GitHub clone also failed because this execution environment could not resolve `github.com`.
+- JSON/PostgreSQL regression tests added or updated: NOT RUN. No disposable `ZILLBILL_TEST_DATABASE_URL` was available; PostgreSQL tests are environment-gated.
+- GitHub Actions push workflow result: NOT RUN; no run was returned for the source delivery head.
+- Production deployment: NOT RUN. Muse remains the merge/deploy gate.
+
+### Scope and limitations
+
+No schema or production data changes. No tenant/customer records were read or modified. No restaurant POS repository, POS/KDS application code, Rektrs/Operqon Keycloak realm, pricing, or deployment configuration was changed. The Go tests must be run by Muse on Go 1.24 with a disposable PostgreSQL database before merge.
+
+### Next queue
+
+Next concrete reliability item found during this work: replace the best-effort `WorkspaceByEmail` / `workspaceByEmailPG` read path. It currently uses background context and treats account query errors as a missing workspace while silently omitting failed subscription, tenant, or invoice reads. Add a context-aware workspace snapshot that distinguishes `ErrWorkspaceNotFound` from retrieval/integrity failures; migrate onboarding and dashboard consumers so database failures cannot be mistaken for a new/unonboarded account; preserve the successful dashboard JSON contract and add JSON/PostgreSQL and route regressions. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery history (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Legacy admin reader retirement and tenant mutation reliability — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
