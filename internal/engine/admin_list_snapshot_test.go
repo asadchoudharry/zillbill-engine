@@ -86,6 +86,22 @@ func TestAdminListSnapshotJSONViewsAndRoutes(t *testing.T) {
 	}
 }
 
+func TestAdminListSnapshotJSONMissingRelationsFailClosed(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Tenants["orphan"] = &Tenant{ID: "orphan", AccountID: "missing-account", Slug: "orphan"}
+	if _, err := s.adminTenantViews(context.Background()); err == nil {
+		t.Fatal("orphan tenant produced an incomplete admin view")
+	}
+	delete(s.Tenants, "orphan")
+	s.Invoices["orphan"] = &Invoice{ID: "orphan", AccountID: "missing-account"}
+	if _, err := s.adminInvoiceViews(context.Background()); err == nil {
+		t.Fatal("orphan invoice produced an incomplete admin view")
+	}
+}
+
 func TestAdminListSnapshotPostgresParity(t *testing.T) {
 	pgStore, reader := billingTestStores(t)
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)

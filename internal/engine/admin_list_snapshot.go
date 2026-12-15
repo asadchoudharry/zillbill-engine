@@ -141,6 +141,9 @@ func (s *Store) adminTenantViews(ctx context.Context) ([]AdminTenantView, error)
 	out := make([]AdminTenantView, 0, len(snapshot.tenants))
 	for _, ten := range snapshot.tenants {
 		acc := accByID[ten.AccountID]
+		if acc == nil {
+			return nil, errAdminListInvalid
+		}
 		view := AdminTenantView{
 			Slug: ten.Slug, Subdomain: ten.Slug + "." + TenantDomain,
 			Branch: ten.Branch, TablesCount: ten.TablesCount,
@@ -188,11 +191,13 @@ func (s *Store) adminInvoiceViews(ctx context.Context) ([]AdminInvoiceView, erro
 	}
 	out := make([]AdminInvoiceView, 0, len(snapshot.invoices))
 	for _, inv := range snapshot.invoices {
+		acc := accByID[inv.AccountID]
+		if acc == nil {
+			return nil, errAdminListInvalid
+		}
 		view := AdminInvoiceView{Invoice: inv, Slug: slugByAcc[inv.AccountID],
 			DueDate: inv.PeriodEnd.UTC().Format("2006-01-02")}
-		if acc := accByID[inv.AccountID]; acc != nil {
-			view.Restaurant, view.OwnerEmail = acc.Restaurant, acc.Email
-		}
+		view.Restaurant, view.OwnerEmail = acc.Restaurant, acc.Email
 		out = append(out, view)
 	}
 	return out, nil
