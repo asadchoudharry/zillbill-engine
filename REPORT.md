@@ -1,3 +1,45 @@
+## CI log inspection and evidence-backed vet fix — 2026-12-15
+
+### Inspected run 49569770072
+
+- Run conclusion: FAIL.
+- Go 1.24.13 setup: PASS.
+- Formatter step: PASS.
+- go vet: FAIL with exact diagnostic `internal/engine/postgres_test.go:188:88: undefined: errors`.
+- Unit/PostgreSQL tests and race tests: SKIPPED by workflow dependency after vet failure; they are not PASS.
+
+### Fix delivered
+
+- Added the missing standard-library `errors` import to `internal/engine/postgres_test.go`, required by the existing `errors.Is(err, ErrWorkspaceStoreUnavailable)` assertion at line 188.
+- Added `internal/engine/postgres_test.go` to the targeted gofmt list in the CI workflow so the changed file is formatted before vet.
+- No production code, API contract, schema, POS or live data changes.
+
+### Fix delivery
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/auth-session-ci-vet-fix-20261215-2015.
+Parent: 906a1bb67139aab2b4b1ce458226d9dbab845174.
+Implementation commit: fb34cd51f940ef99dd785fd2296a36fc12bd137d.
+Tree: c40f61cad038cf84079ef61d9fbf205754fc2795.
+
+Files changed:
+- internal/engine/postgres_test.go
+- .github/workflows/zillbill-engine-regression.yml
+- REPORT.md — this evidence record.
+
+### Verification status at report creation
+
+- Exact failing diagnostic identified from run 49569770072 logs: PASS.
+- Import patch and workflow change committed on feature branch: PASS.
+- Go 1.24 vet after fix: NOT RUN.
+- Unit/PostgreSQL tests after fix: NOT RUN.
+- Race suite after fix: NOT RUN.
+- Muse gate/merge/deployment: PENDING; not performed here.
+
+Next action: inspect the new branch's Go 1.24 workflow run, continue fixing only logged failures, and require actual vet, unit/PostgreSQL and race completion before marking those checks PASS.
+
+---
+
 ## CI evidence update — 2026-12-15 19:55 PKT
 
 - First Go 1.24 workflow run 49568272050 on source HEAD 70f03f96cc56761409ffe0f760fce48ca4be14cf: FAIL at repository-wide gofmt gate. It reported 15 files, including pre-existing files outside this follow-up. Go vet, unit/PostgreSQL tests and race tests were skipped. No test result is inferred.
