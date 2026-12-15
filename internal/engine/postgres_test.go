@@ -96,6 +96,31 @@ func TestPostgresStoreCycle(t *testing.T) {
 	if err := s2.pg.QueryRow(ctx, `SELECT id FROM invoices WHERE kind='renewal'`).Scan(&renewalID); err != nil {
 		t.Fatalf("renewal invoice missing: %v", err)
 	}
+	// Two separate pools cannot claim the same reminder, including after a
+	// worker interruption. The existing disposable DB has exactly one renewal.
+	claim, err := s2.claimReminder(after)
+	if err != nil || claim == nil || claim.Status != "sending" || claim.InvoiceID != renewalID {
+		t.Fatalf("claim renewal: %+v, %v", claim, err)
+	}
+	other, err := s.claimReminder(after)
+	if err != nil || other != nil {
+		t.Fatalf("duplicate claim across pools: %+v, %v", other, err)
+	}
+	if err := s.recoverReminderClaims(after.Add(reminderReviewAfter)); err != nil {
+		t.Fatal(err)
+	}
+	other, err = s.claimReminder(after.Add(reminderReviewAfter))
+	if err != nil || other != nil {
+		t.Fatalf("interrupted claim automatically resent: %+v, %v", other, err)
+	}
+	// A late definitive rejection may safely release this same attempt.
+	retry := reminderFinished(claim.Reminder, errTestReminderRejected, after.Add(reminderReviewAfter))
+	if err := s2.finishReminder(retry); err != nil {
+		t.Fatal(err)
+	}
+	if other, err = s.claimReminder(after); err != nil || other != nil {
+		t.Fatalf("retry before due: %+v, %v", other, err)
+	}
 	// Paying the renewal reactivates + unsuspends.
 	rec = httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/api/v1/admin/invoices/"+renewalID+"/mark-paid", nil)
@@ -103,6 +128,10 @@ func TestPostgresStoreCycle(t *testing.T) {
 	h2.ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("mark renewal paid %d %s", rec.Code, rec.Body.String())
+	}
+	suppressed, err := s.claimReminder(*retry.NextAttemptAt)
+	if err != nil || suppressed == nil || suppressed.Status != "suppressed" {
+		t.Fatalf("paid reminder was not suppressed: %+v, %v", suppressed, err)
 	}
 	if allowed, _, _, _ := s2.TenantAccess("pg-diner", after); !allowed {
 		t.Fatal("paid PG tenant still blocked")

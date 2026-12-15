@@ -40,7 +40,7 @@ func TestAdminPanelEndpoints(t *testing.T) {
 	h := Handler(store) // dev header-admin mode
 
 	// Non-master and anonymous are refused everywhere.
-	for _, path := range []string{"/api/v1/admin/stats", "/api/v1/admin/tenants", "/api/v1/admin/invoices"} {
+	for _, path := range []string{"/api/v1/admin/stats", "/api/v1/admin/tenants", "/api/v1/admin/invoices", "/api/v1/admin/reminder-delivery"} {
 		if rec := adminReq(h, "GET", path, "", "owner@example.com"); rec.Code != 403 {
 			t.Fatalf("%s non-master: got %d want 403", path, rec.Code)
 		}
