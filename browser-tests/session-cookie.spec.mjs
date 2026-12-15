@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 
 const baseURL = process.env.ZILLBILL_E2E_BASE_URL;
 const email = process.env.ZILLBILL_E2E_EMAIL;
@@ -30,10 +31,11 @@ test.describe('real Chromium session cookie lifecycle', () => {
     return session.value;
   }
 
-  async function addHostOnlyDuplicate(context, value) {
+  async function addHostOnlyDuplicate(context) {
+    const staleHostOnlyValue = 'stale-host-only-' + randomUUID();
     await context.addCookies([{
       name: 'zillbill_session',
-      value,
+      value: staleHostOnlyValue,
       url: baseURL,
       path: '/',
       httpOnly: true,
@@ -42,17 +44,30 @@ test.describe('real Chromium session cookie lifecycle', () => {
     }]);
     const matching = (await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session');
     expect(matching.length, 'browser must retain host-only and parent-domain cookies with the same name').toBe(2);
+    expect(new Set(matching.map(cookie => cookie.value)).size,
+      'host-only and parent-domain cookies must have distinct values').toBe(2);
+    return staleHostOnlyValue;
   }
 
   test('logout sends duplicate cookies and clears host-only plus parent-domain entries', async ({ page, context }) => {
     await openEngine(page);
     const value = await login(page, context);
-    await addHostOnlyDuplicate(context, value);
+    const staleHostOnlyValue = await addHostOnlyDuplicate(context);
+    const beforeLogout = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
+    expect(beforeLogout, 'valid parent-domain cookie must authenticate even alongside stale host-only duplicate').toBe(200);
+    let logoutCookieHeader = '';
+    page.on('request', async request => {
+      if (new URL(request.url()).pathname === '/api/v1/auth/logout') {
+        logoutCookieHeader = (await request.allHeaders()).cookie ?? '';
+      }
+    });
     const logout = await page.evaluate(async () => {
       const r = await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
       return { status: r.status, body: await r.text() };
     });
     expect(logout.status, logout.body).toBe(200);
+    expect(logoutCookieHeader).toContain(staleHostOnlyValue);
+    expect(logoutCookieHeader).toContain(value);
     expect((await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session')).toHaveLength(0);
     const me = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
     expect(me).toBe(401);
@@ -69,7 +84,15 @@ test.describe('real Chromium session cookie lifecycle', () => {
     const sessions = listed.body.sessions ?? listed.body;
     const current = sessions.find(s => s.current);
     expect(current, 'session list must identify the current browser session').toBeTruthy();
-    await addHostOnlyDuplicate(context, value);
+    const staleHostOnlyValue = await addHostOnlyDuplicate(context);
+    const beforeRevoke = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
+    expect(beforeRevoke).toBe(200);
+    let revokeCookieHeader = '';
+    page.on('request', async request => {
+      if (new URL(request.url()).pathname.startsWith('/api/v1/customer/sessions/')) {
+        revokeCookieHeader = (await request.allHeaders()).cookie ?? '';
+      }
+    });
     const result = await page.evaluate(async id => {
       const r = await fetch('/api/v1/customer/sessions/' + encodeURIComponent(id), {
         method: 'DELETE', credentials: 'include'
@@ -77,6 +100,8 @@ test.describe('real Chromium session cookie lifecycle', () => {
       return { status: r.status, body: await r.text() };
     }, current.id);
     expect(result.status, result.body).toBe(200);
+    expect(revokeCookieHeader).toContain(staleHostOnlyValue);
+    expect(revokeCookieHeader).toContain(value);
     expect((await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session')).toHaveLength(0);
     const me = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
     expect(me).toBe(401);

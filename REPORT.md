@@ -1973,3 +1973,10 @@ Run the new Go suite on exact updated HEAD and fix any compile/runtime failures.
 - Browser Chromium duplicate-cookie jar tests: NOT RUN (disposable environment credentials unavailable).
 - Real browser logout and individual revocation: NOT RUN.
 - Muse release gate/merge/deploy: NOT RUN.
+
+
+### Browser duplicate-cookie wire capture hardened — 2026-12-16
+- Updated `browser-tests/session-cookie.spec.mjs` to add a deliberately stale, independently valued host-only cookie next to the valid parent-domain login cookie.
+- Before logout and before current-session revocation, the browser first calls `/api/v1/auth/me` and expects 200. This verifies the server skips the stale same-name cookie and finds the later valid session.
+- Playwright now captures actual outgoing Chromium Cookie request headers for logout and individual revocation and asserts both cookie values were sent. After each operation it checks the browser cookie jar is empty and `/auth/me` returns 401.
+- Source reviewed and committed; browser execution remains NOT RUN because the disposable HTTPS environment has not been enabled/configured. No secret values were requested or printed.
