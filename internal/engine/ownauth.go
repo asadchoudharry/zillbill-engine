@@ -753,7 +753,7 @@ func (a *authService) loadStoredSessionResult(id string) (*session, error) {
 // operation. PostgreSQL uses one transaction; JSON performs one save and
 // restores the complete prior map if persistence fails.
 func (s *Store) deleteStoredSessions(ids []string) error {
-	if s == nil || (s.pg == nil && s.path == "") {
+	if s == nil {
 		return errAuthStoreUnavailable
 	}
 	keys := make([]string, 0, len(ids))

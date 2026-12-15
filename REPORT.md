@@ -1840,3 +1840,7 @@ Run Go 1.24 formatting, vet, unit/PostgreSQL and race gates on the exact new HEA
 
 ### Next queue
 Resolve any failures in run 49643081439, then execute this expanded exact-HEAD matrix. Add OIDC issuer authorize outage acceptance and PostgreSQL transaction rollback coverage for multi-cookie deletion. Keep browser-level cookie integration separate from httptest header assertions.
+
+
+### In-memory JSON-store edge case found during source review — 2026-12-16
+`NewStore("")` intentionally supports an in-memory JSON-backed store where `save()` is a no-op. The first atomic multi-cookie helper incorrectly rejected that valid mode because it treated an empty file path as an unavailable store. Corrected `deleteStoredSessions` to reject only a nil Store; the in-memory mode now uses the same locked remove/rollback semantics, with save as a successful no-op. This correction is required for the logout acceptance tests using in-memory stores. Exact execution remains pending.
