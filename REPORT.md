@@ -1764,3 +1764,7 @@ At latest poll:
 
 ### Next queue
 Poll the race job; run the new acceptance tests on the exact next commit; correct logout multi-cookie partial-failure behavior and current-session revocation cookie invalidation; then run the full exact-HEAD Go 1.24/PostgreSQL/race suite.
+
+
+### Test import correction
+The new HTTP acceptance test references `pgxpool.New`; its missing import was detected during source review before the run for the new HEAD. This is corrected in the follow-up commit. The preceding run 49637265030 passed all workflow steps on its own exact HEAD 7c25877..., including race/PostgreSQL integration; it did not include the new acceptance test file changes.
