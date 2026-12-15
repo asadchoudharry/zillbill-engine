@@ -72,8 +72,8 @@ func TestDemoRequestCycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if testDemoRequestTotal(t, s) != 2 {
-		t.Fatalf("demo requests lost on reload: %d", testDemoRequestTotal(t, s))
+	if testDemoRequestTotal(t, s2) != 2 {
+		t.Fatalf("demo requests lost on reload: %d", testDemoRequestTotal(t, s2))
 	}
 	if _, ok := s2.DemoRequests[out.ID]; !ok {
 		t.Fatal("demo request id missing after reload")
