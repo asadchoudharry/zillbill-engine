@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -86,7 +87,7 @@ func TestPackagesAPIListsThreePlans(t *testing.T) {
 	}
 	// Tenant launcher + surface entry pages on the tenant host.
 	st2, _ := NewStore("")
-	ws, _, err := st2.Onboard("chef@example.com", "Chef", "Launcher Diner", "growth", false, Onboarding{}, time.Now().UTC())
+	ws, _, err := st2.Onboard(context.Background(), "chef@example.com", "Chef", "Launcher Diner", "growth", false, Onboarding{}, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}

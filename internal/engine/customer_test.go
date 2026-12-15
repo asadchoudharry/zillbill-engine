@@ -38,7 +38,7 @@ func runCustomerBilling(t *testing.T, s *Store) {
 	now := time.Now().UTC()
 	newOwner := func(label string) (*Workspace, string) {
 		email := label + "-" + newID() + "@example.test"
-		ws, _, err := s.Onboard(email, label, label+"-"+newID(), "starter", false, Onboarding{BranchName: "Main", TablesCount: 3, MenuItems: []MenuItem{{Name: "Tea", PricePaisa: 5000}}, StaffPIN: "8421"}, now)
+		ws, _, err := s.Onboard(context.Background(), email, label, label+"-"+newID(), "starter", false, Onboarding{BranchName: "Main", TablesCount: 3, MenuItems: []MenuItem{{Name: "Tea", PricePaisa: 5000}}, StaffPIN: "8421"}, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +136,7 @@ func runCustomerBilling(t *testing.T, s *Store) {
 	}
 	call("POST", "/api/v1/customer/plan-change/"+p.ID+"/withdraw", `{}`, cookie1, 200)
 	call("POST", "/api/v1/customer/plan-change/"+p.ID+"/withdraw", `{}`, cookie1, 404)
-	if ws := s.WorkspaceByEmail(one.Account.Email); ws.Subscription.PlanID != "starter" {
-		t.Fatal("request changed actual subscription")
+	if ws, err := s.WorkspaceByEmail(context.Background(), one.Account.Email); err != nil || ws == nil || ws.Subscription.PlanID != "starter" {
+		t.Fatalf("request changed actual subscription: ws=%+v err=%v", ws, err)
 	}
 }
