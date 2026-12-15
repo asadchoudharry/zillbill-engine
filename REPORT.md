@@ -1,5 +1,62 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Auth/session/plan-change regression hardening — tests authored, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/auth-session-plan-regression-hardening-20261215-1930.
+Parent: 679b4ae81f47767dabbf4b33c973b508910ae407 (chatgpt/auth-session-plan-ownership-reliability-20261215-1910).
+Source commit: c0db47c4f9ae8506742b7991fc1093fa9e0d011a.
+Tree: c9586b099026e3d7b99b69b7ee5d658d2b218f64.
+
+### Delivered
+
+- Added JSON persistence failure regressions for own-login registration, password migration, failed-login counter updates and successful-login counter resets. Each test checks that unsaved in-memory identity state is restored.
+- Added JSON linked-profile rollback regression across customer_profiles, auth_users, accounts and stored auth_sessions.
+- Added authIdentity tests for normal missing identity, duplicate normalized identity and nil records.
+- Added JSON plan-change integrity regressions for missing subscriptions, duplicate subscriptions, duplicate pending requests and save-failure rollback.
+- Added concurrent JSON registration-versus-onboarding and password-migration-versus-onboarding tests.
+- Added isolated PostgreSQL concurrency counterparts using the existing disposable-schema billingTestStores helper.
+- Added PostgreSQL failure-injection test using a trigger to reject auth_users counter writes; verifies AuthenticateOwn returns errAuthStoreUnavailable and the login route maps storage failure to HTTP 503.
+- Added PostgreSQL linked-profile transaction rollback test by making auth_sessions unavailable after seeding the linked account, auth identity and session rows; verifies earlier profile/auth/account writes do not commit.
+- Added PostgreSQL plan-change regressions for missing subscription, duplicate subscription and duplicate pending rows. The duplicate-pending test drops the test-schema partial unique index only within its isolated disposable schema to exercise legacy/corrupt data detection.
+- Tightened JSON updateCustomerProfile persistence failure mapping to errCustomerStoreUnavailable after restoring the previous in-memory state.
+- No production schema migration, route contract, pricing, payment, invoice, POS, Keycloak or Operqon change. Original POS repository untouched.
+
+### Files changed
+
+- internal/engine/auth_session_plan_regression_test.go (new)
+- internal/engine/session_management.go
+- REPORT.md — this delivery record; prior history preserved below.
+
+### Verification
+
+- GitHub source commit and feature branch creation: PASS.
+- New regression test source present: PASS by source inspection.
+- Regression test execution: NOT RUN.
+- Go formatting: NOT RUN.
+- Go 1.24 compilation: NOT RUN.
+- go vet: NOT RUN.
+- Unit suite and race suite: NOT RUN.
+- PostgreSQL tests: NOT RUN; require ZILLBILL_TEST_DATABASE_URL for a disposable database. PostgreSQL test helpers create isolated schemas and clean them up.
+- CI/browser/production acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed here.
+
+### Important test execution notes
+
+- Run the new test file with the repository's Go 1.24 toolchain. Do not treat compilation or tests as PASS until the actual commands finish.
+- PostgreSQL regression tests are environment-gated; a skipped run is NOT RUN, not PASS.
+- Concurrency tests assert valid race outcomes and record counts rather than assuming which goroutine wins.
+- The new auth update trigger is confined to the per-test schema and must be dropped with that schema cleanup.
+- Check the profile rollback test against PostgreSQL's transaction behavior: the expected failure on auth_sessions must roll back preceding customer_profiles, auth_users and accounts updates.
+
+### Next queue
+
+Next unblocked item: inspect any test failures from Muse's Go 1.24/race/PostgreSQL gate, fix only evidence-backed failures, and add missing focused cases for PostgreSQL successful-login counter-reset failure, password reset transaction rollback, JSON registration/profile rollback against persisted-file snapshots, and plan-change resolve/list storage error mapping. Preserve public HTTP contracts and do not expand scope into deployment. Muse gates, merges and deploys.
+
+---
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Authentication identity, session persistence and plan-change ownership reliability — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
