@@ -60,6 +60,9 @@ func TenantSlugFromHost(host string) string {
 // TenantBySlug returns a copied tenant or a typed lookup error. Store
 // failures are distinct from an unknown/reserved slug.
 func (s *Store) TenantBySlug(ctx context.Context, slug string) (*Tenant, error) {
+	if ctx == nil {
+		return nil, ErrTenantStoreUnavailable
+	}
 	slug = strings.ToLower(strings.TrimSpace(slug))
 	if slug == "" || IsReservedSlug(slug) {
 		return nil, ErrTenantNotFound

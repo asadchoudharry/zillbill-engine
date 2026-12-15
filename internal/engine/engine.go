@@ -619,6 +619,9 @@ func (s *Store) ExpireTrials(now time.Time) int {
 // TenantAccess reports whether a tenant slug may use the product right now:
 // provisioned tenant + trial/active subscription inside its period.
 func (s *Store) TenantAccess(ctx context.Context, slug string, now time.Time) (allowed bool, tenantStatus, subStatus string, err error) {
+	if ctx == nil {
+		return false, "", "", ErrTenantStoreUnavailable
+	}
 	slug = strings.ToLower(strings.TrimSpace(slug))
 	if slug == "" || IsReservedSlug(slug) {
 		return false, "", "", ErrTenantNotFound

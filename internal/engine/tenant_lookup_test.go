@@ -97,3 +97,20 @@ func TestTenantLookupPostgresErrorPropagation(t *testing.T) {
 		t.Fatalf("TLS ask did not fail closed: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// Nil contexts must fail closed as store-unavailable, never panic
+// (extracted from chatgpt/tenant-access-reliability-20261215-1710).
+func TestTenantLookupNilContextFailsClosed(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	//lint:ignore SA1012 deliberate nil-context guard test
+	if _, err := s.TenantBySlug(nil, "lookup-cafe"); !errors.Is(err, ErrTenantStoreUnavailable) {
+		t.Fatalf("TenantBySlug nil ctx err = %v", err)
+	}
+	//lint:ignore SA1012 deliberate nil-context guard test
+	if _, _, _, err := s.TenantAccess(nil, "lookup-cafe", time.Now().UTC()); !errors.Is(err, ErrTenantStoreUnavailable) {
+		t.Fatalf("TenantAccess nil ctx err = %v", err)
+	}
+}
