@@ -494,7 +494,11 @@ func registerAuthRecoveryRoutes(mux *http.ServeMux, a *authService, ownEnabled f
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	}))
 	mux.HandleFunc("POST /api/v1/auth/verify/resend", rateLimited(confirm, func(w http.ResponseWriter, r *http.Request) {
-		sess := a.sessionFromRequest(r)
+		sess, lookupErr := a.sessionFromRequestResult(r)
+		if errors.Is(lookupErr, errAuthStoreUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Session service unavailable. Please retry."})
+			return
+		}
 		if sess == nil {
 			writeJSON(w, 401, map[string]string{"error": "Login required"})
 			return
