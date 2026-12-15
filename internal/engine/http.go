@@ -199,7 +199,12 @@ func handlerWithAuth(s *Store, cfg OIDCConfig, injected *authService) http.Handl
 	// non-master session is a clean 403; no credentials is a 401.
 	admin := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if sess := auth.sessionFromRequest(r); sess != nil {
+			sess, sessionErr := auth.sessionFromRequestResult(r)
+			if errors.Is(sessionErr, errAuthStoreUnavailable) {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Session service unavailable. Please retry."})
+				return
+			}
+			if sess != nil {
 				if !sess.MasterAdmin || !IsMasterAdmin(sess.Email) {
 					writeJSON(w, 403, map[string]string{"error": "master admin only"})
 					return
