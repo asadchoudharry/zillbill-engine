@@ -205,27 +205,67 @@ func (s *Store) consumeAuthToken(token, purpose, password string, now time.Time)
 	return t.Email, nil
 }
 
-func (s *Store) authIdentity(email string) (hasPassword, verified bool, err error) {
-	if s.pg != nil {
-		err = s.pg.QueryRow(context.Background(), `SELECT password_hash<>'',email_verified FROM auth_users WHERE email=$1`, normalizeEmail(email)).Scan(&hasPassword, &verified)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, false, nil
+type authIdentityQueryer interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func authIdentityQuery(ctx context.Context, q authIdentityQueryer, email string) (hasPassword, verified bool, err error) {
+	email = normalizeEmail(email)
+	if ctx == nil || ctx.Err() != nil || email == "" {
+		return false, false, errAuthStoreUnavailable
+	}
+	rows, err := q.Query(ctx, `SELECT password_hash<>'',email_verified FROM auth_users WHERE lower(email)=$1 ORDER BY id LIMIT 2`, email)
+	if err != nil {
+		return false, false, errAuthStoreUnavailable
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if rows.Err() != nil {
+			return false, false, errAuthStoreUnavailable
 		}
-		return
+		return false, false, nil
+	}
+	if err := rows.Scan(&hasPassword, &verified); err != nil {
+		return false, false, errAuthStoreUnavailable
+	}
+	if rows.Next() || rows.Err() != nil || ctx.Err() != nil {
+		return false, false, errAuthStoreUnavailable
+	}
+	return hasPassword, verified, nil
+}
+
+func (s *Store) authIdentity(ctx context.Context, email string) (hasPassword, verified bool, err error) {
+	email = normalizeEmail(email)
+	if ctx == nil || ctx.Err() != nil || email == "" {
+		return false, false, errAuthStoreUnavailable
+	}
+	if s.pg != nil {
+		return authIdentityQuery(ctx, s.pg, email)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, u := range s.AuthUsers {
-		if u.Email == normalizeEmail(email) {
-			return u.PasswordHash != "", u.EmailVerified, nil
+	var found *AuthUser
+	for _, user := range s.AuthUsers {
+		if user == nil {
+			return false, false, errAuthStoreUnavailable
 		}
+		if normalizeEmail(user.Email) != email {
+			continue
+		}
+		if found != nil {
+			return false, false, errAuthStoreUnavailable
+		}
+		found = user
 	}
-	return false, false, nil
+	if found == nil {
+		return false, false, nil
+	}
+	return found.PasswordHash != "", found.EmailVerified, nil
 }
 
-func (a *authService) authSessionView(sess *session) map[string]any {
+func (a *authService) authSessionView(ctx context.Context, sess *session) map[string]any {
 	view := sessionView(sess)
-	has, verified, err := a.store.authIdentity(sess.Email)
+	has, verified, err := a.store.authIdentity(ctx, sess.Email)
 	if err != nil {
 		view["identity_status_unavailable"] = true
 		return view
@@ -398,7 +438,7 @@ func registerAuthRecoveryRoutes(mux *http.ServeMux, a *authService, ownEnabled f
 			writeJSON(w, 429, map[string]string{"error": "Please wait before requesting another link."})
 			return
 		}
-		has, verified, err := a.store.authIdentity(sess.Email)
+		has, verified, err := a.store.authIdentity(r.Context(), sess.Email)
 		if err != nil {
 			writeJSON(w, 503, map[string]string{"error": "Email verification unavailable."})
 			return

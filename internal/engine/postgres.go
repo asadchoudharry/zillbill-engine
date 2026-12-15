@@ -217,8 +217,12 @@ func (s *Store) signupPG(email, password, restaurant string, plan Plan, sendqon 
 	}
 	defer tx.Rollback(ctx)
 
+	// Serialize onboarding with registration and password migration for this identity.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, normalizeEmail(email)); err != nil {
+		return nil, nil, nil, nil, err
+	}
 	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE email=$1)`, email).Scan(&exists); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM accounts WHERE lower(email)=$1)`, normalizeEmail(email)).Scan(&exists); err != nil {
 		return nil, nil, nil, nil, err
 	}
 	if exists {

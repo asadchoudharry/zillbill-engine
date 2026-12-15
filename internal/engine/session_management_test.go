@@ -46,7 +46,7 @@ func runCustomerAccountManagement(t *testing.T, s *Store) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = s.SetOwnPassword(email, label, "OldStr0ngPass123", now); err != nil {
+		if err = s.SetOwnPassword(context.Background(), email, label, "OldStr0ngPass123", now); err != nil {
 			t.Fatal(err)
 		}
 		rec := httptest.NewRecorder()

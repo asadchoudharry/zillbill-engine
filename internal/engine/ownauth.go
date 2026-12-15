@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type AuthUser struct {
@@ -37,11 +39,12 @@ type AuthUser struct {
 }
 
 var (
-	errAuthExists      = errors.New("account already exists")
-	errAuthInvalid     = errors.New("invalid credentials")
-	errAuthLocked      = errors.New("account temporarily locked")
-	errWeakPassword    = errors.New("password must be 10 to 256 characters with upper, lower and a number")
-	errInvalidIdentity = errors.New("name and a valid email are required")
+	errAuthExists           = errors.New("account already exists")
+	errAuthInvalid          = errors.New("invalid credentials")
+	errAuthLocked           = errors.New("account temporarily locked")
+	errAuthStoreUnavailable = errors.New("authentication store unavailable")
+	errWeakPassword         = errors.New("password must be 10 to 256 characters with upper, lower and a number")
+	errInvalidIdentity      = errors.New("name and a valid email are required")
 )
 
 func validOwnPassword(pw string) bool {
@@ -69,7 +72,7 @@ func normalizeEmail(email string) string {
 // RegisterAuthUser creates an own-login identity. It refuses when an
 // auth user OR a tenant account already exists for the email, so an
 // existing (Keycloak-created) workspace can never be claimed.
-func (s *Store) RegisterAuthUser(name, email, phone, password string, now time.Time) (*AuthUser, error) {
+func (s *Store) RegisterAuthUser(ctx context.Context, name, email, phone, password string, now time.Time) (*AuthUser, error) {
 	email = normalizeEmail(email)
 	name = strings.TrimSpace(name)
 	if name == "" || !validEmail(email) {
@@ -81,6 +84,9 @@ func (s *Store) RegisterAuthUser(name, email, phone, password string, now time.T
 	if !validOwnPassword(password) {
 		return nil, errWeakPassword
 	}
+	if ctx == nil || ctx.Err() != nil {
+		return nil, errAuthStoreUnavailable
+	}
 	hash, err := hashPassword(password)
 	if err != nil {
 		return nil, err
@@ -88,21 +94,36 @@ func (s *Store) RegisterAuthUser(name, email, phone, password string, now time.T
 	u := &AuthUser{ID: newID(), Email: email, Name: name, Phone: strings.TrimSpace(phone),
 		PasswordHash: hash, CreatedAt: now, Provider: "local"}
 	if s.pg != nil {
-		ctx := context.Background()
+		tx, err := s.pg.BeginTx(ctx, pgx.TxOptions{})
+		if err != nil {
+			return nil, errAuthStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		// Serialize registration with onboarding and password migration for
+		// the same normalized email. The unique constraints remain the final guard.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, email); err != nil {
+			return nil, errAuthStoreUnavailable
+		}
 		var exists bool
-		if err := s.pg.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM auth_users WHERE email=$1)
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM auth_users WHERE lower(email)=$1)
 			OR EXISTS(SELECT 1 FROM accounts WHERE lower(email)=$1)`, email).Scan(&exists); err != nil {
-			return nil, err
+			return nil, errAuthStoreUnavailable
 		}
 		if exists {
 			return nil, errAuthExists
 		}
-		if _, err := s.pg.Exec(ctx, `INSERT INTO auth_users(id,email,name,phone,password_hash,created_at)
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_users(id,email,name,phone,password_hash,created_at)
 			VALUES($1,$2,$3,$4,$5,$6)`, u.ID, u.Email, u.Name, u.Phone, u.PasswordHash, u.CreatedAt); err != nil {
 			if isUniqueViolation(err) {
 				return nil, errAuthExists
 			}
-			return nil, err
+			return nil, errAuthStoreUnavailable
+		}
+		if err := tx.Commit(ctx); err != nil {
+			if isUniqueViolation(err) {
+				return nil, errAuthExists
+			}
+			return nil, errAuthStoreUnavailable
 		}
 		return u, nil
 	}
@@ -112,11 +133,17 @@ func (s *Store) RegisterAuthUser(name, email, phone, password string, now time.T
 		s.AuthUsers = map[string]*AuthUser{}
 	}
 	for _, x := range s.AuthUsers {
-		if x.Email == email {
+		if x == nil {
+			return nil, errAuthStoreUnavailable
+		}
+		if normalizeEmail(x.Email) == email {
 			return nil, errAuthExists
 		}
 	}
 	for _, a := range s.Accounts {
+		if a == nil {
+			return nil, errAuthStoreUnavailable
+		}
 		if normalizeEmail(a.Email) == email {
 			return nil, errAuthExists
 		}
@@ -124,7 +151,7 @@ func (s *Store) RegisterAuthUser(name, email, phone, password string, now time.T
 	s.AuthUsers[u.ID] = u
 	if err := s.save(); err != nil {
 		delete(s.AuthUsers, u.ID)
-		return nil, err
+		return nil, errAuthStoreUnavailable
 	}
 	return u, nil
 }
@@ -137,78 +164,165 @@ const (
 // AuthenticateOwn checks email+password against auth_users, with
 // lockout after repeated failures. A legacy tenant account whose
 // password hash was set by the old signup may also sign in.
-func (s *Store) AuthenticateOwn(email, password string, now time.Time) (name string, err error) {
+func (s *Store) AuthenticateOwn(ctx context.Context, email, password string, now time.Time) (name string, err error) {
 	email = normalizeEmail(email)
+	if ctx == nil || ctx.Err() != nil || email == "" {
+		return "", errAuthStoreUnavailable
+	}
 	if s.pg != nil {
-		return s.authenticateOwnPG(email, password, now)
+		return s.authenticateOwnPG(ctx, email, password, now)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, u := range s.AuthUsers {
-		if u.Email != email {
+	var user *AuthUser
+	for _, candidate := range s.AuthUsers {
+		if candidate == nil {
+			return "", errAuthStoreUnavailable
+		}
+		if normalizeEmail(candidate.Email) != email {
 			continue
 		}
-		if u.LockedUntil != nil && now.Before(*u.LockedUntil) {
+		if user != nil {
+			return "", errAuthStoreUnavailable
+		}
+		user = candidate
+	}
+	if user != nil {
+		if user.LockedUntil != nil && now.Before(*user.LockedUntil) {
 			return "", errAuthLocked
 		}
-		if ok, _ := verifyPassword(u.PasswordHash, password); !ok {
-			u.FailedAttempts++
-			if u.FailedAttempts >= maxFailedLogins {
+		before := *user
+		if ok, _ := verifyPassword(user.PasswordHash, password); !ok {
+			user.FailedAttempts++
+			if user.FailedAttempts >= maxFailedLogins {
 				until := now.Add(loginLockFor)
-				u.LockedUntil = &until
-				u.FailedAttempts = 0
+				user.LockedUntil = &until
+				user.FailedAttempts = 0
 			}
-			_ = s.save()
-			return "", errAuthInvalid
-		}
-		u.FailedAttempts = 0
-		u.LockedUntil = nil
-		_ = s.save()
-		return u.Name, nil
-	}
-	for _, a := range s.Accounts {
-		if a.Email == email {
-			if ok, _ := verifyPassword(a.PasswordHash, password); ok {
-				return a.OwnerName, nil
+			if err := s.save(); err != nil {
+				*user = before
+				return "", errAuthStoreUnavailable
 			}
 			return "", errAuthInvalid
 		}
+		user.FailedAttempts = 0
+		user.LockedUntil = nil
+		if err := s.save(); err != nil {
+			*user = before
+			return "", errAuthStoreUnavailable
+		}
+		return user.Name, nil
 	}
-	// Spend comparable time so unknown emails are not obvious.
+	account, accountErr := customerAccountByEmailJSONLocked(s, email)
+	if accountErr != nil {
+		return "", errAuthStoreUnavailable
+	}
+	if account != nil {
+		if ok, _ := verifyPassword(account.PasswordHash, password); ok {
+			return account.OwnerName, nil
+		}
+		return "", errAuthInvalid
+	}
 	_, _ = hashPassword(password)
 	return "", errAuthInvalid
 }
 
-func (s *Store) authenticateOwnPG(email, password string, now time.Time) (string, error) {
-	ctx := context.Background()
-	u := &AuthUser{}
-	err := s.pg.QueryRow(ctx, `SELECT id,email,name,phone,password_hash,failed_attempts,locked_until,created_at
-		FROM auth_users WHERE email=$1`, email).
-		Scan(&u.ID, &u.Email, &u.Name, &u.Phone, &u.PasswordHash, &u.FailedAttempts, &u.LockedUntil, &u.CreatedAt)
-	if err == nil {
-		if u.LockedUntil != nil && now.Before(*u.LockedUntil) {
+type authRowsQueryer interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func authUserForUpdate(ctx context.Context, q authRowsQueryer, email string) (*AuthUser, error) {
+	rows, err := q.Query(ctx, `SELECT id,email,name,phone,password_hash,failed_attempts,locked_until,created_at
+		FROM auth_users WHERE lower(email)=$1 ORDER BY id LIMIT 2 FOR UPDATE`, email)
+	if err != nil {
+		return nil, errAuthStoreUnavailable
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if rows.Err() != nil {
+			return nil, errAuthStoreUnavailable
+		}
+		return nil, nil
+	}
+	user := &AuthUser{}
+	if err := rows.Scan(&user.ID, &user.Email, &user.Name, &user.Phone, &user.PasswordHash, &user.FailedAttempts, &user.LockedUntil, &user.CreatedAt); err != nil {
+		return nil, errAuthStoreUnavailable
+	}
+	if user.ID == "" || normalizeEmail(user.Email) != email || rows.Next() || rows.Err() != nil {
+		return nil, errAuthStoreUnavailable
+	}
+	return user, nil
+}
+
+func legacyAccountForUpdate(ctx context.Context, q authRowsQueryer, email string) (string, string, error) {
+	rows, err := q.Query(ctx, `SELECT id,COALESCE(owner_name,''),password_hash
+		FROM accounts WHERE lower(email)=$1 ORDER BY id LIMIT 2 FOR UPDATE`, email)
+	if err != nil {
+		return "", "", errAuthStoreUnavailable
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if rows.Err() != nil {
+			return "", "", errAuthStoreUnavailable
+		}
+		return "", "", nil
+	}
+	var id, name, hash string
+	if err := rows.Scan(&id, &name, &hash); err != nil {
+		return "", "", errAuthStoreUnavailable
+	}
+	if id == "" || rows.Next() || rows.Err() != nil {
+		return "", "", errAuthStoreUnavailable
+	}
+	return name, hash, nil
+}
+
+func (s *Store) authenticateOwnPG(ctx context.Context, email, password string, now time.Time) (string, error) {
+	tx, err := s.pg.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return "", errAuthStoreUnavailable
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	user, err := authUserForUpdate(ctx, tx, email)
+	if err != nil {
+		return "", errAuthStoreUnavailable
+	}
+	if user != nil {
+		if user.LockedUntil != nil && now.Before(*user.LockedUntil) {
 			return "", errAuthLocked
 		}
-		if ok, _ := verifyPassword(u.PasswordHash, password); !ok {
-			failed := u.FailedAttempts + 1
+		if ok, _ := verifyPassword(user.PasswordHash, password); !ok {
+			failed := user.FailedAttempts + 1
 			var locked *time.Time
 			if failed >= maxFailedLogins {
 				until := now.Add(loginLockFor)
 				locked = &until
 				failed = 0
 			}
-			_, _ = s.pg.Exec(ctx, `UPDATE auth_users SET failed_attempts=$1, locked_until=$2 WHERE id=$3`,
-				failed, locked, u.ID)
+			if _, err := tx.Exec(ctx, `UPDATE auth_users SET failed_attempts=$1,locked_until=$2 WHERE id=$3`, failed, locked, user.ID); err != nil {
+				return "", errAuthStoreUnavailable
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return "", errAuthStoreUnavailable
+			}
 			return "", errAuthInvalid
 		}
-		_, _ = s.pg.Exec(ctx, `UPDATE auth_users SET failed_attempts=0, locked_until=NULL WHERE id=$1`, u.ID)
-		return u.Name, nil
+		if _, err := tx.Exec(ctx, `UPDATE auth_users SET failed_attempts=0,locked_until=NULL WHERE id=$1`, user.ID); err != nil {
+			return "", errAuthStoreUnavailable
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return "", errAuthStoreUnavailable
+		}
+		return user.Name, nil
 	}
-	// Legacy tenant-account password fallback.
-	var ownerName, hash string
-	err = s.pg.QueryRow(ctx, `SELECT COALESCE(owner_name,''),password_hash FROM accounts WHERE email=$1`, email).
-		Scan(&ownerName, &hash)
-	if err == nil {
+	ownerName, hash, err := legacyAccountForUpdate(ctx, tx, email)
+	if err != nil {
+		return "", errAuthStoreUnavailable
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", errAuthStoreUnavailable
+	}
+	if hash != "" {
 		if ok, _ := verifyPassword(hash, password); ok {
 			return ownerName, nil
 		}
@@ -220,25 +334,42 @@ func (s *Store) authenticateOwnPG(email, password string, now time.Time) (string
 
 // SetOwnPassword creates or replaces the own-login password for an
 // already-authenticated identity (migration path from Rektrs ID).
-func (s *Store) SetOwnPassword(email, name, password string, now time.Time) error {
+func (s *Store) SetOwnPassword(ctx context.Context, email, name, password string, now time.Time) error {
 	email = normalizeEmail(email)
 	if !validOwnPassword(password) {
 		return errWeakPassword
+	}
+	if ctx == nil || ctx.Err() != nil || email == "" {
+		return errAuthStoreUnavailable
 	}
 	hash, err := hashPassword(password)
 	if err != nil {
 		return err
 	}
 	if s.pg != nil {
-		tag, err := s.pg.Exec(context.Background(), `INSERT INTO auth_users(id,email,name,phone,password_hash,created_at)
+		tx, err := s.pg.BeginTx(ctx, pgx.TxOptions{})
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, email); err != nil {
+			return errAuthStoreUnavailable
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO auth_users(id,email,name,phone,password_hash,created_at)
 			SELECT $1,$2,COALESCE(NULLIF(p.display_name,''),$3),COALESCE(p.phone,''),$4,$5
 			FROM (SELECT 1) seed LEFT JOIN customer_profiles p ON p.email=$2
 			ON CONFLICT(email) DO NOTHING`,
 			newID(), email, strings.TrimSpace(name), hash, now)
-		if err == nil && tag.RowsAffected() == 0 {
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		if tag.RowsAffected() == 0 {
 			return errAuthExists
 		}
-		return err
+		if err := tx.Commit(ctx); err != nil {
+			return errAuthStoreUnavailable
+		}
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -246,18 +377,28 @@ func (s *Store) SetOwnPassword(email, name, password string, now time.Time) erro
 		s.AuthUsers = map[string]*AuthUser{}
 	}
 	for _, u := range s.AuthUsers {
-		if u.Email == email {
+		if u == nil {
+			return errAuthStoreUnavailable
+		}
+		if normalizeEmail(u.Email) == email {
 			return errAuthExists
 		}
 	}
 	displayName, phone := strings.TrimSpace(name), ""
-	if profile := s.CustomerProfiles[email]; profile != nil {
+	if profile, exists := s.CustomerProfiles[email]; exists {
+		if profile == nil {
+			return errAuthStoreUnavailable
+		}
 		displayName, phone = profile.DisplayName, profile.Phone
 	}
 	u := &AuthUser{ID: newID(), Email: email, Name: displayName, Phone: phone,
 		PasswordHash: hash, CreatedAt: now, Provider: "local"}
 	s.AuthUsers[u.ID] = u
-	return s.save()
+	if err := s.save(); err != nil {
+		delete(s.AuthUsers, u.ID)
+		return errAuthStoreUnavailable
+	}
+	return nil
 }
 
 // DeleteAuthUser removes an own-login identity (test cleanup / admin).
@@ -341,7 +482,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 		if !auth.checkTurnstile(w, r, in.TurnstileToken) {
 			return
 		}
-		u, err := s.RegisterAuthUser(in.Name, in.Email, in.Phone, in.Password, auth.now().UTC())
+		u, err := s.RegisterAuthUser(r.Context(), in.Name, in.Email, in.Phone, in.Password, auth.now().UTC())
 		if errors.Is(err, errAuthExists) {
 			s.auditAuth(in.Email, "register", "rejected", auth.now())
 			writeJSON(w, 409, map[string]string{"error": "An account with this email already exists. Please log in."})
@@ -361,7 +502,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			return
 		}
 		s.auditAuth(u.Email, "register", "success", auth.now())
-		view := auth.authSessionView(sess)
+		view := auth.authSessionView(r.Context(), sess)
 		view["verification_email_sent"] = auth.issueAndSend(u.Email, "verify")
 		writeJSON(w, 201, view)
 	}))
@@ -383,10 +524,14 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 		if !auth.checkTurnstile(w, r, in.TurnstileToken) {
 			return
 		}
-		name, err := s.AuthenticateOwn(in.Email, in.Password, auth.now().UTC())
+		name, err := s.AuthenticateOwn(r.Context(), in.Email, in.Password, auth.now().UTC())
 		if errors.Is(err, errAuthLocked) {
 			s.auditAuth(in.Email, "lockout", "rejected", auth.now())
 			writeJSON(w, 429, map[string]string{"error": "Too many wrong attempts. Please wait 15 minutes and try again."})
+			return
+		}
+		if errors.Is(err, errAuthStoreUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Login service unavailable. Please retry."})
 			return
 		}
 		if err != nil {
@@ -404,7 +549,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			return
 		}
 		s.auditAuth(sess.Email, "login", "success", auth.now())
-		writeJSON(w, 200, auth.authSessionView(sess))
+		writeJSON(w, 200, auth.authSessionView(r.Context(), sess))
 	}))
 	// Migration: a session that arrived via Rektrs ID can set an own
 	// password, after which the hosted login works for that email.
@@ -424,7 +569,7 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 			writeJSON(w, 400, map[string]string{"error": "invalid request"})
 			return
 		}
-		if err := s.SetOwnPassword(sess.Email, sess.Name, in.Password, auth.now().UTC()); err != nil {
+		if err := s.SetOwnPassword(r.Context(), sess.Email, sess.Name, in.Password, auth.now().UTC()); err != nil {
 			if errors.Is(err, errWeakPassword) {
 				writeJSON(w, 400, map[string]string{"error": err.Error()})
 			} else if errors.Is(err, errAuthExists) {

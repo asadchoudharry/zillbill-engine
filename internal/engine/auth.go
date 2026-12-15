@@ -224,7 +224,7 @@ func (a *authService) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	a.store.auditAuth(sess.Email, "login", "success", a.now())
 	setSessionCookie(w, id, expires, ttl)
-	writeJSON(w, 200, a.authSessionView(sess))
+	writeJSON(w, 200, a.authSessionView(r.Context(), sess))
 }
 
 func sessionView(s *session) map[string]any {
@@ -293,7 +293,7 @@ func (a *authService) handleMe(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 401, map[string]any{"authenticated": false})
 		return
 	}
-	writeJSON(w, 200, a.authSessionView(sess))
+	writeJSON(w, 200, a.authSessionView(r.Context(), sess))
 }
 
 func (a *authService) handleLogout(w http.ResponseWriter, r *http.Request) {

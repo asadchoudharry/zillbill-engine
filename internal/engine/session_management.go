@@ -164,6 +164,9 @@ func (s *Store) readCustomerProfile(ctx context.Context, email, fallbackName str
 		if err != nil {
 			return p, err
 		}
+		if _, _, err := authIdentityQuery(ctx, tx, email); err != nil {
+			return p, err
+		}
 		accountID := ""
 		if account != nil {
 			accountID = account.ID
@@ -173,7 +176,7 @@ func (s *Store) readCustomerProfile(ctx context.Context, email, fallbackName str
 			COALESCE(p.updated_at,u.created_at,a.created_at,$3)
 			FROM (SELECT $1::text AS email) e
 			LEFT JOIN customer_profiles p ON p.email=e.email
-			LEFT JOIN auth_users u ON u.email=e.email
+			LEFT JOIN auth_users u ON lower(u.email)=e.email
 			LEFT JOIN accounts a ON a.id=$4`, email, fallbackName, now.UTC(), accountID).
 			Scan(&p.DisplayName, &p.Phone, &p.UpdatedAt)
 		if err != nil || ctx.Err() != nil {
@@ -203,7 +206,7 @@ func (s *Store) readCustomerProfile(ctx context.Context, email, fallbackName str
 		if u == nil {
 			return p, errCustomerStoreUnavailable
 		}
-		if u.Email != email {
+		if normalizeEmail(u.Email) != email {
 			continue
 		}
 		if matchedUser != nil {
@@ -241,6 +244,9 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 		if _, err := customerAccountByEmailQuery(ctx, tx, email); err != nil {
 			return CustomerProfile{}, err
 		}
+		if _, _, err := authIdentityQuery(ctx, tx, email); err != nil {
+			return CustomerProfile{}, err
+		}
 		_, err = tx.Exec(ctx, `INSERT INTO customer_profiles(email,display_name,phone,updated_at)
 			VALUES($1,$2,$3,$4) ON CONFLICT(email) DO UPDATE SET
 			display_name=EXCLUDED.display_name,phone=EXCLUDED.phone,updated_at=EXCLUDED.updated_at`,
@@ -248,13 +254,13 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 		if err != nil {
 			return CustomerProfile{}, err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE auth_users SET name=$2,phone=$3 WHERE email=$1`, email, name, phone); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE auth_users SET name=$2,phone=$3 WHERE lower(email)=$1`, email, name, phone); err != nil {
 			return CustomerProfile{}, err
 		}
 		if _, err = tx.Exec(ctx, `UPDATE accounts SET owner_name=$2 WHERE lower(email)=$1`, email, name); err != nil {
 			return CustomerProfile{}, err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE auth_sessions SET name=$2 WHERE email=$1`, email, name); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE auth_sessions SET name=$2 WHERE lower(email)=$1`, email, name); err != nil {
 			return CustomerProfile{}, err
 		}
 		if err = tx.Commit(ctx); err != nil {
@@ -275,7 +281,7 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 		if user == nil {
 			return CustomerProfile{}, errCustomerStoreUnavailable
 		}
-		if user.Email == email {
+		if normalizeEmail(user.Email) == email {
 			matchedUsers++
 			if matchedUsers > 1 {
 				return CustomerProfile{}, errCustomerStoreUnavailable
@@ -302,7 +308,7 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 	}
 	users := []userSnapshot{}
 	for id, u := range s.AuthUsers {
-		if u.Email == email {
+		if normalizeEmail(u.Email) == email {
 			users = append(users, userSnapshot{id, *u})
 			u.Name, u.Phone = name, phone
 		}
@@ -324,7 +330,7 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 	}
 	sessions := []sessionSnapshot{}
 	for key, v := range s.Sessions {
-		if v.Email == email {
+		if normalizeEmail(v.Email) == email {
 			sessions = append(sessions, sessionSnapshot{key, *v})
 			v.Name = name
 		}
@@ -544,7 +550,7 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 	}
 	var user *AuthUser
 	for _, u := range s.AuthUsers {
-		if u.Email == email {
+		if normalizeEmail(u.Email) == email {
 			user = u
 			break
 		}
@@ -652,7 +658,7 @@ func registerCustomerAccountRoutes(mux *http.ServeMux, s *Store, auth *authServi
 			accountManagementError(w, err)
 			return
 		}
-		has, verified, err := s.authIdentity(sess.Email)
+		has, verified, err := s.authIdentity(r.Context(), sess.Email)
 		if err != nil {
 			accountManagementError(w, err)
 			return
@@ -686,7 +692,7 @@ func registerCustomerAccountRoutes(mux *http.ServeMux, s *Store, auth *authServi
 		}
 		sess.Name = p.DisplayName
 		s.auditAuth(sess.Email, "profile_update", "success", auth.now())
-		has, verified, err := s.authIdentity(sess.Email)
+		has, verified, err := s.authIdentity(r.Context(), sess.Email)
 		if err != nil {
 			accountManagementError(w, err)
 			return

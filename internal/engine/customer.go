@@ -240,6 +240,105 @@ func (s *Store) listCustomerInvoices(ctx context.Context, email, status string, 
 
 const planChangeCols = "id,account_id,from_plan,to_plan,quoted_monthly_paisa,status,created_at,resolved_at,resolution"
 
+type customerPlanQueryer interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func customerSubscriptionByAccountQuery(ctx context.Context, q customerPlanQueryer, accountID string, forUpdate bool) (*Subscription, error) {
+	if ctx == nil || ctx.Err() != nil || accountID == "" {
+		return nil, errCustomerStoreUnavailable
+	}
+	query := `SELECT id,account_id,status,COALESCE(plan_id,'growth'),sendqon_addon,monthly_paisa,trial_ends_at,current_period_end
+		FROM subscriptions WHERE account_id=$1 ORDER BY id LIMIT 2`
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
+	rows, err := q.Query(ctx, query, accountID)
+	if err != nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if rows.Err() != nil {
+			return nil, errCustomerStoreUnavailable
+		}
+		return nil, errCustomerStoreUnavailable
+	}
+	sub := &Subscription{}
+	if err := rows.Scan(&sub.ID, &sub.AccountID, &sub.Status, &sub.PlanID, &sub.SendqonAddon, &sub.MonthlyPaisa, &sub.TrialEndsAt, &sub.CurrentPeriodEnd); err != nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	if sub.ID == "" || sub.AccountID != accountID || rows.Next() || rows.Err() != nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	return sub, nil
+}
+
+func customerSubscriptionByAccountJSONLocked(s *Store, accountID string) (*Subscription, error) {
+	if accountID == "" {
+		return nil, errCustomerStoreUnavailable
+	}
+	var found *Subscription
+	for _, candidate := range s.Subs {
+		if candidate == nil {
+			return nil, errCustomerStoreUnavailable
+		}
+		if candidate.AccountID != accountID {
+			continue
+		}
+		if found != nil || candidate.ID == "" {
+			return nil, errCustomerStoreUnavailable
+		}
+		copy := *candidate
+		found = &copy
+	}
+	if found == nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	return found, nil
+}
+
+func pendingPlanChangeQuery(ctx context.Context, q customerPlanQueryer, accountID string, forUpdate bool) (*PlanChangeRequest, error) {
+	query := "SELECT " + planChangeCols + " FROM customer_plan_changes WHERE account_id=$1 AND status='pending' ORDER BY created_at DESC,id DESC LIMIT 2"
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
+	rows, err := q.Query(ctx, query, accountID)
+	if err != nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if rows.Err() != nil {
+			return nil, errCustomerStoreUnavailable
+		}
+		return nil, nil
+	}
+	p, err := scanPlanChange(rows)
+	if err != nil || p.ID == "" || p.AccountID != accountID || rows.Next() || rows.Err() != nil {
+		return nil, errCustomerStoreUnavailable
+	}
+	return &p, nil
+}
+
+func pendingPlanChangeJSONLocked(s *Store, accountID string) (*PlanChangeRequest, error) {
+	var found *PlanChangeRequest
+	for _, candidate := range s.PlanChanges {
+		if candidate == nil {
+			return nil, errCustomerStoreUnavailable
+		}
+		if candidate.AccountID != accountID || candidate.Status != "pending" {
+			continue
+		}
+		if found != nil || candidate.ID == "" {
+			return nil, errCustomerStoreUnavailable
+		}
+		copy := *candidate
+		found = &copy
+	}
+	return found, nil
+}
+
 type planChangeScanner interface{ Scan(...any) error }
 
 func scanPlanChange(row planChangeScanner) (PlanChangeRequest, error) {
@@ -257,6 +356,9 @@ func (s *Store) requestPlanChange(ctx context.Context, email, to string, now tim
 	if err != nil || to == "" {
 		return PlanChangeRequest{}, false, errPlanNotUpgrade
 	}
+	if ctx == nil || ctx.Err() != nil {
+		return PlanChangeRequest{}, false, errCustomerStoreUnavailable
+	}
 	makeRequest := func(account, from string) (PlanChangeRequest, error) {
 		old, err := PlanByID(from)
 		if err != nil || plan.MonthlyPaisa <= old.MonthlyPaisa {
@@ -265,78 +367,77 @@ func (s *Store) requestPlanChange(ctx context.Context, email, to string, now tim
 		return PlanChangeRequest{ID: newID(), AccountID: account, FromPlan: old.ID, ToPlan: plan.ID, QuotedMonthlyPaisa: plan.MonthlyPaisa, Status: "pending", CreatedAt: now.UTC()}, nil
 	}
 	if s.pg != nil {
-		tx, err := s.pg.Begin(ctx)
+		tx, err := s.pg.BeginTx(ctx, pgx.TxOptions{})
+		if err != nil {
+			return PlanChangeRequest{}, false, errCustomerStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		account, err := customerAccountByEmailQuery(ctx, tx, email)
 		if err != nil {
 			return PlanChangeRequest{}, false, err
 		}
-		defer tx.Rollback(ctx)
-		var account string
-		err = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE email=$1 FOR UPDATE`, email).Scan(&account)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if account == nil {
 			return PlanChangeRequest{}, false, errCustomerNotFound
 		}
+		var lockedID string
+		if err := tx.QueryRow(ctx, "SELECT id FROM accounts WHERE id=$1 FOR UPDATE", account.ID).Scan(&lockedID); err != nil || lockedID != account.ID {
+			return PlanChangeRequest{}, false, errCustomerStoreUnavailable
+		}
+		sub, err := customerSubscriptionByAccountQuery(ctx, tx, account.ID, true)
 		if err != nil {
 			return PlanChangeRequest{}, false, err
 		}
-		current, err := scanPlanChange(tx.QueryRow(ctx, "SELECT "+planChangeCols+" FROM customer_plan_changes WHERE account_id=$1 AND status='pending'", account))
-		if err == nil {
+		current, err := pendingPlanChangeQuery(ctx, tx, account.ID, true)
+		if err != nil {
+			return PlanChangeRequest{}, false, err
+		}
+		if current != nil {
 			if current.ToPlan != to {
 				return PlanChangeRequest{}, false, errPlanPending
 			}
-			return current, false, tx.Commit(ctx)
+			if err := tx.Commit(ctx); err != nil {
+				return PlanChangeRequest{}, false, errCustomerStoreUnavailable
+			}
+			return *current, false, nil
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return PlanChangeRequest{}, false, err
-		}
-		var from string
-		err = tx.QueryRow(ctx, `SELECT plan_id FROM subscriptions WHERE account_id=$1 ORDER BY created_at DESC LIMIT 1 FOR UPDATE`, account).Scan(&from)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return PlanChangeRequest{}, false, errCustomerNotFound
-		}
-		if err != nil {
-			return PlanChangeRequest{}, false, err
-		}
-		p, err := makeRequest(account, from)
+		p, err := makeRequest(account.ID, sub.PlanID)
 		if err != nil {
 			return p, false, err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO customer_plan_changes(id,account_id,from_plan,to_plan,quoted_monthly_paisa,status,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)`, p.ID, p.AccountID, p.FromPlan, p.ToPlan, p.QuotedMonthlyPaisa, p.Status, p.CreatedAt)
-		if err != nil {
-			return p, false, err
+		if _, err := tx.Exec(ctx, `INSERT INTO customer_plan_changes(id,account_id,from_plan,to_plan,quoted_monthly_paisa,status,created_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7)`, p.ID, p.AccountID, p.FromPlan, p.ToPlan, p.QuotedMonthlyPaisa, p.Status, p.CreatedAt); err != nil {
+			return p, false, errCustomerStoreUnavailable
 		}
-		return p, true, tx.Commit(ctx)
+		if err := tx.Commit(ctx); err != nil {
+			return p, false, errCustomerStoreUnavailable
+		}
+		return p, true, nil
 	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	account := ""
-	for _, a := range s.Accounts {
-		if a.Email == email {
-			account = a.ID
-			break
-		}
+	account, err := customerAccountByEmailJSONLocked(s, email)
+	if err != nil {
+		return PlanChangeRequest{}, false, err
 	}
-	if account == "" {
+	if account == nil {
 		return PlanChangeRequest{}, false, errCustomerNotFound
 	}
-	for _, p := range s.PlanChanges {
-		if p.AccountID == account && p.Status == "pending" {
-			if p.ToPlan != to {
-				return PlanChangeRequest{}, false, errPlanPending
-			}
-			return *p, false, nil
+	sub, err := customerSubscriptionByAccountJSONLocked(s, account.ID)
+	if err != nil {
+		return PlanChangeRequest{}, false, err
+	}
+	current, err := pendingPlanChangeJSONLocked(s, account.ID)
+	if err != nil {
+		return PlanChangeRequest{}, false, err
+	}
+	if current != nil {
+		if current.ToPlan != to {
+			return PlanChangeRequest{}, false, errPlanPending
 		}
+		return *current, false, nil
 	}
-	from := ""
-	for _, sub := range s.Subs {
-		if sub.AccountID == account {
-			from = sub.PlanID
-			break
-		}
-	}
-	if from == "" {
-		return PlanChangeRequest{}, false, errCustomerNotFound
-	}
-	p, err := makeRequest(account, from)
+	p, err := makeRequest(account.ID, sub.PlanID)
 	if err != nil {
 		return p, false, err
 	}
@@ -344,9 +445,9 @@ func (s *Store) requestPlanChange(ctx context.Context, email, to string, now tim
 		s.PlanChanges = map[string]*PlanChangeRequest{}
 	}
 	s.PlanChanges[p.ID] = &p
-	if err = s.save(); err != nil {
+	if err := s.save(); err != nil {
 		delete(s.PlanChanges, p.ID)
-		return p, false, err
+		return p, false, errCustomerStoreUnavailable
 	}
 	return p, true, nil
 }
@@ -354,26 +455,88 @@ func (s *Store) requestPlanChange(ctx context.Context, email, to string, now tim
 func (s *Store) listPlanChanges(ctx context.Context, email string, admin bool, limit, offset int) ([]PlanChangeRequest, error) {
 	out := []PlanChangeRequest{}
 	email = normalizeEmail(email)
+	if ctx == nil || ctx.Err() != nil {
+		return nil, errCustomerStoreUnavailable
+	}
 	if s.pg != nil {
-		rows, err := s.pg.Query(ctx, "SELECT "+strings.ReplaceAll(planChangeCols, ",", ",p.")+" FROM customer_plan_changes p WHERE "+"($1 AND p.status='pending' OR NOT $1 AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=p.account_id AND a.email=$2)) ORDER BY p.created_at DESC,p.id DESC LIMIT $3 OFFSET $4", admin, email, limit, offset)
+		if admin {
+			rows, err := s.pg.Query(ctx, "SELECT "+strings.ReplaceAll(planChangeCols, ",", ",p.")+" FROM customer_plan_changes p WHERE p.status='pending' ORDER BY p.created_at DESC,p.id DESC LIMIT $1 OFFSET $2", limit, offset)
+			if err != nil {
+				return nil, errCustomerStoreUnavailable
+			}
+			defer rows.Close()
+			for rows.Next() {
+				p, err := scanPlanChange(rows)
+				if err != nil {
+					return nil, errCustomerStoreUnavailable
+				}
+				out = append(out, p)
+			}
+			if rows.Err() != nil {
+				return nil, errCustomerStoreUnavailable
+			}
+			return out, nil
+		}
+		tx, err := s.pg.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+		if err != nil {
+			return nil, errCustomerStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		account, err := customerAccountByEmailQuery(ctx, tx, email)
 		if err != nil {
 			return nil, err
 		}
-		defer rows.Close()
+		if account == nil {
+			if err := tx.Commit(ctx); err != nil {
+				return nil, errCustomerStoreUnavailable
+			}
+			return out, nil
+		}
+		rows, err := tx.Query(ctx, "SELECT "+planChangeCols+" FROM customer_plan_changes WHERE account_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3", account.ID, limit, offset)
+		if err != nil {
+			return nil, errCustomerStoreUnavailable
+		}
 		for rows.Next() {
 			p, err := scanPlanChange(rows)
-			if err != nil {
-				return nil, err
+			if err != nil || p.AccountID != account.ID || p.ID == "" {
+				rows.Close()
+				return nil, errCustomerStoreUnavailable
 			}
 			out = append(out, p)
 		}
-		return out, rows.Err()
+		if rows.Err() != nil {
+			rows.Close()
+			return nil, errCustomerStoreUnavailable
+		}
+		rows.Close()
+		if err := tx.Commit(ctx); err != nil {
+			return nil, errCustomerStoreUnavailable
+		}
+		return out, nil
 	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	accountID := ""
+	if !admin {
+		account, err := customerAccountByEmailJSONLocked(s, email)
+		if err != nil {
+			return nil, err
+		}
+		if account == nil {
+			return out, nil
+		}
+		accountID = account.ID
+	}
 	for _, p := range s.PlanChanges {
-		a := s.Accounts[p.AccountID]
-		if (admin && p.Status == "pending") || (!admin && a != nil && a.Email == email) {
+		if p == nil {
+			return nil, errCustomerStoreUnavailable
+		}
+		if admin {
+			if p.Status == "pending" {
+				out = append(out, *p)
+			}
+		} else if p.AccountID == accountID {
 			out = append(out, *p)
 		}
 	}
@@ -394,21 +557,59 @@ func (s *Store) listPlanChanges(ctx context.Context, email string, admin bool, l
 }
 
 func (s *Store) resolvePlanChange(ctx context.Context, email, id, status, reason string, admin bool, now time.Time) (PlanChangeRequest, error) {
-	if s.pg != nil {
-		p, err := scanPlanChange(s.pg.QueryRow(ctx, "UPDATE customer_plan_changes p SET status=$3,resolution=$4,resolved_at=$5 WHERE p.id=$1 AND p.status='pending' AND ($6 OR EXISTS (SELECT 1 FROM accounts a WHERE a.id=p.account_id AND a.email=$2)) RETURNING "+planChangeCols, id, normalizeEmail(email), status, reason, now.UTC(), admin))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return p, errPlanRequestNotFound
-		}
-		return p, err
+	if ctx == nil || ctx.Err() != nil {
+		return PlanChangeRequest{}, errCustomerStoreUnavailable
 	}
+	if s.pg != nil {
+		tx, err := s.pg.BeginTx(ctx, pgx.TxOptions{})
+		if err != nil {
+			return PlanChangeRequest{}, errCustomerStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		accountID := ""
+		if !admin {
+			account, err := customerAccountByEmailQuery(ctx, tx, email)
+			if err != nil {
+				return PlanChangeRequest{}, err
+			}
+			if account == nil {
+				return PlanChangeRequest{}, errPlanRequestNotFound
+			}
+			accountID = account.ID
+		}
+		var p PlanChangeRequest
+		var row pgx.Row
+		if admin {
+			row = tx.QueryRow(ctx, "UPDATE customer_plan_changes SET status=$2,resolution=$3,resolved_at=$4 WHERE id=$1 AND status='pending' RETURNING "+planChangeCols, id, status, reason, now.UTC())
+		} else {
+			row = tx.QueryRow(ctx, "UPDATE customer_plan_changes SET status=$3,resolution=$4,resolved_at=$5 WHERE id=$1 AND account_id=$2 AND status='pending' RETURNING "+planChangeCols, id, accountID, status, reason, now.UTC())
+		}
+		if err := row.Scan(&p.ID, &p.AccountID, &p.FromPlan, &p.ToPlan, &p.QuotedMonthlyPaisa, &p.Status, &p.CreatedAt, &p.ResolvedAt, &p.Resolution); errors.Is(err, pgx.ErrNoRows) {
+			return PlanChangeRequest{}, errPlanRequestNotFound
+		} else if err != nil {
+			return PlanChangeRequest{}, errCustomerStoreUnavailable
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return PlanChangeRequest{}, errCustomerStoreUnavailable
+		}
+		return p, nil
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := s.PlanChanges[id]
-	if p == nil || p.Status != "pending" {
-		return PlanChangeRequest{}, errPlanRequestNotFound
+	accountID := ""
+	if !admin {
+		account, err := customerAccountByEmailJSONLocked(s, normalizeEmail(email))
+		if err != nil {
+			return PlanChangeRequest{}, err
+		}
+		if account == nil {
+			return PlanChangeRequest{}, errPlanRequestNotFound
+		}
+		accountID = account.ID
 	}
-	a := s.Accounts[p.AccountID]
-	if !admin && (a == nil || a.Email != normalizeEmail(email)) {
+	p := s.PlanChanges[id]
+	if p == nil || p.Status != "pending" || (!admin && p.AccountID != accountID) {
 		return PlanChangeRequest{}, errPlanRequestNotFound
 	}
 	before := *p
@@ -416,7 +617,7 @@ func (s *Store) resolvePlanChange(ctx context.Context, email, id, status, reason
 	p.Status, p.Resolution, p.ResolvedAt = status, reason, &t
 	if err := s.save(); err != nil {
 		*p = before
-		return PlanChangeRequest{}, err
+		return PlanChangeRequest{}, errCustomerStoreUnavailable
 	}
 	return *p, nil
 }
