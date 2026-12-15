@@ -89,7 +89,7 @@ func TestPostgresStoreCycle(t *testing.T) {
 	if res := s2.RunBilling(after); res != (BillingResult{}) {
 		t.Fatalf("billing run not idempotent: %+v", res)
 	}
-	if allowed, ts, ss, _ := s2.TenantAccess("pg-diner", after); allowed || ts != "suspended" || ss != "expired" {
+	if allowed, ts, ss, _ := s2.TenantAccess(context.Background(), "pg-diner", after); allowed || ts != "suspended" || ss != "expired" {
 		t.Fatalf("expired PG tenant allowed: %v %s %s", allowed, ts, ss)
 	}
 	var renewalID string
@@ -133,7 +133,7 @@ func TestPostgresStoreCycle(t *testing.T) {
 	if err != nil || suppressed == nil || suppressed.Status != "suppressed" {
 		t.Fatalf("paid reminder was not suppressed: %+v, %v", suppressed, err)
 	}
-	if allowed, _, _, _ := s2.TenantAccess("pg-diner", after); !allowed {
+	if allowed, _, _, _ := s2.TenantAccess(context.Background(), "pg-diner", after); !allowed {
 		t.Fatal("paid PG tenant still blocked")
 	}
 	_ = now
