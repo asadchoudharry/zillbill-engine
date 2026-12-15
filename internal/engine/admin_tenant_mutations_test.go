@@ -35,7 +35,7 @@ func TestAdminTenantJSONMutationsRollbackAndValidation(t *testing.T) {
 	if err:=s.ExtendTrial("rollback-cafe",14,now);!errors.Is(err,ErrTenantStoreUnavailable) {
 		t.Fatalf("trial save failure: %v",err)
 	}
-	if *s.Tenants["tenant"]!=beforeTenant || *s.Subs["subscription"]!=beforeSub {
+	if !reflect.DeepEqual(*s.Tenants["tenant"], beforeTenant) || *s.Subs["subscription"] != beforeSub {
 		t.Fatal("failed trial extension did not roll back tenant and subscription")
 	}
 	if err:=s.ExtendTrial("rollback-cafe",0,now);!errors.Is(err,ErrInvalidTrialDays) {
