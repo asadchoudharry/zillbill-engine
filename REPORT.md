@@ -1,5 +1,59 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Tenant host launcher, PIN and workspace lookup reliability — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/tenant-host-resolution-reliability-20261215-1740.
+Parent: 8af48341e3de1f2d4ccaacbf9b3b0c4cfd1e5c0d (chatgpt/tenant-access-reliability-20261215-1710).
+Source implementation commit: cb1a7c16e2d253c36e552585b6a69588e693d68b.
+Tree: bffc2ebda363a3c396a543c445cfa5845b9cfb13.
+
+### Audit findings
+
+- Audited the full 61-file Go tree for serveTenantPage, TenantBySlug, TenantSlugFromHost, TenantAccess and host-derived route reads.
+- Found remaining nil-only TenantBySlug use in POST /api/v1/tenant/pin and serveTenantPage.
+- Found tenantSurfaceAccess repeating the nil-only lookup and silently interpreting account lookup errors as an ordinary non-owner result.
+- workspaceByTenant used context.Background() for PostgreSQL and returned nil for every error; the launcher then silently fell back to slug as the restaurant name and could render an incomplete page.
+- Tenant host root and surface paths route through serveTenantPage; the internal forward-auth gate calls tenantSurfaceAccess for signed-in non-master users.
+
+### Delivered
+
+- POST /api/v1/tenant/pin now uses a request-derived ten-second context and TenantBySlug typed errors. Missing/reserved/invalid host remains 404; uncertain/corrupt storage returns generic 503.
+- serveTenantPage now uses one context-aware tenant lookup. Unknown tenants remain 404; lookup failures return generic 503.
+- Launcher account/workspace lookup is now required and context-aware. A missing account behind an existing tenant or a PostgreSQL query failure is treated as storage/integrity unavailable (503), rather than silently falling back to a slug-based name or anonymous-looking launcher.
+- workspaceByTenant now accepts context.Context, returns (*Workspace,error), propagates caller context to PostgreSQL, rejects nil/missing JSON account records and canceled contexts as ErrTenantStoreUnavailable.
+- tenantSurfaceAccess now returns (bool,error), reuses the request context and distinguishes a missing tenant from storage failure. /internal/tenant-gate preserves 403 for invalid/missing/denied access and returns generic 503 when the tenant/account lookup cannot be trusted.
+- Launcher resolves the account once and reuses the same workspace snapshot for display and owner authorization, avoiding duplicate database reads and inconsistent per-request identity snapshots.
+- Added JSON launcher/PIN success and missing-tenant tests; corrupt tenant and missing account fail-closed tests; owner-gate workspace failure tests; canceled-context/missing-account tests; PostgreSQL tenant/account lookup failure tests.
+- Existing role surface redirects remain unchanged and still happen after a successful tenant lookup. No route path, API success payload, POS, billing, schema, pricing, session/auth provider, Keycloak, Operqon or production data changes. Original POS repository untouched.
+
+### Files changed
+
+- internal/engine/onboarding.go
+- internal/engine/http.go
+- internal/engine/tenant_host_resolution_test.go (new)
+- REPORT.md — this delivery record; prior report history preserved below.
+
+### Verification
+
+- GitHub source tree and feature branch creation: PASS.
+- Source commit created from exact inspected parent: PASS.
+- Tenant lookup and route failure handling: PASS by source inspection.
+- Regression tests authored: PASS (authored only; execution not claimed).
+- Full Go formatting: NOT RUN.
+- Go 1.24 compile, go vet, unit tests and race suite: NOT RUN. Repository go.mod requires Go 1.24; available runtime in this lane is Go 1.23.2.
+- PostgreSQL integration tests: NOT RUN; require ZILLBILL_TEST_DATABASE_URL pointing to a disposable database.
+- GitHub Actions CI, browser and production route acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed here.
+
+### Next queue
+
+Next independent audit: inspect remaining workspace/account lookup consumers, especially WorkspaceByEmail/dashboard and tenant owner identity paths, for nil/best-effort PostgreSQL reads that can hide infrastructure errors. Migrate only runtime-critical paths to context-aware typed outcomes, preserve existing API contracts and avoid changing auth semantics. Muse gates, merges and deploys.
+
+---
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Context-aware tenant access and storage-failure classification — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
