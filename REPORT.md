@@ -1,5 +1,82 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Legacy admin reader retirement and tenant mutation reliability — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/admin-reader-retirement.
+Preserved overview snapshot parent: a6538df9ef7aa91828c0d6f7dfe35ca0ac30b7b6.
+Legacy reader retirement: f3c3cc060728e1b2274f936baf59a1838d7fec5b.
+Tenant mutation implementation: ce88afbb1dc3748e334266e5250a62285bacae85.
+Regression tests: e26ab82739df07a8ae18724ccad31b1a661b9814.
+Test assertion corrections: c494004abab8cb841356846f7e1e8c486477dd5a and 4579ea811748363054f9e2cbc8417dd72867c2ff.
+Detail 404 preservation: 9757190421d2f405e0f38d65140ec33f518bc0da.
+Missing detail regression: d4edf9c395cfa66b864a93701b6e4a932532f0c2.
+
+### Legacy consumer audit and retirement
+
+- Audited all production Go source files in the repository tree. No runtime call sites remained for Store.AdminList(), adminListPG(), Store.DemoRequestCount() or demoRequestCountPG(); AdminList/adminListPG had definitions/call chain only, while DemoRequestCount was used by demo_test.go and lead_test.go only.
+- Removed AdminList/adminListPG and DemoRequestCount/demoRequestCountPG. This also removes the old PostgreSQL admin reader that selected password_hash and staff_pin_hash and silently skipped query/scan/JSON errors.
+- Migrated demo-count assertions in demo_test.go and lead_test.go to the error-aware AdminStats(ctx).DemoRequestsTotal via admin_test_helpers_test.go. The persistence reload assertion now reads the reloaded store (s2), not the original store.
+- Source audit found no remaining legacy method references in Go source or tests. DemoRequestList/demoRequestListPG and TenantBySlug are distinct readers and were not silently conflated with the four retired methods.
+
+### Tenant suspend / activate / trial mutation reliability
+
+- JSON-store SetTenantSuspended and ExtendTrial snapshot the tenant and every affected subscription before mutation. If save fails, all in-memory values are restored before unlocking; failed persistence returns ErrTenantStoreUnavailable.
+- ExtendTrial validates 1..365 days and refuses to partially provision a tenant with no subscription (ErrTenantSubscriptionNotFound). Ambiguous duplicate tenant slugs and nil store records fail closed.
+- PostgreSQL suspend/activate and trial extension remain transactional. Query/lock/update/commit errors are mapped to ErrTenantStoreUnavailable; missing tenant remains ErrTenantNotFound; row counts are checked; trial extension with zero matching subscriptions returns ErrTenantSubscriptionNotFound so the tenant update rolls back.
+- Admin routes distinguish 400 invalid trial input, 404 missing tenant, 409 no subscription, and 503 unavailable/uncertain persistence. Successful POST actions include confirmed:true only after the write transaction/save has succeeded and the refreshed tenant view has been read. A failed post-commit view refresh returns 503 with explicit 'may have committed; refresh before retrying' guidance. GET detail keeps its existing tenant-only response and 404 semantics.
+- Extend-trial JSON body parsing rejects malformed, unknown-field, null-days and trailing-data payloads; empty body / omitted days retains the existing seven-day default. Cache-Control no-store remains on tenant actions.
+
+### Paired website changes
+
+- Suspend/activate/extend API functions now require confirmed:true and the expected slug/tenant state before returning success. Preview behavior matches engine state semantics (suspend does not rewrite subscription status; activate only restarts expired subscriptions; trial updates both period fields).
+- If an action response is unconfirmed, the admin page refreshes both the tenant list and selected drawer rather than assuming rollback. Suspended filter matches tenant access status as well as subscription status.
+
+### Files changed (diff from preserved parent)
+
+Engine:
+- internal/engine/admin.go
+- internal/engine/admin_tenant_mutations_test.go
+- internal/engine/admin_test_helpers_test.go
+- internal/engine/billing_transaction.go
+- internal/engine/demo_test.go
+- internal/engine/engine.go
+- internal/engine/lead_test.go
+- internal/engine/postgres.go
+
+Website:
+- package.json
+- src/lib/admin-tenant-mutations.ts
+- src/lib/api.ts
+- src/pages/admin/AdminTenantsPage.tsx
+- tests/admin-tenant-mutations.test.mjs
+
+### Verification
+
+- GitHub feature branch commits and refs pushed; final refs checked: PASS.
+- Repository-wide source audit: PASS; no remaining AdminList/adminListPG/DemoRequestCount/demoRequestCountPG references in Go source/tests. All 26 production Go files were scanned; test-only count consumers migrated.
+- Isolated Go 1.23.2 harness using the committed JSON mutation method bodies and minimal Store/domain stubs: `GO111MODULE=off go test -race -v`: 3 PASS, 0 FAIL, 0 SKIP. Covers save-failure rollback for activate/trial, missing subscription, invalid days, and successful activation/trial state transitions. `GO111MODULE=off go vet`: PASS. This is an isolated logic harness, not full-engine acceptance.
+- Node v22.16.0, `node --experimental-strip-types --test tests/admin-tenant-mutations.test.mjs`: 2 PASS, 0 FAIL, 0 SKIP against the committed helper and test files. Local git hash-object matched committed helper `cf7d39ef7a31ffd45209952bb323783acce9a4cc` and test `bf58a82e556d9d2cb33b4ab885d05ebc897c0dbd`: PASS.
+- TypeScript 5.8.3 strict helper check (`tsc --noEmit --strict --noUnusedLocals --noUnusedParameters --target ES2022 --module ESNext --lib ES2022,DOM src/lib/admin-tenant-mutations.ts`): PASS.
+- Full Go engine compile/test/vet/race: NOT RUN. Repository go.mod requires Go 1.24; local Go is 1.23.2. The isolated harness does not compile the complete engine.
+- Full Go test file `admin_tenant_mutations_test.go`, real Handler route tests and PostgreSQL mutation tests: authored, NOT RUN. No disposable PostgreSQL DSN/server was available.
+- Full website typecheck/build/lint, BFF/proxy integration and browser interaction: NOT RUN.
+- Production deployment: NOT RUN. Muse remains the merge/deploy gate.
+
+### Limits and operational notes
+
+PostgreSQL commit failures can be ambiguous; the API returns 503 without confirmed:true and the website reloads list/detail before an operator retries. JSON save failures restore in-memory values; this is still a single-process JSON store, not a cross-process transaction manager. No live tenants, invoices or POS data were read or changed. Native restaurant POS, Keycloak and Operqon remain untouched.
+
+### Next queue
+
+Next independent reliability item discovered during the consumer audit: error-aware TenantBySlug lookup used by GET /api/v1/tenant/resolve and the loopback /internal/tls-ask endpoint. Its PostgreSQL implementation currently maps every query failure and menu JSON decode failure to nil, so infrastructure faults can masquerade as unknown tenants. Add context-aware lookup with ErrTenantNotFound versus ErrTenantStoreUnavailable; keep public resolve 404 for unknown slugs and return 503 on storage failure; keep TLS ask fail-closed on storage failure; add JSON/PostgreSQL lookup and route regressions. Separately audit DemoRequestList/demoRequestListPG. Muse gates, merges and deploys.
+
+---
+
+## Previous delivery history (preserved)
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Master-admin overview retrieval reliability — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
