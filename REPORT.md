@@ -2044,3 +2044,13 @@ Run the browser workflow on the updated branch and confirm the offline Chromium 
 - Static review found the app-level Playwright login helper required cookie-domain equality with the configured engine hostname. Production session cookies use parent domain `.zillbill.com`, so an engine host such as `app.zillbill.com` must accept that parent-domain cookie. The helper now accepts exact host-only scope or a valid parent-domain suffix, without accepting unrelated domains.
 - The credential-free Chromium mechanics test now imports `randomUUID` from Node's crypto module explicitly rather than depending on a global crypto binding.
 - These are source corrections; no browser result is claimed until the workflow actually executes.
+
+
+### Exact CI completion and Chromium runner correction — 2026-12-16
+- Run `49668843909` completed SUCCESS on exact tested HEAD `9b44553a68ebb0d0a65fcfa899f0e5edbbfc6ba1`. Go 1.24 setup, formatting/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS. The earlier IN PROGRESS observation was stale.
+- Run `49669116531` completed SUCCESS on exact HEAD `6af0f614d2d074293f2e27cede26aa0f3728a05c`; full Go 1.24/PostgreSQL/race stages PASS.
+- Run `49677560633` completed SUCCESS on exact HEAD `12f44baf94f3744ddf4b0fd673185cf34e24475a`; full Go 1.24/PostgreSQL/race stages PASS.
+- Browser run `49677560619` on exact HEAD `12f44baf94f3744ddf4b0fd673185cf34e24475a` failed before tests because GitHub's ubuntu-latest runner had moved to Ubuntu 26.04, which Playwright 1.57.0 does not support. npm install PASS; Playwright browser/dependency installation FAIL; tests SKIPPED. This is a runner-image compatibility failure, not a cookie test failure.
+- Browser workflow now pins `ubuntu-24.04`, a supported Playwright runner. This should remove the identified OS mismatch; the new run must verify it.
+- Fixed the parent-domain matcher to strip a leading dot using an explicit character class, avoiding an over-escaped regular expression.
+- No disposable app environment secrets were used or requested. The credential-free mechanics test is intended to run on CI; real Zill Bill app login/logout browser tests remain skipped until the owner configures the disposable endpoint/credentials.
