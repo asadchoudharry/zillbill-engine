@@ -10,17 +10,17 @@ import (
 // counts and expected monthly revenue are per tenant, using its account's
 // latest recorded subscription, including manually suspended tenants.
 type AdminKPIs struct {
-	TenantsTotal        int64 `json:"tenants_total"`
-	Trial               int64 `json:"trial"`
-	Active              int64 `json:"active"`
-	Expired             int64 `json:"expired"`
-	Suspended           int64 `json:"suspended"`
+	TenantsTotal         int64 `json:"tenants_total"`
+	Trial                int64 `json:"trial"`
+	Active               int64 `json:"active"`
+	Expired              int64 `json:"expired"`
+	Suspended            int64 `json:"suspended"`
 	ExpectedMonthlyPaisa int64 `json:"expected_monthly_paisa"`
-	UnpaidInvoices      int64 `json:"unpaid_invoices"`
-	UnpaidPaisa         int64 `json:"unpaid_paisa"`
-	PaidPaisa           int64 `json:"paid_paisa"`
-	DemoRequestsPending int64 `json:"demo_requests_pending"`
-	DemoRequestsTotal   int64 `json:"demo_requests_total"`
+	UnpaidInvoices       int64 `json:"unpaid_invoices"`
+	UnpaidPaisa          int64 `json:"unpaid_paisa"`
+	PaidPaisa            int64 `json:"paid_paisa"`
+	DemoRequestsPending  int64 `json:"demo_requests_pending"`
+	DemoRequestsTotal    int64 `json:"demo_requests_total"`
 }
 
 var errAdminKPIInvalid = errors.New("invalid or out-of-range KPI aggregate")
