@@ -1,5 +1,65 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Workspace/account identity lookup reliability — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/workspace-account-lookup-reliability-20261215-1810.
+Parent: 8c15e58c28219c9af2e7219be83946e9ea92e2b8 (chatgpt/tenant-host-resolution-reliability-20261215-1740).
+Source commit: 60ed63626f55bb95fd240ef42a2a0fd43f7a57ef.
+Tree: d22b7d695dfcde017dd735ebae985a41fa43a107.
+
+### Audit findings
+
+- WorkspaceByEmail and workspaceByEmailPG were nil-only best-effort readers. PostgreSQL account lookup failure was indistinguishable from a signed-in identity that had not completed onboarding.
+- PostgreSQL subscription, tenant, menu JSON and invoice reads silently ignored errors and could return a partial workspace as if complete.
+- GET /api/v1/dashboard always returned 200 using that partial/nil result, so database failure could be displayed as onboarded:false.
+- Onboard used the same nil-only reader for its idempotency check and race recovery. A database outage could therefore be treated as a new identity and trigger an attempted duplicate provisioning operation.
+- Production call sites were the dashboard route and Onboard's initial/race checks. Test call sites were migrated to the new context-aware signature.
+
+### Delivered
+
+- Added ErrWorkspaceStoreUnavailable and changed WorkspaceByEmail to WorkspaceByEmail(ctx, email) (*Workspace,error). An empty/unmatched identity remains a normal nil,nil not-onboarded result; canceled context, corrupt JSON records, ambiguous duplicate email, nil related records, and PostgreSQL query/scan/JSON/commit errors return the typed unavailable error.
+- JSON lookup runs under the store mutex, returns detached copies, selects latest subscription/tenant deterministically (created_at then ID), and refuses nil records rather than silently omitting a broken collection entry.
+- PostgreSQL workspace retrieval now uses a caller-context read-only REPEATABLE READ transaction across account, subscription, tenant/menu JSON and latest invoice. Only pgx.ErrNoRows for the account means not onboarded; missing optional child rows retain the previous nil fields; any other child query/scan/decode/commit error fails the whole snapshot.
+- Onboard now accepts context.Context, propagates existing-account lookup failures before provisioning and repeats the typed lookup after a signup race. It cannot treat an uncertain lookup as permission to create another account.
+- GET /api/v1/dashboard uses a ten-second request context and returns a generic 503 for workspace storage failure. Unauthenticated 401 and successful dashboard payload shape, including onboarded:false for a genuinely absent account, remain unchanged.
+- POST /api/v1/onboarding uses the same bounded context; typed workspace lookup failures return generic 503, while validation/provisioning input errors retain existing 400 behavior and successful 200/201 payloads are unchanged.
+- Migrated existing Onboard/WorkspaceByEmail test call sites to pass context and check errors.
+- Added JSON snapshot/copy-isolation, missing identity, corrupt/nil/duplicate record, cancellation, dashboard contract, onboarding no-duplicate-on-uncertain-lookup, PostgreSQL repeatable-read success/missing identity, per-table query-failure, invalid menu JSON and cancellation regressions.
+- No database schema, billing logic, pricing, payment, POS, Keycloak, Operqon or production data changes. Original POS repository untouched.
+
+### Files changed
+
+- internal/engine/onboarding.go
+- internal/engine/workspace_lookup_test.go (new)
+- internal/engine/customer_test.go
+- internal/engine/engine_test.go
+- internal/engine/ownauth_test.go
+- internal/engine/plans_test.go
+- internal/engine/postgres_test.go
+- internal/engine/session_management_test.go
+- internal/engine/zb5_test.go
+- REPORT.md — this delivery record; prior report history preserved below.
+
+### Verification
+
+- GitHub source tree, source commit and feature branch creation: PASS.
+- Implementation/test files authored and committed: PASS.
+- Full repository call-site audit: NOT RUN to completion in this pass; targeted prior audit identified dashboard and Onboard runtime call sites, and known test call sites were migrated. A final exhaustive symbol audit is still required.
+- Go formatting: NOT RUN.
+- Go 1.24 compile, go vet, unit tests and race suite: NOT RUN. Repository go.mod requires Go 1.24; available runtime in this lane is Go 1.23.2.
+- PostgreSQL integration tests: NOT RUN; require ZILLBILL_TEST_DATABASE_URL pointing to a disposable database.
+- GitHub Actions CI and browser/dashboard acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed here.
+
+### Next queue
+
+Next independent item: audit workspace child-row consistency and customer dashboard projections for account records whose subscription/tenant relationships are missing or ambiguous. Preserve the established not-onboarded and optional-child response semantics, but make true integrity failures explicit and ensure the dashboard never claims a complete workspace when required ownership relationships are corrupt. Muse gates, merges and deploys.
+
+---
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Tenant host launcher, PIN and workspace lookup reliability — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
