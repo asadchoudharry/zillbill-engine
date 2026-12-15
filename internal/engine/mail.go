@@ -8,10 +8,10 @@ package engine
 // failures may be retried; ambiguous acceptance is held for review.
 
 import (
-	"errors"
-	htmlstd "html"
 	"crypto/tls"
+	"errors"
 	"fmt"
+	htmlstd "html"
 	"net"
 	"net/smtp"
 	"net/textproto"
@@ -154,4 +154,3 @@ func reminderEmail(kind, restaurant string, amountPaisa int64) (subject, html, t
 		`</table></td></tr></table></body></html>`
 	return subject, html, text
 }
-
