@@ -110,7 +110,11 @@ func (svc *oidcIssuerService) authorize(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, 400, map[string]string{"error": "invalid authorization request"})
 		return
 	}
-	sess := svc.auth.sessionFromRequest(r)
+	sess, lookupErr := svc.auth.sessionFromRequestResult(r)
+	if errors.Is(lookupErr, errAuthStoreUnavailable) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Session service unavailable. Please retry."})
+		return
+	}
 	if sess == nil {
 		// Hosted Zill Bill login, phir wapas isi authorize par.
 		back := oidcIssuer + "/authorize?" + r.URL.RawQuery
