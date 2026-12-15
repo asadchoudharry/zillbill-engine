@@ -1980,3 +1980,35 @@ Run the new Go suite on exact updated HEAD and fix any compile/runtime failures.
 - Before logout and before current-session revocation, the browser first calls `/api/v1/auth/me` and expects 200. This verifies the server skips the stale same-name cookie and finds the later valid session.
 - Playwright now captures actual outgoing Chromium Cookie request headers for logout and individual revocation and asserts both cookie values were sent. After each operation it checks the browser cookie jar is empty and `/auth/me` returns 401.
 - Source reviewed and committed; browser execution remains NOT RUN because the disposable HTTPS environment has not been enabled/configured. No secret values were requested or printed.
+
+
+---
+
+## CI verification and Chromium duplicate-cookie work — 2026-12-16
+
+### Requested exact-HEAD workflow checks
+- Run `49657492849`, exact HEAD `30586d594dab890a5dff5d50959ccd2e11c9bdf4`: SUCCESS. Go 1.24 setup, changed-file format/diff check, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS.
+- Run `49657737982`, exact HEAD `6469a11651d5ea8d14c982a452a3a312b8f4693c`: SUCCESS. Same full Go 1.24 / PostgreSQL / race workflow all PASS.
+- These are the exact requested checks for 30586d5 and 6469a11 respectively.
+
+### New real-browser cookie suite
+- Updated `browser-tests/session-cookie.spec.mjs` in commit `9b44553a68ebb0d0a65fcfa899f0e5edbbfc6ba1`.
+- Browser now logs in to receive a valid parent-domain cookie, injects a distinct stale host-only cookie with the same name, and checks the browser retains both distinct values.
+- Before logout and before current-session revocation, the suite asserts `/api/v1/auth/me` still returns 200 despite the duplicate name, exercising the server's scan-past-stale-cookie logic.
+- Playwright captures outgoing Chromium Cookie request headers and asserts both values were sent on logout and current-session revocation. It then checks both cookie scopes are absent and `/api/v1/auth/me` returns 401.
+- This is a source-level improvement only; it is not a browser test PASS.
+
+### Workflow results for current browser suite HEAD
+- Browser workflow run `49668843908`, exact HEAD `9b44553a68ebb0d0a65fcfa899f0e5edbbfc6ba1`: SKIPPED because repository variable `ZILLBILL_E2E_ENABLED` is not enabled. This is intentional gating, not a test PASS or FAIL. No secrets were requested, printed or accessed.
+- Go regression run `49668843909`, exact HEAD `9b44553a68ebb0d0a65fcfa899f0e5edbbfc6ba1`: IN PROGRESS at last poll, currently at PostgreSQL container initialization; formatting, vet, unit/PostgreSQL and race steps remain pending.
+- Real Chromium browser execution: NOT RUN pending owner configuration of disposable HTTPS test endpoint and repository variable/secrets. No production site or live customer account used.
+
+### Latest delivery
+- Branch: `chatgpt/auth-session-durability-20261215`.
+- Implementation/browser test commit: `9b44553a68ebb0d0a65fcfa899f0e5edbbfc6ba1`, parent `6469a11651d5ea8d14c982a452a3a312b8f4693c`.
+- Current branch HEAD at report update: `9b44553a68ebb0d0a65fcfa899f0e5edbbfc6ba1` (this report-only append will be a descendant).
+- Files changed in implementation commit: `browser-tests/session-cookie.spec.mjs`, `REPORT.md`.
+- No merge, deployment, rebase or force-push.
+
+### Next queue
+Poll exact-HEAD Go run `49668843909` to completion and resolve any failure. Browser run remains gated until disposable test environment is explicitly enabled/configured by Muse/Assad. After that run Chromium acceptance and retain its actual trace/results as release evidence. Muse remains final gate owner.
