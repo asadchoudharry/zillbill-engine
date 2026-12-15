@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"net/http"
 	"strings"
 	"time"
 
@@ -64,11 +63,3 @@ func (s *Store) SetDemoRequestStatus(id, status string) (*DemoRequest, error) {
 	return &confirmed, nil
 }
 
-// Keep the mutation response explicit and unambiguous for the BFF client.
-func demoStatusMutationResponse(d *DemoRequest) map[string]any {
-	return map[string]any{"demo_request": d, "confirmed": true}
-}
-
-// Compile-time route contract helper; the actual handler is registered
-// behind the existing master-admin authorization middleware.
-var _ http.Handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
