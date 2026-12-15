@@ -412,7 +412,10 @@ func (s *Store) revokeManagedSession(ctx context.Context, email, id string) (boo
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, errManagedSessionNotFound
 		}
-		return hash != "", err
+		if err != nil || hash == "" {
+			return false, errAuthStoreUnavailable
+		}
+		return true, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -429,7 +432,7 @@ func (s *Store) revokeManagedSession(ctx context.Context, email, id string) (boo
 			delete(s.Sessions, key)
 			if err := s.save(); err != nil {
 				s.Sessions[key] = previous
-				return false, err
+				return false, errAuthStoreUnavailable
 			}
 			return key != "", nil
 		}
@@ -445,23 +448,23 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 	if s.pg != nil {
 		tx, err := s.pg.Begin(ctx)
 		if err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
-		defer tx.Rollback(ctx)
+		defer func() { _ = tx.Rollback(context.Background()) }()
 		var exists int
 		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE email=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&exists)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, errCurrentSessionUnavailable
 		}
 		if err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND id_hash<>$2`, email, currentHash)
 		if err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		if err = tx.Commit(ctx); err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		return tag.RowsAffected(), nil
 	}
@@ -482,7 +485,7 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 		for k, v := range removed {
 			s.Sessions[k] = v
 		}
-		return 0, err
+		return 0, errAuthStoreUnavailable
 	}
 	return int64(len(removed)), nil
 }
