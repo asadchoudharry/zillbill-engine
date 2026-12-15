@@ -332,7 +332,9 @@ func (s *Store) recordAuthAudit(email, action, outcome string, now time.Time) er
 	}
 	event := AuthAuditEvent{ID: newID(), Email: email, Action: action, Outcome: outcome, CreatedAt: now.UTC()}
 	if s.pg != nil {
-		if _, err := s.pg.Exec(context.Background(), `INSERT INTO auth_audit(id,email,action,outcome,created_at) VALUES($1,$2,$3,$4,$5)`, event.ID, event.Email, event.Action, event.Outcome, event.CreatedAt); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if _, err := s.pg.Exec(ctx, `INSERT INTO auth_audit(id,email,action,outcome,created_at) VALUES($1,$2,$3,$4,$5)`, event.ID, event.Email, event.Action, event.Outcome, event.CreatedAt); err != nil {
 			return errAuthStoreUnavailable
 		}
 		return nil
@@ -355,7 +357,9 @@ func (a *authService) handleAuthAudit(w http.ResponseWriter, r *http.Request) {
 	events := []AuthAuditEvent{}
 	s := a.store
 	if s.pg != nil {
-		rows, err := s.pg.Query(r.Context(), `SELECT id,email,action,outcome,created_at FROM auth_audit ORDER BY created_at DESC,id DESC LIMIT 100`)
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		rows, err := s.pg.Query(ctx, `SELECT id,email,action,outcome,created_at FROM auth_audit ORDER BY created_at DESC,id DESC LIMIT 100`)
 		if err != nil {
 			writeJSON(w, 503, map[string]string{"error": "Audit unavailable"})
 			return
@@ -377,7 +381,12 @@ func (a *authService) handleAuthAudit(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		events = append(events, s.AuthAudit...)
 		s.mu.Unlock()
-		sort.SliceStable(events, func(i, j int) bool { return events[i].CreatedAt.After(events[j].CreatedAt) })
+		sort.SliceStable(events, func(i, j int) bool {
+			if events[i].CreatedAt.Equal(events[j].CreatedAt) {
+				return events[i].ID > events[j].ID
+			}
+			return events[i].CreatedAt.After(events[j].CreatedAt)
+		})
 		if len(events) > 100 {
 			events = events[:100]
 		}

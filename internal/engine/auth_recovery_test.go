@@ -205,9 +205,13 @@ func TestJSONAuthAuditReadSortsAndCapsEvents(t *testing.T) {
 	}
 	base := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
 	for i := 0; i < 105; i++ {
+		createdAt := base.Add(time.Duration(i) * time.Second)
+		if i == 103 {
+			createdAt = base.Add(104 * time.Second)
+		}
 		s.AuthAudit = append(s.AuthAudit, AuthAuditEvent{
 			ID: fmt.Sprintf("audit-%03d", i), Email: "audit@example.test",
-			Action: "login", Outcome: "success", CreatedAt: base.Add(time.Duration(i) * time.Second),
+			Action: "login", Outcome: "success", CreatedAt: createdAt,
 		})
 	}
 	h := HandlerWithConfig(s, OIDCConfig{AllowHeaderAdmin: true})
@@ -218,6 +222,9 @@ func TestJSONAuthAuditReadSortsAndCapsEvents(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("audit read HTTP=%d body=%s, want 200", rec.Code, rec.Body.String())
 	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("audit read Cache-Control=%q, want no-store", rec.Header().Get("Cache-Control"))
+	}
 	var payload struct {
 		Events []AuthAuditEvent `json:"events"`
 	}
@@ -227,7 +234,7 @@ func TestJSONAuthAuditReadSortsAndCapsEvents(t *testing.T) {
 	if len(payload.Events) != 100 {
 		t.Fatalf("audit read returned %d events, want 100", len(payload.Events))
 	}
-	if payload.Events[0].ID != "audit-104" || payload.Events[99].ID != "audit-005" {
+	if payload.Events[0].ID != "audit-104" || payload.Events[1].ID != "audit-103" || payload.Events[99].ID != "audit-005" {
 		t.Fatalf("audit ordering/limit incorrect: first=%s last=%s", payload.Events[0].ID, payload.Events[99].ID)
 	}
 	if len(s.AuthAudit) != 105 {
@@ -284,5 +291,73 @@ func TestPostgresAuthTokenAndAuditStorageFailuresMapToUnavailable(t *testing.T) 
 	rec = read()
 	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "Audit unavailable") {
 		t.Fatalf("audit scan failure HTTP=%d body=%s, want generic 503", rec.Code, rec.Body.String())
+	}
+}
+
+
+func TestAuthAuditReadRequiresMasterAdmin(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := HandlerWithConfig(s, OIDCConfig{AllowHeaderAdmin: true})
+	for _, tc := range []struct {
+		name  string
+		email string
+	}{
+		{name: "missing admin identity"},
+		{name: "non-master identity", email: "customer@example.test"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/auth-audit", nil)
+			if tc.email != "" {
+				req.Header.Set("X-Admin-Email", tc.email)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("unauthorized audit read HTTP=%d body=%s, want 403", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestPostgresAuthAuditReadSortsAndCapsEvents(t *testing.T) {
+	s, other := billingTestStores(t)
+	ctx := context.Background()
+	base := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 105; i++ {
+		createdAt := base.Add(time.Duration(i) * time.Second)
+		if i == 103 {
+			createdAt = base.Add(104 * time.Second)
+		}
+		if _, err := s.pg.Exec(ctx, `INSERT INTO auth_audit(id,email,action,outcome,created_at)
+			VALUES($1,$2,'login','success',$3)`, fmt.Sprintf("audit-%03d", i), "audit@example.test", createdAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := HandlerWithConfig(other, OIDCConfig{AllowHeaderAdmin: true})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/auth-audit", nil)
+	req.Header.Set("X-Admin-Email", MasterAdminEmail)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PostgreSQL audit read HTTP=%d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("PostgreSQL audit Cache-Control=%q, want no-store", rec.Header().Get("Cache-Control"))
+	}
+	var payload struct {
+		Events []AuthAuditEvent `json:"events"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Events) != 100 {
+		t.Fatalf("PostgreSQL audit read returned %d events, want 100", len(payload.Events))
+	}
+	if payload.Events[0].ID != "audit-104" || payload.Events[1].ID != "audit-103" || payload.Events[99].ID != "audit-005" {
+		t.Fatalf("PostgreSQL audit ordering/limit incorrect: first=%s second=%s last=%s",
+			payload.Events[0].ID, payload.Events[1].ID, payload.Events[99].ID)
 	}
 }
