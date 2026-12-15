@@ -592,19 +592,29 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 }
 
 func (a *authService) loadStoredSession(id string) *session {
-	if a.store == nil {
-		return nil
+	sess, _ := a.loadStoredSessionResult(id)
+	return sess
+}
+
+func (a *authService) loadStoredSessionResult(id string) (*session, error) {
+	if a.store == nil || strings.TrimSpace(id) == "" {
+		return nil, errAuthStoreUnavailable
 	}
 	s := a.store
 	var stored *StoredSession
 	if s.pg != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
 		st := &StoredSession{}
-		err := s.pg.QueryRow(context.Background(), `SELECT email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label
+		err := s.pg.QueryRow(ctx, `SELECT email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label
 			FROM auth_sessions WHERE id_hash=$1`, sessionIDHash(id)).
 			Scan(&st.Email, &st.Name, &st.MasterAdmin, &st.ExpiresAt, &st.Subject,
 				&st.SessionID, &st.CreatedAt, &st.LastSeenAt, &st.DeviceLabel)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, errSessionNotFound
+		}
 		if err != nil {
-			return nil
+			return nil, errAuthStoreUnavailable
 		}
 		stored = st
 	} else {
@@ -614,12 +624,15 @@ func (a *authService) loadStoredSession(id string) *session {
 			stored = &copy
 		}
 		s.mu.Unlock()
-	}
-	if stored == nil || !a.now().Before(stored.ExpiresAt) {
-		if stored != nil {
-			_ = a.deleteStoredSession(id)
+		if stored == nil {
+			return nil, errSessionNotFound
 		}
-		return nil
+	}
+	if !a.now().Before(stored.ExpiresAt) {
+		if err := a.deleteStoredSession(id); err != nil {
+			return nil, errAuthStoreUnavailable
+		}
+		return nil, errSessionNotFound
 	}
 	if stored.SessionID == "" {
 		stored.SessionID = legacySessionPublicID(sessionIDHash(id))
@@ -648,28 +661,32 @@ func (a *authService) loadStoredSession(id string) *session {
 		MasterAdmin: stored.MasterAdmin && IsMasterAdmin(stored.Email), ExpiresAt: stored.ExpiresAt,
 		SessionID: stored.SessionID, IDHash: sessionIDHash(id), CreatedAt: stored.CreatedAt,
 		LastSeenAt: stored.LastSeenAt, DeviceLabel: stored.DeviceLabel, Durable: true,
-	}
+	}, nil
 }
 
 func (a *authService) deleteStoredSession(id string) error {
-	if a.store == nil {
-		return errors.New("session store unavailable")
+	if a.store == nil || strings.TrimSpace(id) == "" {
+		return errAuthStoreUnavailable
 	}
 	s := a.store
 	if s.pg != nil {
-		_, err := s.pg.Exec(context.Background(), `DELETE FROM auth_sessions WHERE id_hash=$1`, sessionIDHash(id))
-		return err
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := s.pg.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash=$1`, sessionIDHash(id)); err != nil {
+			return errAuthStoreUnavailable
+		}
+		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := sessionIDHash(id)
-	previous := s.Sessions[key]
+	previous, existed := s.Sessions[key]
 	delete(s.Sessions, key)
 	if err := s.save(); err != nil {
-		if previous != nil {
+		if existed {
 			s.Sessions[key] = previous
 		}
-		return err
+		return errAuthStoreUnavailable
 	}
 	return nil
 }
