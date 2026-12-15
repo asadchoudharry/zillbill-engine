@@ -1928,3 +1928,10 @@ Poll run `49645966995` through completion. If the trigger rollback test fails, c
 
 ### Next queue
 Run the new Go suite on exact updated HEAD and fix any compile/runtime failures. Configure a disposable HTTPS Zill Bill environment and dispatch the manual Chromium workflow. Do not treat source creation or a skipped browser job as PASS. After Chromium acceptance, inspect any remaining 401/403/503 paths and keep Muse release gate separate.
+
+
+### Browser workflow event and Go test import review — 2026-12-16
+- Push event run `49652389013` for `.github/workflows/zillbill-browser-auth.yml` concluded FAILURE with zero jobs because the workflow declared only `workflow_dispatch`; a push event was not a valid trigger. This was a workflow trigger configuration failure, not a Chromium test failure. No browser tests ran.
+- The Go regression workflow run `49652392271` is running against exact HEAD `8e12daba52cdc64f0a47859cdbe755753106b5a8`; latest status to be polled.
+- Static review of new OIDC outage test identified missing `encoding/base64` and `net/url` imports in the Go test file. These are added in this follow-up commit before treating that test as executable.
+- Browser tests remain NOT RUN; no disposable environment credentials or workflow_dispatch were supplied. Do not treat zero-job browser workflow as a test pass.
