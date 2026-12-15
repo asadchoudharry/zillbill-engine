@@ -3,7 +3,7 @@ name: Zill Bill Go 1.24 regression gate
 on:
   push:
     branches:
-      - 'chatgpt/auth-session-plan-regression-followup-*'
+      - 'chatgpt/auth-session-*'
   pull_request:
     paths:
       - '**.go'
