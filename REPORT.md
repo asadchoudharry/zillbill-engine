@@ -1,3 +1,42 @@
+## Race detector finding and test-clock correction — 2026-12-15
+
+### CI run 49593252999 — completed result
+
+- PostgreSQL service: PASS.
+- Go 1.24.13 setup: PASS.
+- Changed-file formatting: PASS.
+- go vet ./...: PASS.
+- go test -count=1 ./... (including PostgreSQL integration): PASS; engine package completed successfully in 32.180s.
+- go test -race -count=1 ./...: FAIL.
+- Exact race: TestOwnAuthRecoveryAndAudit and TestOwnAuthRecoveryPostgres concurrently read the test's mutable `now` through OIDCConfig.Now while the test goroutine advanced it at auth_recovery_test.go:95.
+- Production path in the trace: async reset-email sender -> sendAuthToken -> authService.now. The test clock was not synchronized.
+
+### Correction delivered
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/auth-session-race-clock-fix-20261215-2240.
+Implementation commit: 4eb6b07b9b12d834b1da1226991d9568000bbcff.
+Parent: 72677fb9aff79a90f933015a462c9b9cd15f3f58.
+Tree: 17b627baa1be0780da77eac0029fe16e62904f5d.
+
+Files changed:
+- internal/engine/auth_recovery_test.go — added sync.RWMutex around fake clock reads and updates; test time advances through a synchronized helper.
+- .github/workflows/zillbill-engine-regression.yml — added auth_recovery_test.go to targeted gofmt list.
+- REPORT.md — this delivery record; the full previous report follows unchanged.
+
+### Verification
+
+- Race diagnostic from run 49593252999: FAIL, confirmed from actual race-detector stack.
+- Prior run 49593252999: Go 1.24 setup PASS; formatting PASS; vet PASS; full unit/PostgreSQL PASS; race FAIL.
+- Race-clock correction source and branch creation: PASS by source/ref verification.
+- New Go 1.24/format/vet/unit/PostgreSQL/race run: NOT RUN at report update.
+- Production acceptance: NOT RUN.
+- Muse merge/deployment: PENDING; not performed.
+
+Next: inspect the CI run for this branch to completion. Require all five gates (Go 1.24 setup, formatting, vet, unit/PostgreSQL, race) to have completed results. Fix only evidence-backed failures, then advance to the next report queue item: audit auth recovery token issuance and auth audit persistence error mapping.
+
+---
+
 ## CI progress update — 2026-12-15 16:48 UTC
 
 Two runs now cover the profile-transaction fix:
