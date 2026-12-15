@@ -89,53 +89,6 @@ func (s *Store) adminTenantViews() []AdminTenantView {
 	return out
 }
 
-// AdminStats is the panel overview. ExpectedMonthlyPaisa sums the plan
-// price of trial+active subscriptions (what this month should bring in
-// if trials convert); unpaid/paid invoice totals are shown separately.
-func (s *Store) AdminStats(now time.Time) map[string]any {
-	views := s.adminTenantViews()
-	stats := map[string]any{
-		"tenants_total": len(views), "trial": 0, "active": 0,
-		"expired": 0, "suspended": 0, "expected_monthly_paisa": int64(0),
-		"unpaid_invoices": 0, "unpaid_paisa": int64(0), "paid_paisa": int64(0),
-	}
-	for _, v := range views {
-		switch v.SubStatus {
-		case "trial":
-			stats["trial"] = stats["trial"].(int) + 1
-		case "active":
-			stats["active"] = stats["active"].(int) + 1
-		case "expired":
-			stats["expired"] = stats["expired"].(int) + 1
-		}
-		if v.TenantStatus == "suspended" {
-			stats["suspended"] = stats["suspended"].(int) + 1
-		}
-		if v.SubStatus == "trial" || v.SubStatus == "active" {
-			stats["expected_monthly_paisa"] = stats["expected_monthly_paisa"].(int64) + v.MonthlyPaisa
-		}
-	}
-	_, _, _, invoices := s.AdminList()
-	for _, inv := range invoices {
-		switch inv.Status {
-		case "unpaid":
-			stats["unpaid_invoices"] = stats["unpaid_invoices"].(int) + 1
-			stats["unpaid_paisa"] = stats["unpaid_paisa"].(int64) + inv.AmountPaisa
-		case "paid":
-			stats["paid_paisa"] = stats["paid_paisa"].(int64) + inv.AmountPaisa
-		}
-	}
-	pending := 0
-	for _, d := range s.DemoRequestList(500) {
-		if d.Status == "new" {
-			pending++
-		}
-	}
-	stats["demo_requests_pending"] = pending
-	stats["demo_requests_total"] = s.DemoRequestCount()
-	return stats
-}
-
 var ErrTenantNotFound = errors.New("tenant not found")
 
 // SetTenantSuspended suspends or reactivates a tenant. Reactivating an
@@ -235,7 +188,15 @@ func (s *Store) SetDemoRequestStatus(id, status string) (*DemoRequest, error) {
 // registerAdminRoutes adds the panel endpoints behind the admin check.
 func registerAdminRoutes(mux *http.ServeMux, s *Store, admin func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /api/v1/admin/stats", admin(func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, s.AdminStats(time.Now().UTC()))
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		stats, err := s.AdminStats(ctx)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Admin statistics unavailable; retry the refresh"})
+			return
+		}
+		writeJSON(w, http.StatusOK, stats)
 	}))
 	mux.HandleFunc("GET /api/v1/admin/tenants", admin(func(w http.ResponseWriter, r *http.Request) {
 		views := s.adminTenantViews()
