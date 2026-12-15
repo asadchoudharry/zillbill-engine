@@ -364,7 +364,11 @@ var errNoSession = errors.New("login required")
 // endpoints and the tenant launcher pages.
 func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 	mux.HandleFunc("POST /api/v1/onboarding", func(w http.ResponseWriter, r *http.Request) {
-		sess := auth.sessionFromRequest(r)
+		sess, lookupErr := auth.sessionFromRequestResult(r)
+		if errors.Is(lookupErr, errAuthStoreUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Session service unavailable. Please retry."})
+			return
+		}
 		if sess == nil {
 			writeJSON(w, 401, map[string]string{"error": "login required — register or log in first"})
 			return
@@ -408,7 +412,11 @@ func registerOnboardingRoutes(mux *http.ServeMux, s *Store, auth *authService) {
 		writeJSON(w, code, view)
 	})
 	mux.HandleFunc("GET /api/v1/dashboard", func(w http.ResponseWriter, r *http.Request) {
-		sess := auth.sessionFromRequest(r)
+		sess, lookupErr := auth.sessionFromRequestResult(r)
+		if errors.Is(lookupErr, errAuthStoreUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Session service unavailable. Please retry."})
+			return
+		}
 		if sess == nil {
 			writeJSON(w, 401, map[string]any{"authenticated": false})
 			return
@@ -486,7 +494,10 @@ func tenantSurfaceAccess(ctx context.Context, s *Store, auth *authService, slug 
 	if auth.staffSlug(r) == slug {
 		return true, nil
 	}
-	sess := auth.sessionFromRequest(r)
+	sess, lookupErr := auth.sessionFromRequestResult(r)
+	if errors.Is(lookupErr, errAuthStoreUnavailable) {
+		return false, errAuthStoreUnavailable
+	}
 	if sess == nil {
 		return false, nil
 	}
@@ -543,11 +554,14 @@ func serveTenantPage(w http.ResponseWriter, r *http.Request, s *Store, auth *aut
 	access := false
 	who := ""
 	if auth != nil {
-		if sess := auth.sessionFromRequest(r); sess != nil {
-			if sess.MasterAdmin || strings.EqualFold(ws.Account.Email, sess.Email) {
-				access = true
-				who = sess.Email
-			}
+		sess, lookupErr := auth.sessionFromRequestResult(r)
+		if errors.Is(lookupErr, errAuthStoreUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Session service unavailable. Please retry."})
+			return
+		}
+		if sess != nil && (sess.MasterAdmin || strings.EqualFold(ws.Account.Email, sess.Email)) {
+			access = true
+			who = sess.Email
 		}
 		if !access && auth.staffSlug(r) == slug {
 			access = true

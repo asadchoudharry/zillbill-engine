@@ -1626,3 +1626,33 @@ Implementation commits, in order:
 
 ### Next queue
 Complete the remaining call-site sweep (especially tenant forward-auth), multi-cookie logout atomicity/explicit partial outcome, current-session cookie invalidation, and last-seen write failure policy. Then add/run PostgreSQL failure-injection and concurrency tests plus HTTP 401/403/503 acceptance. Do not mark ready until the exact feature HEAD has completed Go 1.24 formatting, vet, full unit/PostgreSQL and race gates. Muse supervisor retains gate/merge/deploy authority.
+
+
+---
+
+## Authorization call-site sweep — session-store failures fail closed — 2026-12-16
+
+Branch: `chatgpt/auth-session-durability-20261215`.
+Starting HEAD: `e584416a1808bea0cd6dd52e82c8e56b76ed9678`.
+
+### Changes prepared
+- `internal/engine/customer.go`: customer invoice authorization uses the error-aware session lookup and returns 503 on store outage, retaining 401 for missing credentials.
+- `internal/engine/auth_recovery.go`: verification resend authorization distinguishes unavailable session storage from absent login.
+- `internal/engine/oidc_issuer.go`: OIDC authorize returns a retryable 503 for session-store failure instead of redirecting through login.
+- `internal/engine/ownauth.go`: set-password authorization preserves 503 on session-store failure.
+- `internal/engine/onboarding.go`: onboarding, dashboard and tenant forward-auth use `sessionFromRequestResult`; storage failure propagates as 503 rather than 401/anonymous. Tenant launcher also fails with 503 rather than rendering the logged-out state during a store outage.
+- Tenant forward-auth was a critical gap: the previous compatibility helper swallowed lookup errors and returned nil, making a database outage look like an unauthenticated visitor.
+
+### CI evidence
+- Run 49628304800: SUCCESS on head `887f97a602ca300ce0e757906151dbb0f4576c65` (Go 1.24 setup, format, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all successful).
+- This successful run predates the call-site changes and does not validate them.
+- Exact updated-head Go 1.24 format/vet/unit/PostgreSQL/race: NOT RUN.
+- HTTP 401/403/503 and cookie invalidation acceptance: NOT RUN.
+
+### Delivery status
+- Four call-site files were updated sequentially and pushed.
+- The first onboarding contents-API update was denied by the connected GitHub write authorization flow. The prepared patch was subsequently staged for Git Data API delivery; until the new ref is verified, do not treat it as pushed.
+- Muse gate/merge/deploy: PENDING.
+
+### Next queue
+Add focused tests for tenant forward-auth and all remaining authorization handlers. Run the exact updated HEAD through the complete Go 1.24/PostgreSQL/race workflow. Follow with multi-cookie logout semantics and cookie invalidation tests.
