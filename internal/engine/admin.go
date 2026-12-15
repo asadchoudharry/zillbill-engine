@@ -134,6 +134,7 @@ func registerAdminRoutes(mux *http.ServeMux, s *Store, admin func(http.HandlerFu
 	}))
 	tenantAction := func(fn func(w http.ResponseWriter, slug string, r *http.Request) error) http.HandlerFunc {
 		return admin(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
 			slug := r.PathValue("slug")
 			if err := fn(w, slug, r); err != nil {
 				code := 400
@@ -143,7 +144,6 @@ func registerAdminRoutes(mux *http.ServeMux, s *Store, admin func(http.HandlerFu
 				writeJSON(w, code, map[string]string{"error": err.Error()})
 				return
 			}
-			w.Header().Set("Cache-Control", "no-store")
 			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 			defer cancel()
 			views, err := s.adminTenantViews(ctx)
