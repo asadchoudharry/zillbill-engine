@@ -1,5 +1,61 @@
 # Zill Bill delivery report — 2026-12-15
 
+## Exhaustive dashboard projection audit and customer invoice/profile consistency — source delivered, Muse gate pending
+
+Repository: asadchoudharry/zillbill-engine.
+Branch: chatgpt/customer-invoice-profile-consistency-20261215-1840.
+Parent: c36c5422750477ac67fa98f4a914a8ea9607338f (chatgpt/workspace-child-row-consistency-20261215-1803).
+Source commit: d5dadd47eb96cf54d0c89b0729a2efb8f4c997e8.
+Tree: 1c35f6de301fea69c234044f2ffa3663dd8d425a.
+
+### Audit findings
+
+- Exhaustive symbol sweep across all 64 Go files found one missed dashboardView caller in internal/engine/zb5_test.go. It still expected the previous one-result signature and was migrated to check the new (view,error) result.
+- Production dashboardView call sites are both in onboarding.go (POST /api/v1/onboarding and GET /api/v1/dashboard); the PostgreSQL integration test also calls it. All known call sites now check projection errors.
+- Customer profile and invoice APIs intentionally support a valid authenticated identity that has not completed restaurant onboarding. An absent account therefore remains a normal profile with identity fallback and an empty invoice list.
+- Invoice history is optional: a customer may have no invoices after retention/deletion. A missing requested invoice statement remains 404, indistinguishable from a foreign account's invoice.
+- JSON account resolution previously stopped at the first email match and could panic on nil account/profile/auth-user/invoice records. PostgreSQL customer invoice listing previously joined invoices directly to accounts and did not explicitly reject ambiguous case-insensitive legacy account emails.
+
+### Delivered
+
+- Fixed the missed zb5_test.go dashboardView call site.
+- Added shared customer account resolution for JSON and PostgreSQL paths. A missing account remains nil,nil; nil/corrupt records or duplicate normalized emails return errCustomerStoreUnavailable.
+- PostgreSQL invoice listing and invoice statement reads now use read-only REPEATABLE READ transactions and resolve the account first. Invoice reads are scoped by the resolved account ID; mismatched invoice ownership is never returned.
+- JSON invoice listing and statement paths validate nil/malformed account and invoice records rather than panicking or returning partial data.
+- Customer profile reads now resolve one account consistently, reject duplicate/malformed account and auth-user records, and preserve fallback identity profiles for accounts that have not onboarded.
+- Customer profile updates now preflight account integrity in both PostgreSQL and JSON stores before applying profile changes. PostgreSQL update uses a repeatable-read transaction.
+- Added regressions for unonboarded profile/invoice behavior, optional invoice history, missing statement 404, nil/corrupt account/invoice records, duplicate normalized emails, PostgreSQL ambiguous-account and storage failures, and profile update failure when accounts storage is unavailable.
+- No route paths or successful response shapes changed. No schema, billing, pricing, payments, POS, Keycloak, Operqon or production data changes. Original POS repository untouched.
+
+### Files changed
+
+- internal/engine/customer.go
+- internal/engine/customer_invoice_statement.go
+- internal/engine/session_management.go
+- internal/engine/zb5_test.go
+- internal/engine/customer_workspace_consistency_test.go (new)
+- REPORT.md — this delivery record; prior report history preserved below.
+
+### Verification
+
+- Exhaustive dashboardView/WorkspaceByEmail/Onboard symbol sweep across 64 Go files: PASS; all discovered callers migrated to current signatures and checked errors where required.
+- GitHub feature branch and source commit creation: PASS.
+- Source checks for shared account resolver, repeatable-read customer invoice paths, and optional/missing account semantics: PASS by source inspection.
+- Regression tests authored: PASS (authored only; not executed).
+- Final changed-file comparison and branch ref verification: PENDING final report commit.
+- Go formatting, Go 1.24 compile, go vet, unit/race tests: NOT RUN. Repository requires Go 1.24; available runtime in this lane is Go 1.23.2.
+- PostgreSQL integration: NOT RUN; requires ZILLBILL_TEST_DATABASE_URL pointing to a disposable database.
+- CI/browser/production acceptance: NOT RUN.
+- Muse review/merge/deployment: PENDING; not performed here.
+
+### Next queue
+
+Next reliability item: audit customer profile/session update consistency under PostgreSQL and JSON persistence, especially auth identity reads/writes and rollback when one linked table fails. Also check customer plan-change/profile paths for account-child ownership assumptions. Preserve unonboarded identity behavior, optional invoice history and existing HTTP contracts. Muse gates, merges and deploys.
+
+---
+
+# Zill Bill delivery report — 2026-12-15
+
 ## Workspace child-row consistency and dashboard projection integrity — source delivered, Muse gate pending
 
 Repository: asadchoudharry/zillbill-engine.
