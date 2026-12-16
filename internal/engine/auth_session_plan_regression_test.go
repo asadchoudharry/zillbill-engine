@@ -2157,3 +2157,42 @@ func TestPostgresConcurrentExpiredCleanupAndPasswordChangeSerializePerAccount(t 
 		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_users WHERE email=$1", email); err != nil { t.Fatal(err) }
 	}
 }
+
+
+func TestJSONExpiredCleanupDoesNotDeleteRefreshedSessionSnapshot(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	cookieID := "json-expiry-snapshot-refresh"
+	observedExpiry := time.Now().Add(-time.Minute)
+	refreshedExpiry := time.Now().Add(time.Hour)
+	key := sessionIDHash(cookieID)
+	current := &StoredSession{Email:"expiry-refresh@example.test",SessionID:"refreshed",ExpiresAt:refreshedExpiry}
+	s.Sessions[key] = current
+	if err := a.deleteStoredSession(cookieID, observedExpiry); err != nil {
+		t.Fatalf("stale expiry cleanup error=%v, want no-op", err)
+	}
+	if s.Sessions[key] != current || !s.Sessions[key].ExpiresAt.Equal(refreshedExpiry) {
+		t.Fatal("stale expiry cleanup removed or modified the refreshed JSON session")
+	}
+}
+
+func TestPostgresExpiredCleanupDoesNotDeleteRefreshedSessionSnapshot(t *testing.T) {
+	s, _ := billingTestStores(t)
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	cookieID := "pg-expiry-snapshot-refresh-" + newID()
+	observedExpiry := time.Now().Add(-time.Minute).UTC().Truncate(time.Microsecond)
+	refreshedExpiry := time.Now().Add(time.Hour).UTC().Truncate(time.Microsecond)
+	if err := a.persistSession(cookieID, &session{Email:"pg-expiry-refresh@example.test",SessionID:"refreshed",ExpiresAt:refreshedExpiry}); err != nil { t.Fatal(err) }
+	defer func(){ _,_ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID)) }()
+	if err := a.deleteStoredSession(cookieID, observedExpiry); err != nil {
+		t.Fatalf("stale PostgreSQL expiry cleanup error=%v, want no-op", err)
+	}
+	var got time.Time
+	if err := s.pg.QueryRow(context.Background(), "SELECT expires_at FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID)).Scan(&got); err != nil { t.Fatal(err) }
+	if !got.Equal(refreshedExpiry) {
+		t.Fatalf("stale PostgreSQL expiry cleanup left expires_at=%s, want refreshed %s",got,refreshedExpiry)
+	}
+}
