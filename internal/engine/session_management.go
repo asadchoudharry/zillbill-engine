@@ -502,7 +502,13 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, exists := s.Sessions[currentHash]
-	if !exists || current == nil || current.Email != email {
+	if !exists {
+		return 0, errCurrentSessionUnavailable
+	}
+	if current == nil {
+		return 0, errAuthStoreUnavailable
+	}
+	if current.Email != email {
 		return 0, errCurrentSessionUnavailable
 	}
 	// Validate the complete JSON snapshot before mutating any record. A nil
