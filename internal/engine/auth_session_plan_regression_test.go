@@ -1944,3 +1944,30 @@ func TestPostgresHTTPPasswordChangeFailureReturns503AndKeepsCurrentCookieSession
 	if err := s.pg.QueryRow(context.Background(), "SELECT count(*) FROM auth_sessions WHERE email=$1", email).Scan(&sessions); err != nil { t.Fatal(err) }
 	if sessions != 1 { t.Fatalf("failed HTTP password change left %d sessions, want current session retained", sessions) }
 }
+
+
+func TestJSONHTTPPasswordChangeSaveFailureReturns503AndRestoresSnapshot(t *testing.T) {
+	s := newJSONSaveFailureStore(t)
+	auth := newAuthService(OIDCConfig{}, nil)
+	auth.store = s
+	h := handlerWithAuth(s, OIDCConfig{}, auth)
+	const email = "json-http-password-change-failure@example.test"
+	const cookieID = "json-http-password-change-cookie"
+	currentHash := sessionIDHash(cookieID)
+	user := &AuthUser{ID:"json-http-password-owner",Email:email,Name:"Owner",PasswordHash:regressionLegacyPasswordHash("OldPass123")}
+	s.AuthUsers[user.ID] = user
+	current := &StoredSession{Email:email,SessionID:"json-http-current",ExpiresAt:time.Now().Add(time.Hour),CreatedAt:time.Now(),LastSeenAt:time.Now()}
+	other := &StoredSession{Email:email,SessionID:"json-http-other",ExpiresAt:time.Now().Add(time.Hour)}
+	s.Sessions[currentHash] = current
+	s.Sessions["json-http-other-hash"] = other
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/customer/password/change", strings.NewReader(`{"current_password":"OldPass123","new_password":"NewStrongPass123"}`))
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:cookieID})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec,req)
+	if rec.Code != http.StatusServiceUnavailable { t.Fatalf("JSON HTTP password change=%d body=%s, want 503",rec.Code,rec.Body) }
+	if len(rec.Result().Cookies()) != 0 { t.Fatal("failed JSON password change emitted cookie invalidation headers") }
+	if ok,_ := verifyPassword(user.PasswordHash,"OldPass123"); !ok { t.Fatal("failed JSON HTTP password change changed password") }
+	if s.Sessions[currentHash] != current || s.Sessions["json-http-other-hash"] != other {
+		t.Fatal("failed JSON HTTP password change did not restore both sessions")
+	}
+}
