@@ -542,7 +542,7 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 	if s.pg != nil {
 		tx, err := s.pg.Begin(ctx)
 		if err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
 		var currentSession int
@@ -551,7 +551,7 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 			return 0, errCurrentSessionUnavailable
 		}
 		if err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		var existing string
 		err = tx.QueryRow(ctx, `SELECT password_hash FROM auth_users WHERE email=$1 FOR UPDATE`, email).Scan(&existing)
@@ -559,7 +559,7 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 			return 0, errPasswordNotSet
 		}
 		if err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		if existing == "" {
 			return 0, errPasswordNotSet
@@ -568,14 +568,14 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 			return 0, errCurrentPassword
 		}
 		if _, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash=$2,failed_attempts=0,locked_until=NULL WHERE email=$1`, email, newHash); err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND id_hash<>$2`, email, currentHash)
 		if err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		if err = tx.Commit(ctx); err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		return tag.RowsAffected(), nil
 	}
@@ -587,9 +587,14 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 	}
 	var user *AuthUser
 	for _, u := range s.AuthUsers {
+		if u == nil {
+			return 0, errAuthStoreUnavailable
+		}
 		if normalizeEmail(u.Email) == email {
+			if user != nil {
+				return 0, errAuthStoreUnavailable
+			}
 			user = u
-			break
 		}
 	}
 	if user == nil || user.PasswordHash == "" {
@@ -604,6 +609,10 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 	user.FailedAttempts = 0
 	user.LockedUntil = nil
 	for key, v := range s.Sessions {
+		if v == nil {
+			*user = old
+			return 0, errAuthStoreUnavailable
+		}
 		if v.Email == email && key != currentHash {
 			removed[key] = v
 			delete(s.Sessions, key)
@@ -614,7 +623,7 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 		for k, v := range removed {
 			s.Sessions[k] = v
 		}
-		return 0, err
+		return 0, errAuthStoreUnavailable
 	}
 	return int64(len(removed)), nil
 }
