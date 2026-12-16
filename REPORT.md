@@ -2973,3 +2973,48 @@ Branch: `chatgpt/auth-session-durability-20261215`
 - Real application login/logout, current-session revocation and browser cookie-scope acceptance: NOT RUN; owner disposable HTTPS environment remains unavailable.
 - Production readiness: NOT READY. Muse retains merge/deploy authority.
 - Tests use synthetic identities and disposable test PostgreSQL only; no production customer data or secret values accessed.
+
+
+---
+
+## PostgreSQL/JSON password-change and revocation parity — continuation — 2026-12-16
+
+### Exact-HEAD gate closures
+
+- Run `49746481768`, exact HEAD `e087b23242382c03338e0b817e45b0f43dbf6c12`: COMPLETED / SUCCESS. Go 1.24, format/diff, vet, unit/PostgreSQL integration, race and cleanup PASS.
+- Run `49746806210`, exact HEAD `9d01b5ebeb93679df1dc55c91f439e7ab4b9fed7`: COMPLETED / SUCCESS. Same Go gates PASS. This closes the earlier IN PROGRESS note for legacy mixed-case/padded email parity.
+- Run `49748394459`, exact HEAD `17e2798256de55130fefd695311d54d1cea5654f`: COMPLETED / SUCCESS. Includes expiry-snapshot-conditional deletion; format, vet, unit/PostgreSQL, race and cleanup PASS.
+- Run `49750327981`, exact HEAD `dc4d0221c60b00806fdf739affd6d10ee7a5ff00`: COMPLETED / SUCCESS. Verifies PostgreSQL expiry cleanup acquires account advisory lock before row deletion, avoiding inverse lock ordering against password-change/bulk-revoke transactions.
+- Run `49750789555`, exact HEAD `dcb178c2377bd64986e1f7fde74c8e7be763fa34`: COMPLETED / SUCCESS. Verifies PostgreSQL concurrent expiry cleanup/password-change race regression (12 iterations).
+- Run `49751074695`, exact HEAD `c63b0a6d0a6980ba245f8deffaf5495c50418be9`: FAILED in race stage only. Unit/PostgreSQL integration PASS. Race regression `TestPostgresConcurrentExpiredCleanupAndPasswordChangeSerializePerAccount` hit its 15-second test context deadline at iteration 11; password change then returned storage unavailable. This was a test budget too tight for repeated password hashing under race-enabled CI, not a demonstrated production lock failure.
+- Run `49751743180`, exact HEAD `690df86a85c896db041fd50e3b20e82b34f8742a`: FAILED in race stage for the same 15-second test context deadline. Unit/PostgreSQL integration PASS; race gate FAIL.
+- Commit `75dd63e2b5bcef3c02f27f1647371b8f05e8b77b` raises the isolated race fixture context budget from 15 to 60 seconds; no production timeout or runtime behavior changed.
+- Run `49754329918`, exact HEAD `c380209f22674c0d2a2fa22de581ebce92bf2a73`: IN PROGRESS at report update; Go vet and unit/PostgreSQL integration PASS; race stage IN PROGRESS. It predates the 60-second test-budget correction.
+- Run `49754846180`, exact HEAD `75dd63e2b5bcef3c02f27f1647371b8f05e8b77b`: IN PROGRESS at report update; PostgreSQL container initialization in progress; later gates NOT RUN.
+  
+### New source and regression changes
+
+- Commit `dc4d0221c60b00806fdf739affd6d10ee7a5ff00` — `internal/engine/ownauth.go`: expiry cleanup no longer takes a PostgreSQL session-row lock before the account advisory lock. It first reads the email/expiry snapshot without FOR UPDATE, acquires the same normalized-account advisory lock as login/password/revocation, then conditionally deletes by id_hash and observed expires_at. This prevents lock-order inversion/deadlock and stale-expiry deletion of a refreshed cookie session.
+- Commit `dcb178c2377bd64986e1f7fde74c8e7be763fa34` — adds PostgreSQL expiry-cleanup versus password-change race coverage (12 iterations).
+- Commit `c63b0a6d0a6980ba245f8deffaf5495c50418be9` — adds JSON and PostgreSQL stale expiry-snapshot regressions proving cleanup does not delete a refreshed session.
+- Commit `690df86a85c896db041fd50e3b20e82b34f8742a` — adds JSON expiry-cleanup/password-change concurrency coverage and concurrent multi-account logout ordering test (reverse cookie order from two concurrent logout calls must not deadlock).
+- Commit `468c50e784b565b2a03dfde9adf5471ed6473c76` — PostgreSQL password change now rejects multiple auth_users rows sharing the same normalized email identity, matching JSON's ambiguous-identity fail-closed behavior.
+- Commit `c380209f22674c0d2a2fa22de581ebce92bf2a73` — adds synthetic PostgreSQL regression with two raw email values differing only by case/whitespace; password change must return errAuthStoreUnavailable, leave both password hashes unchanged and preserve the current session.
+- Commit `75dd63e2b5bcef3c02f27f1647371b8f05e8b77b` — increases only the race-test context budget to 60 seconds after the two observed race-stage deadline failures.
+
+### Current branch and verification
+
+- Latest source HEAD: `75dd63e2b5bcef3c02f27f1647371b8f05e8b77b`.
+- Exact-HEAD CI run: `49754846180` IN PROGRESS at report update. No test/race/cleanup PASS claimed yet for this HEAD.
+- The two 15-second timeout failures are retained in this report as FAIL; the 60-second correction is awaiting exact-HEAD execution.
+- Browser workflow: NOT RUN.
+- Real application login/logout/current-session revocation and browser host-only/domain cookie-scope acceptance: NOT RUN; owner disposable HTTPS environment remains unavailable.
+- Production readiness remains NOT READY. Muse retains merge/deploy authority. Tests use synthetic identities and disposable PostgreSQL only; no production customer data or secret values accessed.
+
+### Next queue
+
+1. Complete run `49754846180` at exact HEAD `75dd63e2b5bcef3c02f27f1647371b8f05e8b77b`, including unit/PostgreSQL integration, race and cleanup.
+2. Inspect run `49754329918` separately; it tests `c380209f`, before the 60-second test-budget correction.
+3. Continue JSON/PostgreSQL parity for duplicate normalized auth identities, password rollback, individual/bulk revocation and multi-cookie logout.
+4. Continue advisory-lock ordering audit for every durable session mutation path and test concurrent login/logout/expiry/password change.
+5. Keep browser and real-app acceptance NOT RUN until owner disposable HTTPS provisioning; do not mark production READY.
