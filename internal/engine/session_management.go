@@ -375,7 +375,7 @@ func (s *Store) listManagedSessions(ctx context.Context, email, currentHash stri
 			return nil, errAuthStoreUnavailable
 		}
 		rows, err := s.pg.Query(ctx, `SELECT session_id,device_label,created_at,last_seen_at,expires_at,id_hash
-			FROM auth_sessions WHERE email=$1 AND expires_at>$2
+			FROM auth_sessions WHERE lower(btrim(email))=$1 AND expires_at>$2
 			ORDER BY last_seen_at DESC,created_at DESC,id_hash DESC`, email, now.UTC())
 		if err != nil {
 			return nil, errAuthStoreUnavailable
@@ -445,7 +445,7 @@ func (s *Store) revokeManagedSession(ctx context.Context, email, id string) (boo
 			return false, errAuthStoreUnavailable
 		}
 		var hash string
-		err = tx.QueryRow(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND session_id=$2 RETURNING id_hash`, email, id).Scan(&hash)
+		err = tx.QueryRow(ctx, `DELETE FROM auth_sessions WHERE lower(btrim(email))=$1 AND session_id=$2 RETURNING id_hash`, email, id).Scan(&hash)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, errManagedSessionNotFound
 		}
@@ -506,14 +506,14 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 			return 0, errAuthStoreUnavailable
 		}
 		var exists int
-		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE email=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&exists)
+		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE lower(btrim(email))=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&exists)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, errCurrentSessionUnavailable
 		}
 		if err != nil {
 			return 0, errAuthStoreUnavailable
 		}
-		tag, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND id_hash<>$2`, email, currentHash)
+		tag, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE lower(btrim(email))=$1 AND id_hash<>$2`, email, currentHash)
 		if err != nil {
 			return 0, errAuthStoreUnavailable
 		}
@@ -583,7 +583,7 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 			return 0, errAuthStoreUnavailable
 		}
 		var currentSession int
-		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE email=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&currentSession)
+		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE lower(btrim(email))=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&currentSession)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, errCurrentSessionUnavailable
 		}
@@ -591,7 +591,7 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 			return 0, errAuthStoreUnavailable
 		}
 		var existing string
-		err = tx.QueryRow(ctx, `SELECT password_hash FROM auth_users WHERE email=$1 FOR UPDATE`, email).Scan(&existing)
+		err = tx.QueryRow(ctx, `SELECT password_hash FROM auth_users WHERE lower(btrim(email))=$1 FOR UPDATE`, email).Scan(&existing)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, errPasswordNotSet
 		}
@@ -604,10 +604,10 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 		if ok, _ := verifyPassword(existing, currentPassword); !ok {
 			return 0, errCurrentPassword
 		}
-		if _, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash=$2,failed_attempts=0,locked_until=NULL WHERE email=$1`, email, newHash); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash=$2,failed_attempts=0,locked_until=NULL WHERE lower(btrim(email))=$1`, email, newHash); err != nil {
 			return 0, errAuthStoreUnavailable
 		}
-		tag, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND id_hash<>$2`, email, currentHash)
+		tag, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE lower(btrim(email))=$1 AND id_hash<>$2`, email, currentHash)
 		if err != nil {
 			return 0, errAuthStoreUnavailable
 		}
@@ -625,7 +625,7 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 	if current == nil {
 		return 0, errAuthStoreUnavailable
 	}
-	if current.Email != email {
+	if normalizeEmail(current.Email) != email {
 		return 0, errCurrentSessionUnavailable
 	}
 	var user *AuthUser
