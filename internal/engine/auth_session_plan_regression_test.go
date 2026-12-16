@@ -3894,3 +3894,45 @@ func TestJSONHTTPAuthTokenConfirmationSaveFailurePreservesSnapshotAndCookies(t *
         })
     }
 }
+
+
+func TestPostgresHTTPEmailVerificationConsumeFailureReturns503AndPreservesToken(t *testing.T) {
+    s, other := billingTestStores(t)
+    ctx := context.Background()
+    fixture := seedBillingFixture(t, s, "http-verify-consume-failure", time.Now().UTC())
+    email := fixture.slug + "@example.test"
+    if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at,email_verified) VALUES($1,$2,'Owner','111',$3,now(),FALSE)", newID(), email, regressionLegacyPasswordHash("OldStrongPass123")); err != nil {
+        t.Fatal(err)
+    }
+    token, err := s.issueAuthToken(email, "verify", time.Now().UTC())
+    if err != nil { t.Fatal(err) }
+    triggerName := "zillbill_http_verify_consume_fail_" + newID()
+    functionName := triggerName + "_fn"
+    if _, err := s.pg.Exec(ctx, "CREATE FUNCTION " + functionName + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic HTTP verification consume failure'; END $$"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.pg.Exec(ctx, "CREATE TRIGGER " + triggerName + " BEFORE UPDATE OF email_verified ON auth_users FOR EACH ROW EXECUTE FUNCTION " + functionName + "()"); err != nil {
+        t.Fatal(err)
+    }
+    t.Cleanup(func() {
+        _, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS " + triggerName + " ON auth_users")
+        _, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS " + functionName + "()")
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_tokens WHERE email=$1", email)
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE email=$1", email)
+    })
+    h := HandlerWithConfig(other, OIDCConfig{AuthMode:"own", LoginRateLimit:-1, SignupRateLimit:-1})
+    rec := ownAuthCall(t, h, http.MethodPost, "/api/v1/auth/verify/confirm", `{"token":"`+token+`"}`, "")
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("PostgreSQL verification consume HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("failed PostgreSQL verification consume emitted cookie mutation")
+    }
+    var verified bool
+    var tokens int
+    if err := s.pg.QueryRow(ctx, "SELECT email_verified FROM auth_users WHERE email=$1", email).Scan(&verified); err != nil { t.Fatal(err) }
+    if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_tokens WHERE email=$1 AND purpose='verify'", email).Scan(&tokens); err != nil { t.Fatal(err) }
+    if verified || tokens != 1 {
+        t.Fatalf("failed PostgreSQL HTTP verification partially committed: verified=%v tokens=%d, want false/1", verified, tokens)
+    }
+}
