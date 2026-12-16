@@ -2718,3 +2718,45 @@ Branch: `chatgpt/auth-session-durability-20261215`.
 1. Complete run `49714427410` at exact HEAD `ca6dbf3bdff42cba314cc9438ac31e40a2c3e61d`; inspect unit/PostgreSQL, race and cleanup.
 2. Continue source audit of cookie duplicate ordering and expired-session cleanup under concurrent lookups; add regression coverage before further changes.
 3. Keep all runtime and real-app claims tied to the exact commit actually tested.
+
+
+---
+
+## PostgreSQL/JSON consistency and concurrent session lifecycle — 2026-12-16
+
+Repository: `asadchoudharry/zillbill-engine`.
+Branch: `chatgpt/auth-session-durability-20261215`.
+
+### Prior queue verification and honest failure record
+
+- Run `49715187879`, exact HEAD `587692f37824fabd99832c6e1d76919027b6132e`: COMPLETED / SUCCESS. Go 1.24, formatting, vet, unit/PostgreSQL integration, race and cleanup PASS.
+- Run `49716938345`, exact HEAD `ef6773362d2fb03247ed2011f32fbefc4afb6b72`: COMPLETED / SUCCESS. Same Go gates PASS. The change validates all JSON session records before bulk revocation and distinguishes corrupt current record from missing current session.
+- Run `49718068043`, exact HEAD `7cfc899bcdc7a8b9efdfe518cdc05a52921e411f`: FAIL at `go vet ./...`. Exact compiler/vet errors: `internal/engine/ownauth.go:672:6: undefined: existed` and `ownauth.go:673:22: undefined: previous`. Unit and race stages were SKIPPED by workflow after vet failure; they are NOT PASS.
+- Commit `2935a4661b7ab466f23b09586955b55128f81356` corrected the insert-only JSON create rollback path by deleting the just-inserted key on save failure and no longer referencing out-of-scope variables.
+- Run `49720092394`, exact HEAD `2935a4661b7ab466f23b09586955b55128f81356`: COMPLETED / SUCCESS. Go 1.24, format/diff, vet, unit/PostgreSQL integration, race and cleanup PASS.
+- Run `49720619833`, exact HEAD `03e02a92b67688de16838ee87d1c0f0d451cb9d6`: COMPLETED / SUCCESS. Go 1.24, format/diff, vet, unit/PostgreSQL integration, race and cleanup PASS. This run includes JSON and PostgreSQL concurrent duplicate session-create tests (20 JSON contenders; 12 PostgreSQL contenders), requiring exactly one insert winner.
+
+### New PostgreSQL/JSON consistency changes
+
+- Commit `0f8825224b80d5fa4ec502b1c0038461a3c98351` — `internal/engine/ownauth.go`: JSON session create is insert-only, matching PostgreSQL's INSERT behavior. A pre-existing hash is not overwritten.
+- Commit `06514b4ea43a28f5149bfcf2b56f69873225de9e` — `internal/engine/session_management.go`: bulk revoke now distinguishes an absent current session (errCurrentSessionUnavailable) from a present nil/corrupt current record (errAuthStoreUnavailable); it validates the complete JSON session map before mutation.
+- Commit `7cfc899bcdc7a8b9efdfe518cdc05a52921e411f` — regression tests for duplicate JSON create and missing-vs-corrupt current-session bulk revoke.
+- Commit `d2ab700f6cd2c53d64aac492c5f6273cb144a450` — `internal/engine/session_management.go`: PostgreSQL last-seen uses `GREATEST(last_seen_at,$2)`; JSON only persists a strictly newer timestamp, preventing older concurrent touches from moving last-seen backward.
+- Commit `7f11e4877ecf7a439bec3e4ce1c37ecb6f3242eb` — concurrent JSON touch regression with out-of-order timestamps.
+- Run `49719945332`, exact HEAD `7f11e4877ecf7a439bec3e4ce1c37ecb6f3242eb`: FAIL at `go vet` due the compile error above; unit and race stages SKIPPED. The failure was corrected in `2935a466`; do not claim this run PASS.
+- Commit `292a3ca902639dcd25c27f752d604800366e2f13` — PostgreSQL `persistSession` now takes a normalized-email advisory transaction lock before INSERT; `revokeOtherManagedSessions` takes the same lock before checking current session and deleting others. JSON already serializes these operations under `Store.mu`. This gives login creation and bulk revoke a deterministic per-account serialization order.
+- Commit `cb8bd3a2e52466b5e21bd08a8b5848026a51ffa2` — adds a 20-iteration PostgreSQL concurrency regression racing new session creation against bulk revocation, asserting the only valid serialized outcomes (new session survives if create is after revoke, or is revoked if create is before revoke) and exactly one current session is preserved.
+
+### Current exact-head verification
+
+- Run `49723397189`, exact HEAD `292a3ca902639dcd25c27f752d604800366e2f13`: Go 1.24, format/diff, vet and unit/PostgreSQL integration PASS; race/PostgreSQL integration IN PROGRESS at report update; cleanup pending. Overall NOT COMPLETE.
+- Run `49723579961`, exact HEAD `cb8bd3a2e52466b5e21bd08a8b5848026a51ffa2`: IN PROGRESS at report update. Exact-HEAD test results NOT RUN to completion. Do not borrow the prior run's PASS.
+- Browser workflow for these Go-only changes: NOT RUN.
+- Real application login/logout/current-session revocation and actual host-only/domain cookie-scope acceptance: NOT RUN; owner isolated HTTPS environment remains unavailable/disabled.
+- Production readiness: NOT READY. Muse retains merge/deploy authority. No secrets or production customer data were accessed.
+
+### Next queue
+
+1. Finish run `49723579961` at exact HEAD `cb8bd3a2e52466b5e21bd08a8b5848026a51ffa2`, including race and cleanup.
+2. If the race regression reveals a failure, fix the actual failing behavior and rerun exact HEAD.
+3. Continue Postgres/JSON parity for current-session revocation, session expiry cleanup and cookie duplicate semantics; keep every runtime claim tied to its exact tested SHA.
