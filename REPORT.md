@@ -2775,3 +2775,21 @@ Branch: `chatgpt/auth-session-durability-20261215`.
 
 1. Complete run `49724460731` at exact HEAD `64917d834f53cf5650bbeb6a1196cd223cc3b888`.
 2. Continue the PostgreSQL/JSON current-session revocation and cookie-scope parity audit, then add any uncovered deterministic race tests.
+
+
+### PostgreSQL last-seen precision and further revocation serialization — 2026-12-16
+
+- Run `49726590568`, exact HEAD `e521dfb3ce86872c49d7a4f7a85d60075f0f3a79`: COMPLETED / SUCCESS. Go 1.24, formatting, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup: PASS. This run includes the PostgreSQL monotonic last-seen assertion corrected to compare TIMESTAMPTZ at microsecond precision.
+- The preceding run `49724460731`, exact HEAD `64917d834f53cf5650bbeb6a1196cd223cc3b888`, FAILED in unit/PostgreSQL integration only because the test compared Go nanosecond time against PostgreSQL's microsecond precision. Vet passed; race was SKIPPED, not PASS. The test assertion was corrected in `e521dfb3`.
+- Commit `b7e6de84b33ef2af9388441237852722fbc64e18` — PostgreSQL individual session revocation and password change now use the same normalized-email advisory transaction lock as session creation and bulk revocation. This serializes the session lifecycle mutations against concurrent login creation.
+- Commit `424424285c705fc088e8b792f0c1eab5230684eb` — adds PostgreSQL concurrency regressions for individual revoke vs create and password change vs create (12 iterations each).
+- Run `49726958226`, exact HEAD `b7e6de84b33ef2af9388441237852722fbc64e18`: unit/PostgreSQL integration PASS; race/PostgreSQL integration IN PROGRESS at report update. Overall NOT COMPLETE.
+- Run `49727423331`, exact HEAD `424424285c705fc088e8b792f0c1eab5230684eb`: queued at report update; exact-HEAD tests NOT RUN to completion.
+- Browser workflow for Go-only changes: NOT RUN. Real application login/logout/current-session revocation and cookie-scope acceptance: NOT RUN; owner isolated HTTPS environment remains unavailable/disabled.
+- Production readiness remains NOT READY. Muse retains merge/deploy authority. No secrets or production customer data accessed.
+
+### Next queue
+
+1. Complete run `49727423331` at exact HEAD `424424285c705fc088e8b792f0c1eab5230684eb`.
+2. Continue exact-HEAD PostgreSQL/JSON consistency testing for individual revocation and password-change concurrency.
+3. Keep real-app browser acceptance explicitly NOT RUN until owner provisioning.
