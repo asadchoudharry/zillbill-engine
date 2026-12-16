@@ -2511,3 +2511,33 @@ Poll browser run `49699356602` and Go run `49699356546` to final conclusions. Co
 - Owner integration variable was not enabled in this run; real app login/logout/current-session revocation and both app cookie scopes disappearing remain NOT RUN.
 - Go workflow run `49699356546`, job `153092571615`, exact HEAD `24194ee1dd1da970f8a193dbbf08c185ae4bba01`: IN PROGRESS at Race/PostgreSQL integration. PostgreSQL initialization, checkout, Go 1.24, formatting, vet and unit/PostgreSQL integration have PASS; race step and cleanup not yet complete. Overall NOT COMPLETE.
 - No secrets requested, read, printed or committed.
+
+
+---
+
+## Focused fail-closed / zero-skip guard test delivery — 2026-12-16
+
+Starting branch HEAD: `1f9358f6df452ec7921d5870fc01d36899cf0de4`. Full REPORT.md fetched at 213,119 bytes; this entry is appended to that content.
+
+### Source changes
+- Added `browser-tests/validate-env.mjs` as the single shared fail-closed validator. Workflow preflight and focused tests use the same validation logic.
+- Added `browser-tests/guard-tests/guards.test.mjs` using Node's built-in test runner and synthetic `.invalid` placeholders only.
+- Focused tests cover enabled mode missing base URL, missing credentials without value disclosure, invalid HTTP scheme, non-`e2e-` host, production apex, unrelated domain, disabled mode without secrets, enabled result 3 PASS / 0 SKIP, enabled unexpected skip, missing/extra test counts, and disabled expected 1 PASS / 2 SKIP.
+- Workflow preflight now calls `node validate-env.mjs`.
+- `package.json` adds `test:guards` and runs guard tests before Playwright in `test:ci`.
+
+### Verification at source preparation
+- Source added and appended report content preserved: PASS (remote blob/tree/commit workflow pending).
+- Focused guard runtime: NOT RUN pending CI.
+- Failure artifact retention under an intentionally failing test: NOT RUN; `if: always()` upload remains in place and will be checked in CI.
+- Real application login/logout/current-session revocation and cookie-scope deletion: NOT RUN pending owner-configured disposable HTTPS environment.
+- No secrets requested, read, printed or committed.
+
+### Owner enablement required (names only)
+- Repository variable `ZILLBILL_E2E_ENABLED` = `true`.
+- Required Actions secrets: `ZILLBILL_E2E_BASE_URL`, `ZILLBILL_E2E_EMAIL`, `ZILLBILL_E2E_PASSWORD`.
+- Optional `ZILLBILL_E2E_TURNSTILE_TOKEN` only if the disposable tenant enforces Turnstile.
+- Dedicated isolated HTTPS `e2e-*.zillbill.com` hostname routed to disposable backend/database and a seeded password-enabled test account.
+
+### Next queue
+Commit and run exact-HEAD browser/Go workflows. Verify focused guard tests execute and pass; add a synthetic intentional-failure mode to demonstrate trace/HTML/JSON artifact upload on test failure without accessing the app. Actual app acceptance remains NOT RUN until owner enablement.

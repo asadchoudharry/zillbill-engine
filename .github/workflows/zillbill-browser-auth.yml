@@ -31,14 +31,7 @@ jobs:
       - name: Validate opt-in and disposable HTTPS target
         shell: bash
         run: |
-          if [[ "$ZILLBILL_E2E_ENABLED" == "true" ]]; then
-            test -n "$ZILLBILL_E2E_BASE_URL"
-            test -n "$ZILLBILL_E2E_EMAIL"
-            test -n "$ZILLBILL_E2E_PASSWORD"
-            node --input-type=module -e 'const u = new URL(process.env.ZILLBILL_E2E_BASE_URL); const host = u.hostname.toLowerCase(); if (u.protocol !== "https:" || !host.startsWith("e2e-") || !host.endsWith(".zillbill.com") || host === "zillbill.com") process.exit(1);'
-          else
-            echo "Application integration disabled; credential-free Chromium mechanics test will run."
-          fi
+          node validate-env.mjs
       - run: npx playwright install --with-deps chromium
       - run: npm run test:ci
       - name: Upload Playwright traces and reports
