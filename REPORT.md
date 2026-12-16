@@ -2760,3 +2760,18 @@ Branch: `chatgpt/auth-session-durability-20261215`.
 1. Finish run `49723579961` at exact HEAD `cb8bd3a2e52466b5e21bd08a8b5848026a51ffa2`, including race and cleanup.
 2. If the race regression reveals a failure, fix the actual failing behavior and rerun exact HEAD.
 3. Continue Postgres/JSON parity for current-session revocation, session expiry cleanup and cookie duplicate semantics; keep every runtime claim tied to its exact tested SHA.
+
+
+### Follow-up parity gate closure and PostgreSQL last-seen parity — 2026-12-16
+
+- Run `49723397189`, exact HEAD `292a3ca902639dcd25c27f752d604800366e2f13`: COMPLETED / SUCCESS. Go 1.24, formatting, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup: PASS. This verifies the account advisory-lock serialization added to PostgreSQL session creation and bulk revocation.
+- Run `49723579961`, exact HEAD `cb8bd3a2e52466b5e21bd08a8b5848026a51ffa2`: COMPLETED / SUCCESS. Go 1.24, formatting, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup: PASS. This includes the 20-iteration PostgreSQL concurrent session-create/bulk-revoke race test.
+- Commit `64917d834f53cf5650bbeb6a1196cd223cc3b888` adds `TestPostgresSessionTouchesNeverMoveLastSeenBackward`, verifying a newer timestamp followed by an older timestamp leaves PostgreSQL last_seen_at at the newer value. This complements the JSON out-of-order concurrent-touch regression.
+- Run `49724460731`, exact HEAD `64917d834f53cf5650bbeb6a1196cd223cc3b888`: IN PROGRESS at report update. No unit/race/cleanup PASS is claimed for this latest test commit until the run completes.
+- Browser workflow for these Go-only changes: NOT RUN. Real application login/logout, actual current-session revocation and host-only/domain cookie-scope acceptance: NOT RUN; owner isolated HTTPS environment remains unavailable/disabled.
+- Production readiness remains NOT READY. Muse retains merge/deploy authority. No secrets or production customer data were accessed.
+
+### Next
+
+1. Complete run `49724460731` at exact HEAD `64917d834f53cf5650bbeb6a1196cd223cc3b888`.
+2. Continue the PostgreSQL/JSON current-session revocation and cookie-scope parity audit, then add any uncovered deterministic race tests.
