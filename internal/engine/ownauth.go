@@ -663,6 +663,9 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 	}
 	key := sess.IDHash
 	previous, existed := s.Sessions[key]
+	if existed && previous == nil {
+		return errAuthStoreUnavailable
+	}
 	s.Sessions[key] = stored
 	if err := s.save(); err != nil {
 		if existed {
@@ -703,12 +706,17 @@ func (a *authService) loadStoredSessionResult(id string) (*session, error) {
 		stored = st
 	} else {
 		s.mu.Lock()
-		if current := s.Sessions[sessionIDHash(id)]; current != nil {
+		current, exists := s.Sessions[sessionIDHash(id)]
+		if exists && current == nil {
+			s.mu.Unlock()
+			return nil, errAuthStoreUnavailable
+		}
+		if exists {
 			copy := *current
 			stored = &copy
 		}
 		s.mu.Unlock()
-		if stored == nil {
+		if !exists {
 			return nil, errSessionNotFound
 		}
 	}
@@ -784,7 +792,15 @@ func (s *Store) deleteStoredSessions(ids []string) error {
 	defer s.mu.Unlock()
 	previous := make(map[string]*StoredSession, len(keys))
 	for _, key := range keys {
-		if value, ok := s.Sessions[key]; ok { previous[key] = value; delete(s.Sessions, key) }
+		if value, ok := s.Sessions[key]; ok {
+			if value == nil {
+				return errAuthStoreUnavailable
+			}
+			previous[key] = value
+		}
+	}
+	for _, key := range keys {
+		delete(s.Sessions, key)
 	}
 	if err := s.save(); err != nil {
 		for key, value := range previous { s.Sessions[key] = value }
@@ -810,6 +826,12 @@ func (a *authService) deleteStoredSession(id string) error {
 	defer s.mu.Unlock()
 	key := sessionIDHash(id)
 	previous, existed := s.Sessions[key]
+	if existed && previous == nil {
+		return errAuthStoreUnavailable
+	}
+	if !existed {
+		return nil
+	}
 	delete(s.Sessions, key)
 	if err := s.save(); err != nil {
 		if existed {
