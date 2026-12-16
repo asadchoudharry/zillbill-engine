@@ -3936,3 +3936,55 @@ func TestPostgresHTTPEmailVerificationConsumeFailureReturns503AndPreservesToken(
         t.Fatalf("failed PostgreSQL HTTP verification partially committed: verified=%v tokens=%d, want false/1", verified, tokens)
     }
 }
+
+
+func TestPostgresHTTPPasswordResetConsumeFailureReturns503AndPreservesTokenPasswordSessions(t *testing.T) {
+    s, other := billingTestStores(t)
+    ctx := context.Background()
+    fixture := seedBillingFixture(t, s, "http-reset-consume-failure", time.Now().UTC())
+    email := fixture.slug + "@example.test"
+    oldHash := regressionLegacyPasswordHash("OldStrongPass123")
+    if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,failed_attempts,created_at,email_verified) VALUES($1,$2,'Owner','111',$3,3,now(),FALSE)", newID(), email, oldHash); err != nil {
+        t.Fatal(err)
+    }
+    sessionHash := sessionIDHash("http-reset-existing-session-" + newID())
+    if _, err := s.pg.Exec(ctx, "INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,session_id) VALUES($1,$2,'Owner',false,now()+interval '1 hour',$3)", sessionHash, email, newID()); err != nil {
+        t.Fatal(err)
+    }
+    token, err := s.issueAuthToken(email, "reset", time.Now().UTC())
+    if err != nil { t.Fatal(err) }
+    triggerName := "zillbill_http_reset_delete_fail_" + newID()
+    functionName := triggerName + "_fn"
+    if _, err := s.pg.Exec(ctx, "CREATE FUNCTION " + functionName + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic HTTP password reset session deletion failure'; END $$"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.pg.Exec(ctx, "CREATE TRIGGER " + triggerName + " BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION " + functionName + "()"); err != nil {
+        t.Fatal(err)
+    }
+    t.Cleanup(func() {
+        _, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS " + triggerName + " ON auth_sessions")
+        _, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS " + functionName + "()")
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE email=$1", email)
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_tokens WHERE email=$1", email)
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE email=$1", email)
+    })
+    h := HandlerWithConfig(other, OIDCConfig{AuthMode:"own", LoginRateLimit:-1, SignupRateLimit:-1})
+    body := `{"token":"` + token + `","password":"NewStrongPass123"}`
+    rec := ownAuthCall(t, h, http.MethodPost, "/api/v1/auth/reset/confirm", body, "")
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("PostgreSQL HTTP reset consume failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("failed PostgreSQL HTTP reset emitted cookie mutation")
+    }
+    var passwordHash string
+    var attempts, tokens, sessions int
+    var verified bool
+    if err := s.pg.QueryRow(ctx, "SELECT password_hash,failed_attempts,email_verified FROM auth_users WHERE email=$1", email).Scan(&passwordHash, &attempts, &verified); err != nil { t.Fatal(err) }
+    if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_tokens WHERE email=$1 AND purpose='reset'", email).Scan(&tokens); err != nil { t.Fatal(err) }
+    if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE email=$1", email).Scan(&sessions); err != nil { t.Fatal(err) }
+    if passwordHash != oldHash || attempts != 3 || verified || tokens != 1 || sessions != 1 {
+        t.Fatalf("failed PostgreSQL HTTP reset partially committed: hashChanged=%v attempts=%d verified=%v tokens=%d sessions=%d",
+            passwordHash != oldHash, attempts, verified, tokens, sessions)
+    }
+}
