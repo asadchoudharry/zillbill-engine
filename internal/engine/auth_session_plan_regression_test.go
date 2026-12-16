@@ -2853,3 +2853,32 @@ func TestPostgresHTTPLoginSessionPersistenceFailureReturns503WithoutCookie(t *te
         t.Fatalf("failed login session persistence left %d durable sessions, want 0", sessions)
     }
 }
+
+
+func TestLogoutSessionLookupStoreOutageReturns503WithoutClearingCookies(t *testing.T) {
+    pool, err := pgxpool.New(context.Background(), "postgres://test:test@127.0.0.1:1/zillbill?sslmode=disable&connect_timeout=1")
+    if err != nil {
+        t.Fatal(err)
+    }
+    pool.Close()
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = &Store{pg:pool}
+    auth.sessions["logout-outage-cache"] = &session{
+        Email:"synthetic@example.test",
+        ExpiresAt:time.Now().Add(time.Hour),
+        Durable:true,
+    }
+    req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:"logout-outage-cookie"})
+    rec := httptest.NewRecorder()
+    auth.handleLogout(rec, req)
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("logout lookup outage HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("logout lookup outage emitted cookie invalidation headers")
+    }
+    if auth.sessions["logout-outage-cache"] == nil {
+        t.Fatal("logout lookup outage mutated in-memory session cache")
+    }
+}
