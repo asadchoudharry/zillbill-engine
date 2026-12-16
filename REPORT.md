@@ -3211,3 +3211,14 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - This exact-HEAD run includes the PostgreSQL password-change session-DELETE failure injection test, alongside the full JSON/PostgreSQL parity, concurrent revocation/logout and HTTP failure-injection suite.
 - Browser acceptance: NOT RUN. The 12-scenario plan and names-only disposable HTTPS environment checklist are present. Real browser login/logout, host-only/domain cookie-scope, and real current-session revocation acceptance remain NOT RUN because the owner environment has not been supplied/configured in this task.
 - Production remains NOT READY pending actual browser acceptance and Muse's independent release gate. No merge/deployment performed; no production customer data or secret values accessed.
+
+
+## Browser-auth preflight hardening — preparation only — 2026-12-16
+
+- Updated `docs/testing/SESSION_BROWSER_ACCEPTANCE.md` in commit `6ef2439267888e3205847821761054ae805743e6`.
+- Added a fail-closed preflight contract with owner-injected environment variable NAMES only: app/auth HTTPS origins, exact source SHA, immutable build ID, schema version, cookie policy, browser/Playwright identifiers, synthetic account secret-variable names, and optional disposable-database URL secret name.
+- Added preflight checks for HTTPS/TLS, environment isolation, exact candidate SHA/build/schema identity, synthetic accounts, cookie policy, Playwright version, evidence redaction, and database/session cleanup.
+- Deliberately did not invent routes, selectors, tenant IDs, endpoints, hostnames, credentials or secret values. The owner's actual deployment and app build must supply/confirm those.
+- Browser execution remains NOT RUN. The connected browser tool reported that access requires the originating browser context; no owner disposable HTTPS environment or connected browser tab was available in this execution. No login, logout, cookie-scope or current-session revocation browser scenario was attempted.
+- Source-level Go gates: PASS on prior exact source commit `ffbb3b7d02c0a33c82c0bdd6e587e063d6efca38`, run `49801079961`. The new change is documentation-only; exact-HEAD CI for the resulting report/doc HEAD must still be inspected separately.
+- Production remains NOT READY. Muse retains merge/deploy authority. No merge/deployment performed; no production customer data or secret values accessed.
