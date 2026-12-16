@@ -2453,3 +2453,49 @@ func TestPostgresHTTPBulkRevokeFailureReturns503AndPreservesAllSessions(t *testi
 	if len(rec.Result().Cookies())!=0{t.Fatal("failed PostgreSQL bulk revoke emitted cookie invalidation")}
 	for _,hash:=range []string{currentHash,otherHash}{var count int;if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE id_hash=$1",hash).Scan(&count);err!=nil{t.Fatal(err)};if count!=1{t.Fatalf("failed PostgreSQL bulk revoke left %d rows for hash %s, want 1",count,hash)}}
 }
+
+
+func TestJSONRegistrationAndPasswordMigrationRejectLegacyNormalizedIdentity(t *testing.T) {
+	s,err:=NewStore("");if err!=nil{t.Fatal(err)}
+	const email="legacy-identity-write@example.test"
+	legacy:=&AuthUser{ID:"legacy-padded-user",Email:" "+strings.ToUpper(email)+" ",Name:"Legacy",PasswordHash:regressionLegacyPasswordHash("OldPass123")}
+	s.AuthUsers[legacy.ID]=legacy
+	if _,err:=s.RegisterAuthUser(context.Background(),"New",email,"","NewStrongPass123",time.Now());!errors.Is(err,errAuthExists){t.Fatalf("JSON register against padded legacy auth identity=%v, want errAuthExists",err)}
+	if err:=s.SetOwnPassword(context.Background(),email,"New","NewStrongPass123",time.Now());!errors.Is(err,errAuthExists){t.Fatalf("JSON password migration against padded legacy identity=%v, want errAuthExists",err)}
+	if len(s.AuthUsers)!=1 || s.AuthUsers[legacy.ID]!=legacy {t.Fatal("JSON duplicate identity write mutated auth-user set")}
+}
+
+func TestJSONRegistrationRejectsLegacyPaddedTenantAccount(t *testing.T) {
+	s,err:=NewStore("");if err!=nil{t.Fatal(err)}
+	const email="legacy-account-registration@example.test"
+	s.Accounts["legacy-account"]=&Account{ID:"legacy-account",Email:" "+strings.ToUpper(email)+" ",Restaurant:"Legacy"}
+	if _,err:=s.RegisterAuthUser(context.Background(),"New",email,"","NewStrongPass123",time.Now());!errors.Is(err,errAuthExists){t.Fatalf("JSON register against padded tenant account=%v, want errAuthExists",err)}
+	if len(s.AuthUsers)!=0{t.Fatal("JSON registration created auth identity for existing legacy account")}
+}
+
+func TestPostgresRegistrationAndPasswordMigrationRejectLegacyNormalizedIdentity(t *testing.T) {
+	s,_:=billingTestStores(t)
+	ctx:=context.Background()
+	const email="pg-legacy-identity-write@example.test"
+	id:=newID()
+	if _,err:=s.pg.Exec(ctx,"INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Legacy','111',$3,now())",id," "+strings.ToUpper(email)+" ",regressionLegacyPasswordHash("OldPass123"));err!=nil{t.Fatal(err)}
+	defer func(){_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_users WHERE id=$1",id)}()
+	if _,err:=s.RegisterAuthUser(ctx,"New",email,"","NewStrongPass123",time.Now());!errors.Is(err,errAuthExists){t.Fatalf("PostgreSQL register against padded legacy auth identity=%v, want errAuthExists",err)}
+	if err:=s.SetOwnPassword(ctx,email,"New","NewStrongPass123",time.Now());!errors.Is(err,errAuthExists){t.Fatalf("PostgreSQL password migration against padded legacy identity=%v, want errAuthExists",err)}
+	var count int
+	if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_users WHERE lower(btrim(email))=$1",email).Scan(&count);err!=nil{t.Fatal(err)}
+	if count!=1{t.Fatalf("PostgreSQL legacy identity writes left %d normalized rows, want 1",count)}
+}
+
+func TestPostgresRegistrationRejectsLegacyPaddedTenantAccount(t *testing.T) {
+	s,_:=billingTestStores(t)
+	ctx:=context.Background()
+	const email="pg-legacy-account-registration@example.test"
+	accountID:=newID()
+	if _,err:=s.pg.Exec(ctx,"INSERT INTO accounts(id,email,owner_name,restaurant,slug,created_at) VALUES($1,$2,'Legacy','Legacy Cafe',$3,now())",accountID," "+strings.ToUpper(email)+" ","legacy-"+accountID[:8]);err!=nil{t.Fatal(err)}
+	defer func(){_,_=s.pg.Exec(context.Background(),"DELETE FROM accounts WHERE id=$1",accountID)}()
+	if _,err:=s.RegisterAuthUser(ctx,"New",email,"","NewStrongPass123",time.Now());!errors.Is(err,errAuthExists){t.Fatalf("PostgreSQL register against padded tenant account=%v, want errAuthExists",err)}
+	var count int
+	if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_users WHERE lower(btrim(email))=$1",email).Scan(&count);err!=nil{t.Fatal(err)}
+	if count!=0{t.Fatalf("PostgreSQL registration created %d auth rows for existing account",count)}
+}
