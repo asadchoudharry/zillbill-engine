@@ -1198,3 +1198,45 @@ func TestPostgresDurableSessionCreateLookupAndDeleteMapUnavailable(t *testing.T)
 		t.Fatalf("PostgreSQL atomic delete error=%v, want errAuthStoreUnavailable", err)
 	}
 }
+
+
+func TestJSONDurableSessionTouchFailureDoesNotAuthenticateStaleSnapshot(t *testing.T) {
+	s := newJSONSaveFailureStore(t)
+	a := newAuthService(OIDCConfig{Now: func() time.Time { return time.Now().UTC() }}, nil)
+	a.store = s
+	cookieID := "touch-failure-cookie"
+	lastSeen := time.Now().Add(-sessionLastSeenInterval - time.Minute)
+	s.Sessions[sessionIDHash(cookieID)] = &StoredSession{
+		Email: "touch@example.test", SessionID: "touch-session",
+		ExpiresAt: time.Now().Add(time.Hour), CreatedAt: lastSeen,
+		LastSeenAt: lastSeen,
+	}
+	if loaded, err := a.loadStoredSessionResult(cookieID); loaded != nil || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("lookup with failed last-seen persistence=(%v,%v), want storage unavailable", loaded, err)
+	}
+	stored := s.Sessions[sessionIDHash(cookieID)]
+	if stored == nil || !stored.LastSeenAt.Equal(lastSeen) {
+		t.Fatal("failed last-seen write mutated the JSON session snapshot")
+	}
+}
+
+func TestJSONDurableSessionTouchDistinguishesMissingSession(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	if err := a.touchStoredSession("absent-cookie", time.Now()); !errors.Is(err, errManagedSessionNotFound) {
+		t.Fatalf("touch absent session=%v, want errManagedSessionNotFound", err)
+	}
+}
+
+func TestPostgresDurableSessionTouchMapsUnavailableStore(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), "postgres://test:test@127.0.0.1:1/zillbill?sslmode=disable&connect_timeout=1")
+	if err != nil { t.Fatal(err) }
+	pool.Close()
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = &Store{pg:pool}
+	if err := a.touchStoredSession("touch-cookie", time.Now()); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("touch unavailable PostgreSQL=%v, want errAuthStoreUnavailable", err)
+	}
+}
