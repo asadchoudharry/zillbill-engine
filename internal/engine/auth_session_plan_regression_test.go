@@ -1316,3 +1316,29 @@ func TestConcurrentExpiredSessionCleanupIsIdempotent(t *testing.T) {
 		t.Fatal("concurrent expired-session cleanup left the expired record")
 	}
 }
+
+
+func TestExpiredSessionCleanupStorageFailureReturns503(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	auth := newAuthService(OIDCConfig{}, nil)
+	h := handlerWithAuth(s, OIDCConfig{}, auth)
+	cookieID := "expired-cleanup-http-cookie"
+	s.Sessions[sessionIDHash(cookieID)] = &StoredSession{
+		Email:"expired@example.test", SessionID:"expired-public",
+		ExpiresAt:time.Now().Add(-time.Minute), CreatedAt:time.Now().Add(-9*time.Hour),
+		LastSeenAt:time.Now().Add(-9*time.Hour),
+	}
+	s.path = filepath.Join(t.TempDir(), "blocked-state")
+	if err := os.Mkdir(s.path, 0700); err != nil { t.Fatal(err) }
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expired cleanup persistence failure HTTP=%d body=%s, want 503", rec.Code, rec.Body)
+	}
+	if s.Sessions[sessionIDHash(cookieID)] == nil {
+		t.Fatal("failed expired-session cleanup removed the persisted JSON record")
+	}
+}
