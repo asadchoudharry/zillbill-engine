@@ -13,6 +13,9 @@ Required value to enable application integration tests: `true`.
 - `ZILLBILL_E2E_BASE_URL`
 - `ZILLBILL_E2E_EMAIL`
 - `ZILLBILL_E2E_PASSWORD`
+- Optional only when the disposable tenant enforces Turnstile on password login: `ZILLBILL_E2E_TURNSTILE_TOKEN`
+
+Pre-seed the dedicated test account in the disposable tenant with password login enabled. If the tenant enforces Turnstile on the login API, configure the optional `ZILLBILL_E2E_TURNSTILE_TOKEN` secret with a disposable-environment test token; otherwise leave it unset. Do not weaken or bypass production Turnstile configuration.
 
 Use a dedicated disposable HTTPS Zill Bill tenant host in the form `e2e-<isolated-test-tenant>.zillbill.com` and a dedicated test account. The engine sets the session cookie on `.zillbill.com`; therefore an unrelated domain cannot validate the production cookie-domain behaviour. The workflow accepts only HTTPS hosts beginning `e2e-` under `.zillbill.com`, and rejects the apex and ordinary production hosts. Route that dedicated hostname to an isolated disposable backend/database; do not point it at production data. Do not use production credentials or a live customer account.
 
@@ -26,7 +29,7 @@ Use a dedicated disposable HTTPS Zill Bill tenant host in the form `e2e-<isolate
 ## Application acceptance assertions
 
 1. Login returns HTTP 200 and sets a session cookie scoped to the configured host or its parent domain.
-2. Chromium retains a valid parent-domain cookie and a distinct stale host-only cookie with the same name.
+2. Chromium retains a valid parent-domain cookie and a distinct stale host-only cookie with the same name. The stale host-only cookie is created with Playwright's `url` option only (no separate `path`), which is required by the Playwright cookie API.
 3. Both values appear in the outgoing Cookie request header.
 4. `/api/v1/auth/me` remains HTTP 200 when both cookie values are present, proving the stale cookie does not shadow the valid session.
 5. Logout returns HTTP 200, invalidates host-only and parent-domain cookie scopes, and subsequent `/api/v1/auth/me` returns HTTP 401.

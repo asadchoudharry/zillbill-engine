@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 const baseURL = process.env.ZILLBILL_E2E_BASE_URL;
 const email = process.env.ZILLBILL_E2E_EMAIL;
 const password = process.env.ZILLBILL_E2E_PASSWORD;
+const turnstileToken = process.env.ZILLBILL_E2E_TURNSTILE_TOKEN ?? '';
 const appIntegrationEnabled = process.env.ZILLBILL_E2E_ENABLED === 'true';
 
 test.describe('real Chromium session cookie lifecycle', () => {
@@ -11,7 +12,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
     'requires disposable ZILLBILL_E2E_BASE_URL / EMAIL / PASSWORD credentials');
 
   async function openEngine(page) {
-    const response = await page.goto(new URL('/healthz', baseURL).toString());
+    const response = await page.goto(new URL('/', baseURL).toString());
     expect(response && response.ok()).toBeTruthy();
   }
 
@@ -21,7 +22,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email, password, ...(turnstileToken ? { turnstile_token: turnstileToken } : {}) })
       });
       return { status: r.status, body: await r.text() };
     }, { email, password });
@@ -43,7 +44,6 @@ test.describe('real Chromium session cookie lifecycle', () => {
       name: 'zillbill_session',
       value: staleHostOnlyValue,
       url: baseURL,
-      path: '/',
       httpOnly: true,
       secure: new URL(baseURL).protocol === 'https:',
       sameSite: 'Lax'
@@ -61,16 +61,14 @@ test.describe('real Chromium session cookie lifecycle', () => {
     const staleHostOnlyValue = await addHostOnlyDuplicate(context);
     const beforeLogout = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
     expect(beforeLogout, 'valid parent-domain cookie must authenticate even alongside stale host-only duplicate').toBe(200);
-    let logoutCookieHeader = '';
-    page.on('request', async request => {
-      if (new URL(request.url()).pathname === '/api/v1/auth/logout') {
-        logoutCookieHeader = (await request.allHeaders()).cookie ?? '';
-      }
-    });
+    const logoutRequestPromise = page.waitForRequest(request =>
+      new URL(request.url()).pathname === '/api/v1/auth/logout');
     const logout = await page.evaluate(async () => {
       const r = await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
       return { status: r.status, body: await r.text() };
     });
+    const logoutRequest = await logoutRequestPromise;
+    const logoutCookieHeader = (await logoutRequest.allHeaders()).cookie ?? '';
     expect(logout.status, logout.body).toBe(200);
     expect(logoutCookieHeader).toContain(staleHostOnlyValue);
     expect(logoutCookieHeader).toContain(value);
@@ -93,18 +91,16 @@ test.describe('real Chromium session cookie lifecycle', () => {
     const staleHostOnlyValue = await addHostOnlyDuplicate(context);
     const beforeRevoke = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
     expect(beforeRevoke).toBe(200);
-    let revokeCookieHeader = '';
-    page.on('request', async request => {
-      if (new URL(request.url()).pathname.startsWith('/api/v1/customer/sessions/')) {
-        revokeCookieHeader = (await request.allHeaders()).cookie ?? '';
-      }
-    });
+    const revokeRequestPromise = page.waitForRequest(request =>
+      new URL(request.url()).pathname === '/api/v1/customer/sessions/' + encodeURIComponent(current.id));
     const result = await page.evaluate(async id => {
       const r = await fetch('/api/v1/customer/sessions/' + encodeURIComponent(id), {
         method: 'DELETE', credentials: 'include'
       });
       return { status: r.status, body: await r.text() };
     }, current.id);
+    const revokeRequest = await revokeRequestPromise;
+    const revokeCookieHeader = (await revokeRequest.allHeaders()).cookie ?? '';
     expect(result.status, result.body).toBe(200);
     expect(revokeCookieHeader).toContain(staleHostOnlyValue);
     expect(revokeCookieHeader).toContain(value);

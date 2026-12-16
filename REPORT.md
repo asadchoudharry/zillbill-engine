@@ -2332,3 +2332,63 @@ Poll Go run `49688087397` until race/PostgreSQL and cleanup finish. Keep applica
 - Real application login/logout/current-session revocation: NOT RUN.
 - Both application cookie scopes disappearing: NOT RUN.
 - Owner-configured isolated disposable HTTPS environment remains prerequisite. No secrets requested, read, printed or committed.
+
+
+---
+
+## Owner-configured real-app browser test audit and hardening — 2026-12-16
+
+### Starting point verified
+- Repository: `asadchoudharry/zillbill-engine`.
+- Branch: `chatgpt/auth-session-durability-20261215`.
+- Starting HEAD: `55d438f968c06f41f518c530dbcdd0731d910198`.
+- Existing report was read before update: 198,435 bytes; this update appends to it.
+- Owner environment remains not configured; no secret values were requested, read, echoed or committed.
+
+### Source audit findings fixed
+1. **Playwright host-only cookie fixture still had an invalid option combination.** The app integration helper supplied both `url` and `path`; Playwright requires one or the other. Removed the redundant `path`, matching the already-passing credential-free mechanics fixture.
+2. **Request-header capture was racy.** Async `page.on('request')` callbacks were not awaited before assertions. Replaced them with `page.waitForRequest()` and awaited `request.allHeaders()` before asserting both duplicate cookie values were sent.
+3. **Health preflight route was unverified.** Replaced `/healthz` navigation with the tenant root URL, avoiding reliance on an unverified health route.
+4. **Turnstile compatibility.** The actual login endpoint accepts `turnstile_token`; test now supports optional secret `ZILLBILL_E2E_TURNSTILE_TOKEN` when the disposable environment enforces Turnstile. This is optional and its value is never printed. Production Turnstile is not disabled or bypassed by this test.
+
+### Exact owner enablement checklist (names only)
+Required repository variable:
+- `ZILLBILL_E2E_ENABLED` = `true`.
+
+Required repository Actions secrets:
+- `ZILLBILL_E2E_BASE_URL`
+- `ZILLBILL_E2E_EMAIL`
+- `ZILLBILL_E2E_PASSWORD`
+
+Optional secret only if Turnstile is enforced by the disposable login environment:
+- `ZILLBILL_E2E_TURNSTILE_TOKEN`.
+
+Owner must also:
+- Provision and route an isolated disposable backend/database to HTTPS host `e2e-<isolated-test-tenant>.zillbill.com`.
+- Pre-seed a dedicated password-login account with a usable password; do not use a live customer account.
+- Ensure login is permitted by the test tenant's account/verification policy.
+- If Turnstile is active, supply a test-only token through the optional secret.
+- Set the repository variable to `true`; then manually dispatch `Zill Bill real-browser auth cookie acceptance` or push a change in its configured paths.
+- Do not share secret values in chat, commit, issue, or logs.
+
+### Expected execution and evidence
+- Disabled: one credential-free mechanics test executes; two app tests skip intentionally.
+- Enabled: workflow preflight fails before browser execution if required secrets or HTTPS host validation are missing. When valid, both app tests must execute, not skip.
+- App test 1: login 200; parent-domain cookie established; stale host-only duplicate added; both values captured from outgoing logout Cookie header; logout 200; both cookie scopes absent from browser jar; /auth/me returns 401.
+- App test 2: login 200; current session identified from GET /api/v1/customer/sessions; duplicate cookie added; both values captured on current-session DELETE; revoke 200; both cookie scopes absent; /auth/me returns 401.
+- Playwright traces remain enabled for every test; HTML report and trace files upload under the run-specific artifact name even on failures.
+
+### Verification
+- Source audit and edits: PASS (remote source fetched and reviewed; exact diff committed).
+- Playwright host-only fixture option correction: source verified; runtime NOT RUN on this new app integration revision.
+- Deterministic request-header capture: source verified; runtime NOT RUN.
+- Root navigation: source verified; runtime NOT RUN against app endpoint.
+- Optional Turnstile support: source verified; runtime NOT RUN.
+- Existing credential-free Chromium mechanics run 49680818184: PASS on exact HEAD `21073c9928ede5fb8321a13c5d82312fb032b7b7` (historical evidence; not a run of this new revision).
+- Real app login/logout: NOT RUN pending owner configuration.
+- Real app current-session revocation: NOT RUN pending owner configuration.
+- Both app cookie scopes disappearing: NOT RUN pending owner configuration.
+- Go CI for this new browser-test-only revision: NOT RUN until the triggered workflow completes.
+
+### Next queue
+After this commit triggers CI, verify the mechanics test still passes and Go workflow remains green. Once owner configuration is complete, run app integration and require exactly two app tests to execute (not skip), capture traces, and verify artifact upload. No secrets to be requested or displayed.
