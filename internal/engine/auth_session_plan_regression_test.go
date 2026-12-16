@@ -2550,3 +2550,38 @@ func TestPostgresConcurrentIndividualAndBulkRevocationSerialize(t *testing.T) {
 		if _,err:=s.pg.Exec(ctx,"DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)",sessionIDHash(currentID),sessionIDHash(otherID));err!=nil{t.Fatal(err)}
 	}
 }
+
+
+func TestJSONHTTPIndividualRevokeSaveFailureReturns503AndPreservesRecord(t *testing.T) {
+	s:=newJSONSaveFailureStore(t)
+	auth:=newAuthService(OIDCConfig{},nil);auth.store=s
+	h:=handlerWithAuth(s,OIDCConfig{},auth)
+	cookieID:="json-http-individual-revoke-cookie"
+	currentHash:=sessionIDHash(cookieID)
+	current:=&StoredSession{Email:"json-http-individual-revoke@example.test",SessionID:"public-json-revoke",ExpiresAt:time.Now().Add(time.Hour),CreatedAt:time.Now(),LastSeenAt:time.Now()}
+	s.Sessions[currentHash]=current
+	req:=httptest.NewRequest(http.MethodDelete,"/api/v1/customer/sessions/public-json-revoke",nil)
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:cookieID})
+	rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+	if rec.Code!=http.StatusServiceUnavailable{t.Fatalf("JSON individual revoke HTTP=%d body=%s, want 503",rec.Code,rec.Body)}
+	if len(rec.Result().Cookies())!=0{t.Fatal("failed JSON individual revoke emitted cookie invalidation")}
+	if s.Sessions[currentHash]!=current{t.Fatal("failed JSON individual revoke did not restore session record")}
+}
+
+func TestJSONHTTPMultiCookieLogoutSaveFailureIsAtomicAndKeepsCookies(t *testing.T) {
+	s:=newJSONSaveFailureStore(t)
+	auth:=newAuthService(OIDCConfig{},nil);auth.store=s
+	firstID,secondID:="json-http-logout-first","json-http-logout-second"
+	firstHash,secondHash:=sessionIDHash(firstID),sessionIDHash(secondID)
+	now:=time.Now()
+	first:=&StoredSession{Email:"json-http-logout@example.test",SessionID:"first",ExpiresAt:now.Add(time.Hour),CreatedAt:now,LastSeenAt:now}
+	second:=&StoredSession{Email:"json-http-logout@example.test",SessionID:"second",ExpiresAt:now.Add(time.Hour),CreatedAt:now,LastSeenAt:now}
+	s.Sessions[firstHash],s.Sessions[secondHash]=first,second
+	req:=httptest.NewRequest(http.MethodPost,"/api/v1/auth/logout",nil)
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:firstID})
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:secondID})
+	rec:=httptest.NewRecorder();auth.handleLogout(rec,req)
+	if rec.Code!=http.StatusServiceUnavailable{t.Fatalf("JSON multi-cookie logout HTTP=%d body=%s, want 503",rec.Code,rec.Body)}
+	if len(rec.Result().Cookies())!=0{t.Fatal("failed JSON multi-cookie logout emitted cookie invalidation")}
+	if s.Sessions[firstHash]!=first || s.Sessions[secondHash]!=second{t.Fatal("failed JSON multi-cookie logout did not restore both session records")}
+}
