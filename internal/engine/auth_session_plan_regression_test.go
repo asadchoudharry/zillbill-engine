@@ -2882,3 +2882,67 @@ func TestLogoutSessionLookupStoreOutageReturns503WithoutClearingCookies(t *testi
         t.Fatal("logout lookup outage mutated in-memory session cache")
     }
 }
+
+
+func TestJSONRevokedDurableSessionCannotAuthenticateFromStaleCache(t *testing.T) {
+    s, err := NewStore("")
+    if err != nil {
+        t.Fatal(err)
+    }
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    cookieID := "json-stale-revoked-" + newID()
+    sess := &session{Email:"stale-cache@example.test", SessionID:"stale-cache-session", ExpiresAt:time.Now().Add(time.Hour), Durable:true}
+    if err := auth.persistSession(cookieID, sess); err != nil {
+        t.Fatal(err)
+    }
+    auth.mu.Lock()
+    auth.sessions[cookieID] = sess
+    auth.mu.Unlock()
+    if err := s.deleteStoredSession(cookieID); err != nil {
+        t.Fatal(err)
+    }
+    req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    rec := httptest.NewRecorder()
+    auth.handleMe(rec, req)
+    if rec.Code != http.StatusUnauthorized {
+        t.Fatalf("revoked JSON cached session auth/me=%d body=%s, want 401", rec.Code, rec.Body.String())
+    }
+    auth.mu.Lock()
+    _, cached := auth.sessions[cookieID]
+    auth.mu.Unlock()
+    if cached {
+        t.Fatal("revoked JSON durable session remained in the in-memory authentication cache")
+    }
+}
+
+func TestPostgresRevokedDurableSessionCannotAuthenticateFromStaleCache(t *testing.T) {
+    s, _ := billingTestStores(t)
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    cookieID := "pg-stale-revoked-" + newID()
+    sess := &session{Email:"stale-cache-pg@example.test", SessionID:"stale-cache-session", ExpiresAt:time.Now().Add(time.Hour), Durable:true}
+    if err := auth.persistSession(cookieID, sess); err != nil {
+        t.Fatal(err)
+    }
+    auth.mu.Lock()
+    auth.sessions[cookieID] = sess
+    auth.mu.Unlock()
+    if err := s.deleteStoredSession(cookieID); err != nil {
+        t.Fatal(err)
+    }
+    req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    rec := httptest.NewRecorder()
+    auth.handleMe(rec, req)
+    if rec.Code != http.StatusUnauthorized {
+        t.Fatalf("revoked PostgreSQL cached session auth/me=%d body=%s, want 401", rec.Code, rec.Body.String())
+    }
+    auth.mu.Lock()
+    _, cached := auth.sessions[cookieID]
+    auth.mu.Unlock()
+    if cached {
+        t.Fatal("revoked PostgreSQL durable session remained in the in-memory authentication cache")
+    }
+}
