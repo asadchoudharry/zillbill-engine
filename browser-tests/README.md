@@ -14,13 +14,13 @@ Required value to enable application integration tests: `true`.
 - `ZILLBILL_E2E_EMAIL`
 - `ZILLBILL_E2E_PASSWORD`
 
-Use a dedicated disposable HTTPS Zill Bill environment and a dedicated test account. The workflow rejects non-HTTPS URLs and the production `zillbill.com` host family. Do not use production credentials or a live customer account.
+Use a dedicated disposable HTTPS Zill Bill tenant host in the form `e2e-<isolated-test-tenant>.zillbill.com` and a dedicated test account. The engine sets the session cookie on `.zillbill.com`; therefore an unrelated domain cannot validate the production cookie-domain behaviour. The workflow accepts only HTTPS hosts beginning `e2e-` under `.zillbill.com`, and rejects the apex and ordinary production hosts. Route that dedicated hostname to an isolated disposable backend/database; do not point it at production data. Do not use production credentials or a live customer account.
 
 ## Skip-to-run conditions
 
 - If `ZILLBILL_E2E_ENABLED` is not exactly `true`, app login/logout and current-session revocation tests are skipped intentionally. The credential-free Chromium cookie mechanics test still runs.
 - If the variable is `true`, all three secrets must be present or the workflow fails during preflight before launching Chromium against the app.
-- The base URL must be HTTPS and must not be `zillbill.com` or any subdomain of it.
+- The base URL must be HTTPS and its hostname must begin `e2e-` and end in `.zillbill.com` (for example, a dedicated `e2e-...` tenant). This is required because the engine's auth cookie is scoped to `.zillbill.com`; unrelated host domains cannot exercise the real cookie scope. The hostname must route to an isolated disposable backend, not production.
 - After configuration, push a change under `.github/workflows/zillbill-browser-auth.yml` or `browser-tests/**`, or manually dispatch the workflow. No secret values are required in chat.
 
 ## Application acceptance assertions

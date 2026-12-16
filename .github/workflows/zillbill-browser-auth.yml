@@ -34,7 +34,7 @@ jobs:
             test -n "$ZILLBILL_E2E_BASE_URL"
             test -n "$ZILLBILL_E2E_EMAIL"
             test -n "$ZILLBILL_E2E_PASSWORD"
-            node --input-type=module -e 'const u = new URL(process.env.ZILLBILL_E2E_BASE_URL); if (u.protocol !== "https:" || u.hostname === "zillbill.com" || u.hostname.endsWith(".zillbill.com")) process.exit(1);'
+            node --input-type=module -e 'const u = new URL(process.env.ZILLBILL_E2E_BASE_URL); const host = u.hostname.toLowerCase(); if (u.protocol !== "https:" || !host.startsWith("e2e-") || !host.endsWith(".zillbill.com") || host === "zillbill.com") process.exit(1);'
           else
             echo "Application integration disabled; credential-free Chromium mechanics test will run."
           fi

@@ -2177,3 +2177,43 @@ Once owner configuration is complete and the workflow is enabled:
 
 ### Next queue
 Push this readiness hardening, verify the resulting workflow runs. Confirm mechanics test PASS while app tests remain intentionally skipped when opt-in is false. When Muse/Assad independently configure the named variable and secrets, run the same workflow and require all three application integration tests to execute (not skip) with retained Playwright artifacts. Muse remains release gate owner.
+
+
+---
+
+## Owner integration readiness audit — cookie-domain alignment — 2026-12-16
+
+### Current delivery
+- Starting HEAD: `f46a448be80fd2c87cd5828f100fe94ea02d65ac`.
+- Owner-facing configuration names:
+  - Repository variable: `ZILLBILL_E2E_ENABLED` = `true`.
+  - Actions secrets: `ZILLBILL_E2E_BASE_URL`, `ZILLBILL_E2E_EMAIL`, `ZILLBILL_E2E_PASSWORD`.
+- No secret values were requested, retrieved, echoed or committed.
+
+### Important readiness finding and correction
+- Production auth code sets the owner session cookie with `Domain=.zillbill.com` (verified in `internal/engine/auth.go`).
+- Therefore, a disposable endpoint on an unrelated domain cannot test the actual cookie domain: browsers will reject a `.zillbill.com` cookie for that host.
+- The initial readiness preflight had an over-broad host rejection that disallowed every `.zillbill.com` subdomain. This made a faithful app-level test impossible even for an isolated test tenant.
+- Corrected readiness contract: `ZILLBILL_E2E_BASE_URL` must be HTTPS and use a dedicated hostname beginning `e2e-` under `.zillbill.com` (for example, a separately routed `e2e-<test-tenant>.zillbill.com`). Apex and ordinary production hostnames are rejected. The owner must route that host to a disposable isolated backend/database; do not use production data.
+- Updated `browser-tests/README.md` and workflow preflight accordingly.
+
+### Workflow run status at time of audit
+- On starting HEAD `d8c20a4b85e567c4e98bbb5db4c4a3e952a05d8f`, runs `49687276061` (browser) and `49687276046` (Go) were IN PROGRESS. Browser npm install and preflight completed; Playwright install was still running. Go workflow had initialized PostgreSQL and was checking out source.
+- Their final status must be polled separately; no PASS is claimed while in progress.
+- After this readiness correction is pushed, new exact-HEAD browser and Go workflows should validate the final source.
+
+### Skip-to-run behaviour
+- Variable not exactly `true`: credential-free mechanics test executes; application login/logout/current-session revocation tests are skipped.
+- Variable exactly `true`: preflight requires all three secrets and validates HTTPS plus the dedicated `e2e-*.zillbill.com` hostname before browser install/test.
+- Enabled app tests exercise login 200, valid parent-domain cookie plus stale host-only duplicate, both Cookie header values, /auth/me 200, logout 200, both cookie scopes removed, then /auth/me 401; the individual current-session revoke flow asserts the same postconditions.
+- All tests run with Playwright tracing `on`; HTML report and test-results are uploaded via `if: always()` with 14-day retention.
+
+### Verification
+- Owner configuration checklist source: prepared; push/CI pending.
+- Correct cookie-domain host allowlist: source prepared; workflow execution pending.
+- Actual app integration: NOT RUN pending owner configuration and a dedicated isolated `e2e-*.zillbill.com` tenant.
+- Chromium mechanics baseline: PASS on run `49680818184` exact HEAD `21073c9928ede5fb8321a13c5d82312fb032b7b7`.
+- No production endpoint or account contacted.
+
+### Next queue
+Push and verify the corrected preflight/docs. Poll runs `49687276061` and `49687276046`; require the credential-free mechanics test PASS while app tests skip when opt-in is false. After Muse/Assad configure the dedicated e2e tenant and secrets, require the two app-level browser tests to execute (not skip) and retain their artifacts.
