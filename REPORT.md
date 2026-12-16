@@ -2498,3 +2498,16 @@ Verify new exact-HEAD browser and Go workflows. In disabled mode, require mechan
 
 ### Next queue
 Poll browser run `49699356602` and Go run `49699356546` to final conclusions. Confirm disabled-mode expected 1 PASS / 2 SKIPS and zero-skip checker PASS. When owner enablement is supplied, require 3 PASS / 0 SKIP plus retained trace artifacts.
+
+
+### Exact-HEAD zero-skip guard verification — 2026-12-16
+
+- Implementation HEAD tested: `24194ee1dd1da970f8a193dbbf08c185ae4bba01`.
+- Browser workflow run `49699356602`, job `153092572068`: SUCCESS.
+- Playwright Chromium installation: PASS.
+- `npm run test:ci`: PASS.
+- Result summary: 1 PASS (credential-free cookie mechanics), 2 SKIPPED (owner-gated real application logout and current-session revocation). The zero-skip guard correctly accepted disabled mode's exact expected result. This is not real-app acceptance.
+- Browser artifact uploaded: `zillbill-browser-results-49699356602`; artifact listing fetched successfully. Trace/HTML evidence retained by the workflow.
+- Owner integration variable was not enabled in this run; real app login/logout/current-session revocation and both app cookie scopes disappearing remain NOT RUN.
+- Go workflow run `49699356546`, job `153092571615`, exact HEAD `24194ee1dd1da970f8a193dbbf08c185ae4bba01`: IN PROGRESS at Race/PostgreSQL integration. PostgreSQL initialization, checkout, Go 1.24, formatting, vet and unit/PostgreSQL integration have PASS; race step and cleanup not yet complete. Overall NOT COMPLETE.
+- No secrets requested, read, printed or committed.
