@@ -1707,3 +1707,37 @@ func TestJSONConcurrentPasswordChangeAndCreateSerializePerAccount(t *testing.T) 
 		delete(s.AuthUsers, user.ID)
 	}
 }
+
+
+func TestSessionCookieSetAndClearAttributesMatchBothScopes(t *testing.T) {
+	expires := time.Now().Add(time.Hour).UTC()
+	setRecorder := httptest.NewRecorder()
+	setSessionCookie(setRecorder, "synthetic-cookie-value", expires, time.Hour)
+	setCookies := setRecorder.Result().Cookies()
+	if len(setCookies) != 2 { t.Fatalf("set session emitted %d cookies, want host-only expiry plus domain session", len(setCookies)) }
+	hostClear, domainSession := setCookies[0], setCookies[1]
+	if hostClear.Name != sessionCookieName || hostClear.Domain != "" || hostClear.Path != "/" || hostClear.MaxAge >= 0 {
+		t.Fatalf("legacy host-only expiry attributes invalid: %+v", hostClear)
+	}
+	if domainSession.Name != sessionCookieName || domainSession.Domain != "."+TenantDomain || domainSession.Path != "/" || domainSession.Value != "synthetic-cookie-value" {
+		t.Fatalf("domain session attributes invalid: %+v", domainSession)
+	}
+	for _, cookie := range setCookies {
+		if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+			t.Fatalf("session cookie security attributes missing: %+v", cookie)
+		}
+	}
+
+	clearRecorder := httptest.NewRecorder()
+	clearSessionCookies(clearRecorder)
+	clearCookies := clearRecorder.Result().Cookies()
+	if len(clearCookies) != 2 { t.Fatalf("clear session emitted %d cookies, want both scopes", len(clearCookies)) }
+	if clearCookies[0].Domain != "" || clearCookies[1].Domain != "."+TenantDomain {
+		t.Fatalf("clear scopes order/domains invalid: host=%q domain=%q", clearCookies[0].Domain, clearCookies[1].Domain)
+	}
+	for _, cookie := range clearCookies {
+		if cookie.Name != sessionCookieName || cookie.Path != "/" || cookie.MaxAge >= 0 || !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+			t.Fatalf("clear cookie attributes invalid: %+v", cookie)
+		}
+	}
+}
