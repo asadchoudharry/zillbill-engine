@@ -1508,3 +1508,24 @@ func TestPostgresConcurrentSessionCreateAndBulkRevokeSerializePerAccount(t *test
 		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_sessions WHERE email=$1", email); err != nil { t.Fatal(err) }
 	}
 }
+
+
+func TestPostgresSessionTouchesNeverMoveLastSeenBackward(t *testing.T) {
+	s, _ := billingTestStores(t)
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	cookieID := "postgres-monotonic-touch-" + newID()
+	initial := time.Now().UTC().Add(-time.Hour)
+	if err := a.persistSession(cookieID, &session{
+		Email:"touch-order@example.test", SessionID:"touch-order-public",
+		ExpiresAt:time.Now().Add(time.Hour), LastSeenAt:initial,
+	}); err != nil { t.Fatal(err) }
+	defer func(){ _,_ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID)) }()
+	newer := initial.Add(10 * time.Minute)
+	older := initial.Add(2 * time.Minute)
+	if err := a.touchStoredSession(cookieID, newer); err != nil { t.Fatal(err) }
+	if err := a.touchStoredSession(cookieID, older); err != nil { t.Fatal(err) }
+	var got time.Time
+	if err := s.pg.QueryRow(context.Background(), "SELECT last_seen_at FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID)).Scan(&got); err != nil { t.Fatal(err) }
+	if !got.Equal(newer) { t.Fatalf("PostgreSQL last_seen_at=%s after older touch, want %s", got, newer) }
+}
