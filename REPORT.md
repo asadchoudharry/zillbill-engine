@@ -2311,3 +2311,24 @@ Poll Go run `49688087397` until race/PostgreSQL and cleanup finish. Keep applica
 - Real application individual current-session revocation: NOT RUN.
 - Both application cookie scopes disappearing: NOT RUN.
 - These remain pending the owner-configured isolated disposable HTTPS tenant. No secrets requested, read, printed or committed.
+
+
+---
+
+## Browser artifact verification and report-commit CI follow-up — 2026-12-16
+
+### Browser artifact evidence
+- Browser workflow `49688087345`, exact tested HEAD `81c47c17658336b9561c3a5143b00ad237898c2d`: overall SUCCESS.
+- Artifact upload step: PASS.
+- Artifact exists: `zillbill-browser-results-49688087345`, artifact ID `16949196588`, size 628,443 bytes, SHA-256 `ad53e5170e9878ac6fc51cf4041ca7f1d72a9fb620663d267744a3de80760fbc`, expires 2026-12-30T00:57:27Z.
+- The artifact confirms report/trace files were uploaded; app integration tests within the run were still intentionally skipped (2 skipped, 1 mechanics test passed). Artifact existence does not change app integration status.
+
+### New Go workflow after final-result report commit
+- The append-only report commit `37fac090c9aae483d9ae50681bb11d23d38153d4` triggered Go workflow run `49691226702` against exact HEAD `37fac090c9aae483d9ae50681bb11d23d38153d4`.
+- Latest poll: IN PROGRESS at PostgreSQL container initialization; Go setup, formatting, vet, unit/PostgreSQL and race stages have not yet run. No result claimed.
+- This is a documentation-only descendant; the completed run `49688087397` remains PASS for exact implementation HEAD `81c47c17658336b9561c3a5143b00ad237898c2d`.
+
+### Remaining application acceptance
+- Real application login/logout/current-session revocation: NOT RUN.
+- Both application cookie scopes disappearing: NOT RUN.
+- Owner-configured isolated disposable HTTPS environment remains prerequisite. No secrets requested, read, printed or committed.
