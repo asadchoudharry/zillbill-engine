@@ -2541,3 +2541,46 @@ Starting branch HEAD: `1f9358f6df452ec7921d5870fc01d36899cf0de4`. Full REPORT.md
 
 ### Next queue
 Commit and run exact-HEAD browser/Go workflows. Verify focused guard tests execute and pass; add a synthetic intentional-failure mode to demonstrate trace/HTML/JSON artifact upload on test failure without accessing the app. Actual app acceptance remains NOT RUN until owner enablement.
+
+
+---
+
+## Exact-HEAD verification and synthetic artifact failure probe — 2026-12-16
+
+Repository: `asadchoudharry/zillbill-engine`.
+Branch: `chatgpt/auth-session-durability-20261215`.
+Verified implementation HEAD before this report-only commit: `db66f05d387501aaa63eae24483ab58b963bfd8e`.
+
+### Workflow verification on exact HEAD db66f05d
+
+- Go workflow run `49703093147`, job `153104968853`: COMPLETED / SUCCESS.
+  - PostgreSQL container initialization, checkout, Go 1.24 setup, changed-file formatting, `go vet ./...`, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup: all steps completed successfully.
+  - The job log includes intentional database fault-injection messages from regression tests; they are expected fixtures, not workflow failures.
+- Browser workflow run `49703093189`, job `153104968927`: COMPLETED / SUCCESS.
+  - npm install, fail-closed environment preflight, Chromium installation, `npm run test:ci`, artifact upload: PASS.
+  - Focused Node guard tests: 8 PASS, 0 FAIL, 0 SKIP.
+  - Playwright: 1 PASS (credential-free cookie mechanics), 2 SKIPPED (owner-gated real-app login/logout and current-session revocation).
+  - Disabled-mode zero-skip assertion accepted exactly 1 PASS / 2 intentional SKIPS.
+  - Artifact `zillbill-browser-results-49703093189`, ID `16956307149`, 630450 bytes, SHA-256 `02a8bd69bcf2b142d68e31251ac629e1bfb3a3ff86d95f61d2f15869ac1b51b3`.
+- Both runs were triggered by push and their workflow_run head_sha matched `db66f05d387501aaa63eae24483ab58b963bfd8e`.
+- Browser artifact is normal success-path evidence only; it does not prove upload after a failing job.
+- Real-app acceptance remains NOT RUN. The repository owner has not enabled/provisioned the isolated disposable HTTPS E2E environment. No secrets were requested, read, printed, or committed.
+
+### Synthetic failure-path probe added after exact-HEAD verification
+
+- `browser-tests/synthetic-failure-probe.mjs`: writes two non-sensitive synthetic evidence files under the exact upload directories, then deliberately exits non-zero. It makes no network request and does not read environment secrets.
+- `.github/workflows/zillbill-browser-auth.yml`: adds a conditional step after Playwright, activated only when the pushed commit message contains `[synthetic-failure-probe]`. The following artifact step retains `if: always()`, so it should execute after the intentional non-zero exit.
+- Commits:
+  - Probe source: `7e260538b48a90be53ddc857f9a91ff7bff4bef0`.
+  - Workflow trigger: `a7cb2ee674d65aa384c919bd356abe444b27669d`.
+- Runtime proof of intentional failure and subsequent artifact upload: NOT RUN at this report update; the workflow commit is expected to trigger the browser workflow. Inspect its exact HEAD, expected job conclusion (failure at probe), upload step completion and artifact contents before calling this proof PASS.
+- No production endpoint or customer data is involved.
+
+### Status and next queue
+
+- Exact HEAD Go workflow: PASS.
+- Exact HEAD browser workflow: PASS as a workflow; actual app acceptance remains NOT RUN (2 app tests skipped by owner opt-out).
+- Focused guard runtime: PASS (8/8).
+- Normal artifact upload: PASS.
+- Synthetic failure artifact-retention proof: NOT RUN pending the newly triggered workflow.
+- Next: inspect the browser workflow triggered by `[synthetic-failure-probe]`; require job failure specifically at the synthetic probe, upload step SUCCESS, and artifact containing both synthetic probe files. Then continue the next uncompleted source-level reliability queue item in this report without repeating completed hardening. Muse retains merge/deploy authority.
