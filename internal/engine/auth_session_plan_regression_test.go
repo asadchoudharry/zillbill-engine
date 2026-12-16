@@ -3537,3 +3537,25 @@ func TestJSONHTTPAuthMeLastSeenPersistenceFailureReturns503WithoutCookieClear(t 
         t.Fatal("failed JSON last-seen persistence changed the durable session snapshot")
     }
 }
+
+
+func TestSetPasswordSessionLookupOutageReturns503WithoutCookieInvalidation(t *testing.T) {
+    pool, err := pgxpool.New(context.Background(), "postgres://test:test@127.0.0.1:1/zillbill?sslmode=disable&connect_timeout=1")
+    if err != nil { t.Fatal(err) }
+    pool.Close()
+    s, err := NewStore("")
+    if err != nil { t.Fatal(err) }
+    auth := newAuthService(OIDCConfig{AuthMode:"own"}, nil)
+    h := handlerWithAuth(s, OIDCConfig{AuthMode:"own"}, auth)
+    auth.store = &Store{pg:pool}
+    req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/set-password", strings.NewReader("{\"password\":\"NewStrongPass123\"}"))
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:"set-password-storage-outage"})
+    rec := httptest.NewRecorder()
+    h.ServeHTTP(rec, req)
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("set-password session lookup outage HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("set-password session lookup outage emitted cookie invalidation")
+    }
+}
