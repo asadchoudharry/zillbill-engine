@@ -3120,3 +3120,35 @@ func TestJSONConcurrentMultiAccountLogoutUsesStableSerialization(t *testing.T) {
         t.Fatalf("concurrent JSON multi-account logout left %d durable sessions, want 0", len(s.Sessions))
     }
 }
+
+
+func TestLogoutSuccessEvictsAllDuplicateCookieCacheEntries(t *testing.T) {
+    s, err := NewStore("")
+    if err != nil { t.Fatal(err) }
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    ids := []string{"logout-cache-host-" + newID(), "logout-cache-domain-" + newID()}
+    for _, id := range ids {
+        sess := &session{Email:"logout-cache@example.test", SessionID:newID(), ExpiresAt:time.Now().Add(time.Hour), Durable:true}
+        if err := auth.persistSession(id, sess); err != nil { t.Fatal(err) }
+        auth.mu.Lock()
+        auth.sessions[id] = sess
+        auth.mu.Unlock()
+    }
+    req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+    for _, id := range ids { req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:id}) }
+    rec := httptest.NewRecorder()
+    auth.handleLogout(rec, req)
+    if rec.Code != http.StatusOK { t.Fatalf("logout HTTP=%d body=%s, want 200", rec.Code, rec.Body.String()) }
+    if len(s.Sessions) != 0 { t.Fatalf("successful logout left %d durable sessions", len(s.Sessions)) }
+    auth.mu.Lock()
+    defer auth.mu.Unlock()
+    for _, id := range ids {
+        if _, exists := auth.sessions[id]; exists { t.Fatalf("successful logout retained cache entry for cookie %q", id) }
+    }
+    cleared := 0
+    for _, cookie := range rec.Result().Cookies() {
+        if cookie.Name == sessionCookieName && cookie.MaxAge < 0 { cleared++ }
+    }
+    if cleared != 2 { t.Fatalf("successful logout cleared %d cookies, want 2", cleared) }
+}
