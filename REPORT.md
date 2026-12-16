@@ -2469,3 +2469,32 @@ After this commit triggers CI, verify the mechanics test still passes and Go wor
 
 ### Next queue
 Verify new exact-HEAD browser and Go workflows. In disabled mode, require mechanics PASS + two intentional skips. When owner opt-in is true, require all three tests PASS and zero skips; retain JSON, HTML and trace artifacts even on failure.
+
+
+---
+
+## Zero-skip browser acceptance hardening delivery — 2026-12-16
+
+### New enforcement
+- Enabled mode now skips application tests only when `ZILLBILL_E2E_ENABLED` is not exactly `true`. If enabled, missing required URL/email/password or an invalid HTTPS `e2e-*.zillbill.com` host fails in `beforeAll` rather than silently skipping.
+- Added `browser-tests/assert-results.mjs`; it reads the Playwright JSON report and enforces exactly three tests discovered. Enabled mode requires 3 PASS / 0 SKIP; disabled mode requires 1 mechanics PASS / 2 intentional app SKIPs. Any other count/status fails CI.
+- Workflow now runs `npm run test:ci`; JSON reporter configured; artifacts still upload with `if: always()`.
+- This hardening ensures a future owner-enabled run cannot appear green while either application acceptance test is skipped.
+
+### Owner enablement (names only)
+- Repository variable: `ZILLBILL_E2E_ENABLED` = `true`.
+- Required Actions secrets: `ZILLBILL_E2E_BASE_URL`, `ZILLBILL_E2E_EMAIL`, `ZILLBILL_E2E_PASSWORD`.
+- Optional Actions secret if the disposable tenant requires Turnstile: `ZILLBILL_E2E_TURNSTILE_TOKEN`.
+- Dedicated isolated HTTPS hostname under `e2e-*.zillbill.com`, routed to disposable backend/database; seed a dedicated password-enabled account and satisfy the tenant's verification/login policy.
+- Owner must configure these in GitHub repository settings and manually dispatch the browser workflow or trigger it with a change in the watched paths. No secret values should be shared in chat.
+
+### Exact-head workflow status
+- Current implementation HEAD: `24194ee1dd1da970f8a193dbbf08c185ae4bba01`.
+- Browser workflow run `49699356602`, job `153092572068`, exact HEAD `24194ee1dd1da970f8a193dbbf08c185ae4bba01`: IN PROGRESS at Playwright Chromium installation; npm install and disabled-mode preflight PASS; npm test and artifact upload pending.
+- Go workflow run `49699356546`, job `153092571615`, exact HEAD `24194ee1dd1da970f8a193dbbf08c185ae4bba01`: IN PROGRESS at PostgreSQL container initialization; Go setup, format, vet, unit/PostgreSQL and race stages pending.
+- New zero-skip assertion runtime: NOT RUN until browser workflow reaches npm test.
+- Real app login/logout/current-session revocation and both cookie scopes disappearing: NOT RUN; owner opt-in is not enabled.
+- No secrets requested, read, printed or committed.
+
+### Next queue
+Poll browser run `49699356602` and Go run `49699356546` to final conclusions. Confirm disabled-mode expected 1 PASS / 2 SKIPS and zero-skip checker PASS. When owner enablement is supplied, require 3 PASS / 0 SKIP plus retained trace artifacts.
