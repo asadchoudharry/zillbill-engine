@@ -360,7 +360,7 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 func (s *Store) listManagedSessions(ctx context.Context, email, currentHash string, now time.Time) ([]ManagedCustomerSession, error) {
 	email = normalizeEmail(email)
 	out := []ManagedCustomerSession{}
-	if s == nil || (ctx != nil && ctx.Err() != nil) {
+	if s == nil || ctx == nil || ctx.Err() != nil {
 		return nil, errAuthStoreUnavailable
 	}
 	if s.pg != nil {
@@ -473,7 +473,7 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 	if currentHash == "" {
 		return 0, errCurrentSessionUnavailable
 	}
-	if s == nil || (ctx != nil && ctx.Err() != nil) {
+	if s == nil || ctx == nil || ctx.Err() != nil {
 		return 0, errAuthStoreUnavailable
 	}
 	if s.pg != nil {
