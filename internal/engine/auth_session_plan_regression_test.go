@@ -3652,3 +3652,40 @@ func TestJSONEmailVerificationConsumeFailureRestoresTokenAndIdentity(t *testing.
         t.Fatal("failed verification consume removed the retryable verification token")
     }
 }
+
+
+func TestPostgresEmailVerificationConsumeFailureRollsBackTokenAndIdentity(t *testing.T) {
+    s, _ := billingTestStores(t)
+    ctx := context.Background()
+    fixture := seedBillingFixture(t, s, "verify-consume-rollback", time.Now().UTC())
+    email := fixture.slug + "@example.test"
+    if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at,email_verified) VALUES($1,$2,'Owner','111',$3,now(),FALSE)", newID(), email, regressionLegacyPasswordHash("OldStrongPass123")); err != nil {
+        t.Fatal(err)
+    }
+    token, err := s.issueAuthToken(email, "verify", time.Now().UTC())
+    if err != nil { t.Fatal(err) }
+    triggerName := "zillbill_verify_consume_fail_" + newID()
+    functionName := triggerName + "_fn"
+    if _, err := s.pg.Exec(ctx, "CREATE FUNCTION " + functionName + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic verification consume failure'; END $$"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.pg.Exec(ctx, "CREATE TRIGGER " + triggerName + " BEFORE UPDATE OF email_verified ON auth_users FOR EACH ROW EXECUTE FUNCTION " + functionName + "()"); err != nil {
+        t.Fatal(err)
+    }
+    t.Cleanup(func() {
+        _, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS " + triggerName + " ON auth_users")
+        _, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS " + functionName + "()")
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_tokens WHERE email=$1", email)
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE email=$1", email)
+    })
+    if _, err := s.consumeAuthToken(ctx, token, "verify", "", time.Now().UTC()); !errors.Is(err, errAuthStoreUnavailable) {
+        t.Fatalf("PostgreSQL verification consume failure=%v, want storage unavailable", err)
+    }
+    var verified bool
+    var tokens int
+    if err := s.pg.QueryRow(ctx, "SELECT email_verified FROM auth_users WHERE email=$1", email).Scan(&verified); err != nil { t.Fatal(err) }
+    if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_tokens WHERE email=$1 AND purpose='verify'", email).Scan(&tokens); err != nil { t.Fatal(err) }
+    if verified || tokens != 1 {
+        t.Fatalf("verification consume partially committed: verified=%v tokens=%d, want false/1", verified, tokens)
+    }
+}
