@@ -3301,3 +3301,13 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - New HTTP failure-injection source at `8f66a170f7b377f2bce9d178b408e8b153250179`: CI NOT RUN pending workflow trigger/completion.
 - Browser B01–B12, including real login/logout, cookie-scope and current-session revocation: NOT RUN; no owner disposable HTTPS environment supplied.
 - Production remains NOT READY. Muse retains merge/deploy authority; no merge or deployment performed. Zill Bill only; no Restaurant/POS changes.
+
+
+## Logout lookup/storage outage regression — 2026-12-16
+
+- Added `TestLogoutSessionLookupStoreOutageReturns503WithoutClearingCookies` to `internal/engine/auth_session_plan_regression_test.go` in source commit `c640e6e2b0c8967a125eb7f28fd9a40b3d1d0ada`.
+- The regression uses a closed PostgreSQL pool to deterministically inject durable-session lookup unavailability. It asserts logout returns HTTP 503, emits no cookie invalidation headers, and does not mutate the in-memory session cache.
+- Existing storage-delete failure coverage remains in `TestLogoutMultiCookieRevocationRollsBackAsOneOperation`, `TestJSONHTTPMultiCookieLogoutSaveFailureIsAtomicAndKeepsCookies`, `TestPostgresHTTPMultiAccountLogoutFailureRollsBackAllAccounts`, and `TestJSONHTTPMultiAccountLogoutSaveFailureRollsBackAllAccounts`. These assert rollback/no premature cookie clearing at persistence failure boundaries.
+- Run `49852372803`, exact source/workflow commit `8f66a170f7b377f2bce9d178b408e8b153250179`: COMPLETED / SUCCESS. Go 1.24, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup PASS. This closes the previously reported IN PROGRESS status for the durable-login HTTP failure fix. It does not include this new logout regression.
+- Exact-HEAD Go CI for `c640e6e2b0c8967a125eb7f28fd9a40b3d1d0ada`: NOT RUN at report append; awaiting push workflow.
+- Browser B01–B12, including real login/logout, cookie-scope and current-session revocation: NOT RUN; owner disposable HTTPS environment remains unavailable. Production remains NOT READY. Muse retains merge/deploy authority; no merge/deployment performed. Zill Bill only; no Restaurant/POS work.
