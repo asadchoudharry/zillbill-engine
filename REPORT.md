@@ -2067,3 +2067,38 @@ Run the browser workflow on the updated branch and confirm the offline Chromium 
 - Corrected `browser-tests/cookie-jar-mechanics.spec.mjs` to use `url` alone for the host-only cookie; the parent-domain cookie continues to use `domain` + `path`.
 - Go workflow run `49679186443` on exact HEAD `f3e21b16e80d552b9d3ff7cc5561c3796e40e7a0`: SUCCESS (Go 1.24 format, vet, unit/PostgreSQL and race/PostgreSQL all PASS).
 - Browser suite after correction: NOT RUN pending new push-triggered run.
+
+
+### Latest exact-head CI results and mechanics test correction — 2026-12-16
+
+#### Requested Go workflow 49668843909
+- Exact tested HEAD: `9b44553a68ebb0d0a65fcfa899f0e5edbbfc6ba1`.
+- Final conclusion: SUCCESS.
+- Go 1.24 setup, formatting/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup: PASS.
+
+#### Additional Go verification
+- Run `49669116531`, exact HEAD `6af0f614d2d074293f2e27cede26aa0f3728a05c`: SUCCESS, all Go 1.24/PostgreSQL/race stages PASS.
+- Run `49677560633`, exact HEAD `12f44baf94f3744ddf4b0fd673185cf34e24475a`: SUCCESS, all Go 1.24/PostgreSQL/race stages PASS.
+- Run `49679186443`, exact HEAD `f3e21b16e80d552b9d3ff7cc5561c3796e40e7a0`: SUCCESS, all Go 1.24/PostgreSQL/race stages PASS.
+
+#### Chromium run diagnosis
+- Run `49677560619`, exact HEAD `12f44baf94f3744ddf4b0fd673185cf34e24475a`: FAIL before tests because Ubuntu 26.04 was unsupported by Playwright 1.57.0. Corrected by pinning `ubuntu-24.04`.
+- Run `49679186469`, exact HEAD `f3e21b16e80d552b9d3ff7cc5561c3796e40e7a0`: Playwright installation PASS; npm test FAIL because Chromium `addCookies` rejected host-only cookie options containing both `url` and `path`. App integration tests were skipped because no disposable app credentials were provided. Corrected mechanics fixture to use `url` only for host-only cookie and `domain` + `path` for parent-domain cookie.
+- Current browser run `49680818184`, exact HEAD `21073c9928ede5fb8321a13c5d82312fb032b7b7`: IN PROGRESS at last poll; checkout, Node setup and npm install PASS; Playwright install IN PROGRESS; npm test NOT RUN yet.
+- Current Go run `49680818233`, exact HEAD `21073c9928ede5fb8321a13c5d82312fb032b7b7`: IN PROGRESS at last poll; PostgreSQL container initialization underway; Go formatting/vet/unit/race NOT RUN yet.
+
+#### Latest source correction
+- `browser-tests/cookie-jar-mechanics.spec.mjs`: host-only cookie now uses `url` without an additional `path`; parent-domain cookie keeps `domain` and `path`.
+- `REPORT.md`: this append records exact run IDs/SHAs and failure diagnosis; full prior report retained.
+- Current branch HEAD when this append was prepared: `21073c9928ede5fb8321a13c5d82312fb032b7b7`; new report-only commit is a descendant.
+
+#### Acceptance status
+- Go run 49668843909: PASS.
+- Go runs 49669116531, 49677560633, 49679186443: PASS.
+- Browser install on pinned ubuntu-24.04: PASS on run 49679186469; test then failed on fixture options, now corrected.
+- Corrected Chromium mechanics test: NOT RUN pending run 49680818184 completion.
+- Real app duplicate-cookie logout/current-session revocation browser tests: NOT RUN; disposable app environment not configured. No secrets requested, displayed or used.
+- Current exact HEAD 21073c9 Go full workflow: IN PROGRESS; not yet PASS/FAIL.
+
+### Next queue
+Poll browser run 49680818184 and Go run 49680818233. If the mechanics test passes, retain its trace/artifact and report PASS. If it fails, fix the exact assertion/fixture and rerun. Keep the app integration tests explicitly NOT RUN until Muse/Assad configure the disposable environment separately.
