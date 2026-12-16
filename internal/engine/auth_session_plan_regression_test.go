@@ -1850,3 +1850,40 @@ func TestPostgresExpiredSessionCleanupFailureReturns503AndRetainsRow(t *testing.
 	if err := s.pg.QueryRow(context.Background(), "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", targetHash).Scan(&count); err != nil { t.Fatal(err) }
 	if count != 1 { t.Fatalf("failed expiry cleanup left %d rows, want expired session retained", count) }
 }
+
+
+func TestPostgresHTTMultiCookieLogoutFailureIsAtomicAndKeepsCookies(t *testing.T) {
+	s, _ := billingTestStores(t)
+	auth := newAuthService(OIDCConfig{}, nil)
+	auth.store = s
+	firstID := "pg-http-logout-first-" + newID()
+	secondID := "pg-http-logout-second-" + newID()
+	expires := time.Now().Add(time.Hour)
+	for _, id := range []string{firstID, secondID} {
+		if err := auth.persistSession(id, &session{Email:"pg-http-logout@example.test", ExpiresAt:expires}); err != nil { t.Fatal(err) }
+	}
+	firstHash, secondHash := sessionIDHash(firstID), sessionIDHash(secondID)
+	triggerName := "zillbill_http_logout_fail_" + newID()
+	functionName := triggerName + "_fn"
+	if _, err := s.pg.Exec(context.Background(), "CREATE FUNCTION "+functionName+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '"+secondHash+"' THEN RAISE EXCEPTION 'synthetic multi-cookie logout failure'; END IF; RETURN OLD; END $$"); err != nil { t.Fatal(err) }
+	if _, err := s.pg.Exec(context.Background(), "CREATE TRIGGER "+triggerName+" BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION "+functionName+"()"); err != nil { t.Fatal(err) }
+	t.Cleanup(func() {
+		_, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS "+triggerName+" ON auth_sessions")
+		_, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS "+functionName+"()")
+		_, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)", firstHash, secondHash)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:firstID})
+	req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:secondID})
+	rec := httptest.NewRecorder()
+	auth.handleLogout(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("multi-cookie PostgreSQL logout HTTP=%d body=%s, want 503", rec.Code, rec.Body)
+	}
+	if len(rec.Result().Cookies()) != 0 { t.Fatal("failed multi-cookie PostgreSQL logout emitted cookie invalidation headers") }
+	for _, hash := range []string{firstHash, secondHash} {
+		var count int
+		if err := s.pg.QueryRow(context.Background(), "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", hash).Scan(&count); err != nil { t.Fatal(err) }
+		if count != 1 { t.Fatalf("failed multi-cookie logout left hash %q with %d rows, want 1", hash, count) }
+	}
+}
