@@ -1548,3 +1548,86 @@ func TestJSONTouchRejectsCorruptRecordButKeepsMissingDistinct(t *testing.T) {
 		t.Fatalf("touch missing JSON record=%v, want session not found", err)
 	}
 }
+
+
+func TestPostgresConcurrentIndividualRevokeAndCreateSerializePerAccount(t *testing.T) {
+	s, _ := billingTestStores(t)
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	ctx := context.Background()
+	const email = "session-individual-revoke-race@example.test"
+	for i := 0; i < 12; i++ {
+		targetCookie := "target-" + strconv.Itoa(i) + "-" + newID()
+		newCookie := "concurrent-new-" + strconv.Itoa(i) + "-" + newID()
+		targetPublic := "target-public-" + strconv.Itoa(i)
+		if err := a.persistSession(targetCookie, &session{Email:email, SessionID:targetPublic, ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var createErr error
+		var revokeErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			createErr = a.persistSession(newCookie, &session{Email:email, SessionID:"new-public-" + strconv.Itoa(i), ExpiresAt:time.Now().Add(time.Hour)})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, revokeErr = s.revokeManagedSession(ctx, email, targetPublic)
+		}()
+		close(start)
+		wg.Wait()
+		if createErr != nil { t.Fatalf("iteration %d concurrent create: %v", i, createErr) }
+		if revokeErr != nil { t.Fatalf("iteration %d concurrent individual revoke: %v", i, revokeErr) }
+		var targetCount, newCount int
+		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(targetCookie)).Scan(&targetCount); err != nil { t.Fatal(err) }
+		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(newCookie)).Scan(&newCount); err != nil { t.Fatal(err) }
+		if targetCount != 0 || newCount != 1 { t.Fatalf("iteration %d target/new remaining=%d/%d, want 0/1", i, targetCount, newCount) }
+		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_sessions WHERE email=$1", email); err != nil { t.Fatal(err) }
+	}
+}
+
+func TestPostgresConcurrentPasswordChangeAndCreateSerializePerAccount(t *testing.T) {
+	s, _ := billingTestStores(t)
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	ctx := context.Background()
+	const email = "session-password-change-race@example.test"
+	oldPassword := "OldPass123"
+	newPassword := "NewStrongPass123"
+	if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())", newID(), email, regressionLegacyPasswordHash(oldPassword)); err != nil { t.Fatal(err) }
+	for i := 0; i < 12; i++ {
+		currentCookie := "password-current-" + strconv.Itoa(i) + "-" + newID()
+		newCookie := "password-concurrent-new-" + strconv.Itoa(i) + "-" + newID()
+		if err := a.persistSession(currentCookie, &session{Email:email, SessionID:"current-public-" + strconv.Itoa(i), ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var createErr error
+		var changeErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			createErr = a.persistSession(newCookie, &session{Email:email, SessionID:"new-public-" + strconv.Itoa(i), ExpiresAt:time.Now().Add(time.Hour)})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, changeErr = s.changeCustomerPassword(ctx, email, oldPassword, newPassword, sessionIDHash(currentCookie), time.Now())
+		}()
+		close(start)
+		wg.Wait()
+		if createErr != nil { t.Fatalf("iteration %d concurrent create: %v", i, createErr) }
+		if changeErr != nil { t.Fatalf("iteration %d concurrent password change: %v", i, changeErr) }
+		var currentCount, newCount int
+		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(currentCookie)).Scan(&currentCount); err != nil { t.Fatal(err) }
+		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(newCookie)).Scan(&newCount); err != nil { t.Fatal(err) }
+		if currentCount != 1 || newCount < 0 || newCount > 1 { t.Fatalf("iteration %d current/new remaining=%d/%d, want current=1 and new=0-or-1", i, currentCount, newCount) }
+		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_sessions WHERE email=$1", email); err != nil { t.Fatal(err) }
+	}
+	var storedHash string
+	if err := s.pg.QueryRow(ctx, "SELECT password_hash FROM auth_users WHERE email=$1", email).Scan(&storedHash); err != nil { t.Fatal(err) }
+	if ok, _ := verifyPassword(storedHash, newPassword); !ok { t.Fatal("concurrent password change did not persist new password") }
+	if _, err := s.pg.Exec(ctx, "DELETE FROM auth_users WHERE email=$1", email); err != nil { t.Fatal(err) }
+}
