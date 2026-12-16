@@ -1989,3 +1989,39 @@ func TestJSONPasswordChangeDistinguishesCorruptCurrentSessionFromMissing(t *test
 		t.Fatalf("missing current password session=(%d,%v), want current-session-unavailable", count, err)
 	}
 }
+
+
+func TestJSONSessionAccountIdentityNormalizationMatchesPostgres(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	cookieID := "json-normalized-account-session"
+	if err := a.persistSession(cookieID, &session{Email:"  Owner@Example.Test  ", SessionID:"normalized-public", ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+	stored := s.Sessions[sessionIDHash(cookieID)]
+	if stored == nil || stored.Email != "owner@example.test" { t.Fatalf("persisted JSON email=%v, want normalized identity", stored) }
+	listed, err := s.listManagedSessions(context.Background(), " OWNER@example.test ", sessionIDHash(cookieID), time.Now())
+	if err != nil || len(listed) != 1 || !listed[0].Current {
+		t.Fatalf("JSON normalized list=(%+v,%v), want one current session", listed, err)
+	}
+	if revoked, err := s.revokeManagedSession(context.Background(), " OWNER@example.test ", "normalized-public"); err != nil || !revoked {
+		t.Fatalf("JSON normalized individual revoke=(%v,%v), want true,nil", revoked, err)
+	}
+}
+
+func TestPostgresSessionAccountIdentityNormalizationMatchesJSON(t *testing.T) {
+	s, _ := billingTestStores(t)
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	ctx := context.Background()
+	cookieID := "pg-normalized-account-" + newID()
+	if err := a.persistSession(cookieID, &session{Email:"  Owner@Example.Test  ", SessionID:"pg-normalized-public", ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+	defer func(){ _,_ = s.pg.Exec(context.Background(),"DELETE FROM auth_sessions WHERE id_hash=$1",sessionIDHash(cookieID)) }()
+	var storedEmail string
+	if err := s.pg.QueryRow(ctx,"SELECT email FROM auth_sessions WHERE id_hash=$1",sessionIDHash(cookieID)).Scan(&storedEmail); err != nil { t.Fatal(err) }
+	if storedEmail != "owner@example.test" { t.Fatalf("persisted PostgreSQL email=%q, want normalized identity",storedEmail) }
+	listed, err := s.listManagedSessions(ctx," OWNER@example.test ",sessionIDHash(cookieID),time.Now())
+	if err != nil || len(listed) != 1 || !listed[0].Current { t.Fatalf("PostgreSQL normalized list=(%+v,%v), want one current session",listed,err) }
+	revoked, err := s.revokeManagedSession(ctx," OWNER@example.test ","pg-normalized-public")
+	if err != nil || !revoked { t.Fatalf("PostgreSQL normalized revoke=(%v,%v), want true,nil",revoked,err) }
+}
