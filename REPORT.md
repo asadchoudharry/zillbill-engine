@@ -3080,3 +3080,25 @@ Branch: `chatgpt/auth-session-durability-20261215`
 3. Continue deterministic concurrent login/individual-revoke/bulk-revoke/logout interleavings and verify cookie invalidation is emitted only after durable revocation succeeds.
 4. Continue JSON/PostgreSQL parity for registration, password migration, ambiguous normalized identities and failed password-change rollback.
 5. Prepare browser test scenarios and environment contract, but leave real browser acceptance NOT RUN until the owner supplies the disposable HTTPS environment.
+
+
+### Follow-up after queue execution — 2026-12-16
+
+- Run `49791982443`, exact HEAD `d0293cb551d2da53212a4fec7b3a671288088dc6`: COMPLETED / SUCCESS. Go 1.24, format/diff, vet, unit/PostgreSQL integration, race and cleanup PASS. This closes the tenant fixture correction and verifies the legacy normalized-identity registration tests plus concurrent individual/bulk revocation tests.
+- Run `49792283924`, exact HEAD `c05b01dfe10b11145773d8ec831bdba02d684548`: COMPLETED / SUCCESS. All Go gates PASS, including JSON HTTP individual revoke and multi-cookie logout save-failure injection.
+- Run `49793924884`, exact HEAD `2bc0ce3ceb1f96b6d4a70d940be8afe3129099a1`: IN PROGRESS at this update. Format and vet PASS; unit/PostgreSQL integration PASS; race/PostgreSQL integration IN PROGRESS; cleanup pending. This exact HEAD adds cross-account multi-cookie logout rollback failure tests for JSON and PostgreSQL.
+- Commit `db3e3b168215b5f2b24e39831087d046e167e15f` adds `docs/testing/SESSION_BROWSER_ACCEPTANCE.md`, a 12-scenario acceptance plan for the owner disposable HTTPS environment. It is preparation only, not browser execution or proof of acceptance.
+- Run `49794326317`, exact HEAD `db3e3b168215b5f2b24e39831087d046e167e15f`: IN PROGRESS at this update; container initialization in progress, later Go gates NOT RUN. Do not borrow run 49793924884's progress or any earlier PASS for this later HEAD.
+- Run `49789400228`, exact HEAD `9aaac94f57858444b8914218be55a381d202fb15`: FAIL at unit/PostgreSQL integration due test fixture using nonexistent `accounts.restaurant`; race skipped.
+- Run `49791193663`, exact HEAD `5ed695fc83d7a24dfc00fbebbccf855db44089d4`: FAIL for the same test fixture schema error; race skipped. Both failures are retained. Corrected fixture uses `restaurant_name`; exact corrected source passed run 49791982443.
+- Current branch HEAD at report update: `db3e3b168215b5f2b24e39831087d046e167e15f`. Source changes verified by run 49791982443 and 49792283924; the browser-plan-only commit's own Go workflow remains in progress.
+- Browser workflow: NOT RUN. Real browser login/logout, cookie scope across app/API hosts, real current-session revocation and cross-subdomain acceptance: NOT RUN. Owner disposable HTTPS environment is still required.
+- Production readiness: NOT READY. Muse retains merge/deploy authority. No merge/deploy performed; no production customer data or secret values accessed; no Restaurant project files touched.
+
+### Remaining queue
+
+1. Complete run `49793924884` at exact tested source SHA `2bc0ce3ceb1f96b6d4a70d940be8afe3129099a1`, including race and cleanup.
+2. Complete run `49794326317` at exact HEAD `db3e3b168215b5f2b24e39831087d046e167e15f`.
+3. Continue deterministic concurrent login/individual-revoke/bulk-revoke/logout interleavings and failure injection; tie each gate to exact HEAD.
+4. Review all JSON/PostgreSQL password-change, registration and ambiguous identity failure paths for transaction/snapshot parity.
+5. Execute the 12 browser acceptance scenarios only after owner supplies disposable HTTPS environment. Until then, browser acceptance remains NOT RUN and production remains NOT READY.
