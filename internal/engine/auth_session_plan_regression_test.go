@@ -3034,3 +3034,51 @@ func TestPostgresCurrentSessionRevocationCannotReuseCachedCookie(t *testing.T) {
     auth.mu.Unlock()
     if cached { t.Fatal("revoked PostgreSQL current session remained cached after subsequent authorization check") }
 }
+
+
+func TestJSONExpiredDurableSessionCannotAuthenticateFromStaleCache(t *testing.T) {
+    s, err := NewStore("")
+    if err != nil { t.Fatal(err) }
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    cookieID := "json-expired-cache-" + newID()
+    expired := &session{Email:"expired-cache@example.test", SessionID:"expired-device", ExpiresAt:time.Now().Add(-time.Minute), Durable:true}
+    if err := auth.persistSession(cookieID, expired); err != nil { t.Fatal(err) }
+    auth.mu.Lock()
+    auth.sessions[cookieID] = expired
+    auth.mu.Unlock()
+    req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    rec := httptest.NewRecorder()
+    auth.handleMe(rec, req)
+    if rec.Code != http.StatusUnauthorized { t.Fatalf("expired JSON cached session HTTP=%d body=%s, want 401", rec.Code, rec.Body.String()) }
+    if _, exists := s.Sessions[sessionIDHash(cookieID)]; exists { t.Fatal("expired JSON durable session was not cleaned up") }
+    auth.mu.Lock()
+    _, cached := auth.sessions[cookieID]
+    auth.mu.Unlock()
+    if cached { t.Fatal("expired JSON session remained in the in-memory cache") }
+}
+
+func TestPostgresExpiredDurableSessionCannotAuthenticateFromStaleCache(t *testing.T) {
+    s, _ := billingTestStores(t)
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    cookieID := "pg-expired-cache-" + newID()
+    expired := &session{Email:"expired-cache-pg@example.test", SessionID:"expired-device", ExpiresAt:time.Now().Add(-time.Minute), Durable:true}
+    if err := auth.persistSession(cookieID, expired); err != nil { t.Fatal(err) }
+    auth.mu.Lock()
+    auth.sessions[cookieID] = expired
+    auth.mu.Unlock()
+    req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    rec := httptest.NewRecorder()
+    auth.handleMe(rec, req)
+    if rec.Code != http.StatusUnauthorized { t.Fatalf("expired PostgreSQL cached session HTTP=%d body=%s, want 401", rec.Code, rec.Body.String()) }
+    var count int
+    if err := s.pg.QueryRow(context.Background(), "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID)).Scan(&count); err != nil { t.Fatal(err) }
+    if count != 0 { t.Fatalf("expired PostgreSQL session cleanup left %d rows, want 0", count) }
+    auth.mu.Lock()
+    _, cached := auth.sessions[cookieID]
+    auth.mu.Unlock()
+    if cached { t.Fatal("expired PostgreSQL session remained in the in-memory cache") }
+}
