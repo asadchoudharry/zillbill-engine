@@ -425,13 +425,10 @@ func (s *Store) listManagedSessions(ctx context.Context, email, currentHash stri
 
 func (s *Store) revokeManagedSession(ctx context.Context, email, id string) (bool, error) {
 	email = normalizeEmail(email)
-	if s == nil || strings.TrimSpace(id) == "" || (ctx != nil && ctx.Err() != nil) {
+	if s == nil || ctx == nil || ctx.Err() != nil || strings.TrimSpace(id) == "" {
 		return false, errAuthStoreUnavailable
 	}
 	if s.pg != nil {
-		if ctx == nil {
-			return false, errAuthStoreUnavailable
-		}
 		var hash string
 		err := s.pg.QueryRow(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND session_id=$2 RETURNING id_hash`, email, id).Scan(&hash)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -504,9 +501,17 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current := s.Sessions[currentHash]
-	if current == nil || current.Email != email {
+	current, exists := s.Sessions[currentHash]
+	if !exists || current == nil || current.Email != email {
 		return 0, errCurrentSessionUnavailable
+	}
+	// Validate the complete JSON snapshot before mutating any record. A nil
+	// entry means the backing store is corrupt; do not partially revoke other
+	// sessions and then return an error.
+	for _, stored := range s.Sessions {
+		if stored == nil {
+			return 0, errAuthStoreUnavailable
+		}
 	}
 	removed := map[string]*StoredSession{}
 	for key, stored := range s.Sessions {
