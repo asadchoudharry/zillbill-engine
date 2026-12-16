@@ -3182,3 +3182,17 @@ The owner must supply/configure the following in a disposable isolated environme
 - Isolated failure-injection capability
 
 No credential, secret value, endpoint, or hostname is assumed or invented. Browser login/logout, cookie-scope and real current-session revocation remain NOT RUN. Production remains NOT READY pending all 12 browser scenarios and Muse's independent release gate.
+
+
+## Exact-HEAD Go 1.24 CI status — run 49801079961 — 2026-12-16
+
+- New source commit under test: `ffbb3b7d02c0a33c82c0bdd6e587e063d6efca38` (`TestPostgresPasswordChangeDeleteFailureRollsBackPasswordAndSessions`).
+- Workflow run `49801079961`, run number 173: IN PROGRESS at this report update.
+- Go 1.24 setup: PASS.
+- Formatting and `git diff --check`: PASS.
+- `go vet ./...`: PASS.
+- `go test -count=1 ./...` including PostgreSQL integration: PASS.
+- `go test -race -count=1 ./...` including PostgreSQL integration: IN PROGRESS.
+- Cleanup: PENDING.
+- No overall exact-HEAD CI PASS is claimed until race and cleanup complete. Prior run `49798357799` PASS applies only to source SHA `075de7f816e3a826202b5963f6e72c17d1b972e4` and does not validate the new PostgreSQL delete-stage password rollback test.
+- Browser checklist is documented above; no environment credentials/endpoints are assumed. Real browser login/logout, cookie-scope and current-session revocation remain NOT RUN. Production remains NOT READY.
