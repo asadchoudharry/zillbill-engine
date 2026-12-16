@@ -20,7 +20,6 @@ test('Chromium sends both host-only and parent-domain same-name cookies', async 
       name: 'zillbill_session',
       value: hostOnlyValue,
       url: origin,
-      path: '/',
       httpOnly: true,
       secure: true,
       sameSite: 'Lax'

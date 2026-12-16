@@ -2060,3 +2060,10 @@ Run the browser workflow on the updated branch and confirm the offline Chromium 
 - Final source inspection after the runner pin found the parent-domain dot-strip regex still over-escaped in the browser app test. Replaced it with the unambiguous `/^[.]/` character-class expression.
 - Previous Chromium workflow run `49677560619` remains FAIL due to Ubuntu 26.04 / Playwright 1.57.0 incompatibility; test command was SKIPPED.
 - New pinned-runner browser workflow will validate this correction. No browser PASS claimed before its completion.
+
+
+### Chromium mechanics test failure and correction — 2026-12-16
+- Browser run `49679186469` on exact HEAD `f3e21b16e80d552b9d3ff7cc5561c3796e40e7a0`: Playwright installation PASS on ubuntu-24.04; npm test FAIL in the credential-free cookie mechanics test. Chromium rejected a host-only cookie definition that specified both `url` and `path` (`Cookie should have either url or path`). The two app integration tests were skipped because no disposable endpoint/account was configured.
+- Corrected `browser-tests/cookie-jar-mechanics.spec.mjs` to use `url` alone for the host-only cookie; the parent-domain cookie continues to use `domain` + `path`.
+- Go workflow run `49679186443` on exact HEAD `f3e21b16e80d552b9d3ff7cc5561c3796e40e7a0`: SUCCESS (Go 1.24 format, vet, unit/PostgreSQL and race/PostgreSQL all PASS).
+- Browser suite after correction: NOT RUN pending new push-triggered run.
