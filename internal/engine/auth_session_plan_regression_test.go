@@ -3862,7 +3862,7 @@ func TestJSONHTTPAuthTokenConfirmationSaveFailurePreservesSnapshotAndCookies(t *
             if err != nil { t.Fatal(err) }
             breakJSONSaveWithoutChangingExistingSnapshot(s, path)
             h := HandlerWithConfig(s, OIDCConfig{AuthMode:"own", LoginRateLimit:-1, SignupRateLimit:-1})
-            body := `{"token":"` + token + `"`
+            body := `{"token":"` + token + `"}`
             if tc.password != "" {
                 body = `{"token":"` + token + `","password":"` + tc.password + `"}`
             }
