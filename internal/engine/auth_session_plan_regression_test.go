@@ -2295,3 +2295,116 @@ func TestPostgresPasswordChangeRejectsAmbiguousNormalizedAuthIdentities(t *testi
 	if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE id_hash=$1",sessionIDHash(cookieID)).Scan(&sessions);err!=nil{t.Fatal(err)}
 	if sessions!=1{t.Fatalf("ambiguous identity changed current session row count to %d, want 1",sessions)}
 }
+
+
+func TestJSONPasswordChangeRejectsAmbiguousNormalizedAuthUsersWithoutMutation(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	const email = "json-ambiguous-password@example.test"
+	first := &AuthUser{ID:"json-ambiguous-first",Email:email,Name:"First",PasswordHash:regressionLegacyPasswordHash("OldPass123")}
+	second := &AuthUser{ID:"json-ambiguous-second",Email:" "+strings.ToUpper(email)+" ",Name:"Second",PasswordHash:regressionLegacyPasswordHash("OldPass123")}
+	s.AuthUsers[first.ID],s.AuthUsers[second.ID]=first,second
+	currentHash:="json-ambiguous-current"
+	otherHash:="json-ambiguous-other"
+	current:=&StoredSession{Email:email,SessionID:"current",ExpiresAt:time.Now().Add(time.Hour)}
+	other:=&StoredSession{Email:email,SessionID:"other",ExpiresAt:time.Now().Add(time.Hour)}
+	s.Sessions[currentHash],s.Sessions[otherHash]=current,other
+	count,err:=s.changeCustomerPassword(context.Background(),email,"OldPass123","NewStrongPass123",currentHash,time.Now())
+	if count!=0 || !errors.Is(err,errAuthStoreUnavailable) { t.Fatalf("JSON ambiguous password change=(%d,%v), want storage unavailable",count,err) }
+	for _,user:=range []*AuthUser{first,second} { if ok,_:=verifyPassword(user.PasswordHash,"OldPass123");!ok { t.Fatalf("ambiguous JSON identity %s password mutated",user.ID) } }
+	if s.Sessions[currentHash]!=current || s.Sessions[otherHash]!=other { t.Fatal("ambiguous JSON identity changed session set") }
+}
+
+func TestJSONHTTPPasswordChangeAmbiguousIdentityReturns503WithoutCookieClear(t *testing.T) {
+	s,err:=NewStore("")
+	if err!=nil { t.Fatal(err) }
+	auth:=newAuthService(OIDCConfig{},nil); auth.store=s
+	h:=handlerWithAuth(s,OIDCConfig{},auth)
+	const email="json-http-ambiguous-password@example.test"
+	first:=&AuthUser{ID:"json-http-ambiguous-first",Email:email,Name:"First",PasswordHash:regressionLegacyPasswordHash("OldPass123")}
+	second:=&AuthUser{ID:"json-http-ambiguous-second",Email:" "+strings.ToUpper(email)+" ",Name:"Second",PasswordHash:regressionLegacyPasswordHash("OldPass123")}
+	s.AuthUsers[first.ID],s.AuthUsers[second.ID]=first,second
+	cookieID:="json-http-ambiguous-cookie"
+	if err:=auth.persistSession(cookieID,&session{Email:email,SessionID:"current",ExpiresAt:time.Now().Add(time.Hour)});err!=nil{t.Fatal(err)}
+	req:=httptest.NewRequest(http.MethodPost,"/api/v1/customer/password/change",strings.NewReader(`{"current_password":"OldPass123","new_password":"NewStrongPass123"}`))
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:cookieID})
+	rec:=httptest.NewRecorder(); h.ServeHTTP(rec,req)
+	if rec.Code!=http.StatusServiceUnavailable { t.Fatalf("ambiguous JSON HTTP password change=%d body=%s, want 503",rec.Code,rec.Body) }
+	if len(rec.Result().Cookies())!=0 { t.Fatal("ambiguous JSON password change emitted cookie invalidation") }
+	for _,user:=range []*AuthUser{first,second} { if ok,_:=verifyPassword(user.PasswordHash,"OldPass123");!ok { t.Fatalf("ambiguous JSON HTTP identity %s password mutated",user.ID) } }
+	if s.Sessions[sessionIDHash(cookieID)]==nil { t.Fatal("ambiguous JSON HTTP password change removed current session") }
+}
+
+func TestPostgresHTTPPasswordChangeAmbiguousIdentityReturns503WithoutCookieClear(t *testing.T) {
+	s,_:=billingTestStores(t)
+	auth:=newAuthService(OIDCConfig{},nil); auth.store=s
+	h:=handlerWithAuth(s,OIDCConfig{},auth)
+	ctx:=context.Background()
+	const email="pg-http-ambiguous-password@example.test"
+	firstID,secondID:=newID(),newID()
+	oldHash:=regressionLegacyPasswordHash("OldPass123")
+	if _,err:=s.pg.Exec(ctx,"INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'First','111',$3,now()),($4,$5,'Second','222',$6,now())",firstID,email,oldHash,secondID," "+strings.ToUpper(email)+" ",oldHash);err!=nil{t.Fatal(err)}
+	cookieID:="pg-http-ambiguous-cookie-"+newID()
+	if err:=auth.persistSession(cookieID,&session{Email:email,SessionID:"pg-current",ExpiresAt:time.Now().Add(time.Hour)});err!=nil{t.Fatal(err)}
+	defer func(){_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_sessions WHERE id_hash=$1",sessionIDHash(cookieID));_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_users WHERE id IN ($1,$2)",firstID,secondID)}()
+	req:=httptest.NewRequest(http.MethodPost,"/api/v1/customer/password/change",strings.NewReader(`{"current_password":"OldPass123","new_password":"NewStrongPass123"}`))
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:cookieID})
+	rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+	if rec.Code!=http.StatusServiceUnavailable { t.Fatalf("ambiguous PostgreSQL HTTP password change=%d body=%s, want 503",rec.Code,rec.Body) }
+	if len(rec.Result().Cookies())!=0 { t.Fatal("ambiguous PostgreSQL HTTP password change emitted cookie invalidation") }
+	for _,id:=range []string{firstID,secondID} {
+		var got string
+		if err:=s.pg.QueryRow(ctx,"SELECT password_hash FROM auth_users WHERE id=$1",id).Scan(&got);err!=nil{t.Fatal(err)}
+		if ok,_:=verifyPassword(got,"OldPass123");!ok{t.Fatalf("ambiguous PostgreSQL HTTP identity %s password mutated",id)}
+	}
+	var count int
+	if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE id_hash=$1",sessionIDHash(cookieID)).Scan(&count);err!=nil{t.Fatal(err)}
+	if count!=1{t.Fatalf("ambiguous PostgreSQL HTTP password change left %d current rows, want 1",count)}
+}
+
+func TestJSONConcurrentSessionCreateAndLogoutSerializeForSameCookie(t *testing.T) {
+	s,err:=NewStore("");if err!=nil{t.Fatal(err)}
+	a:=newAuthService(OIDCConfig{},nil);a.store=s
+	cookieID:="json-login-logout-race"
+	if err:=a.persistSession(cookieID,&session{Email:"login-logout@example.test",SessionID:"before",ExpiresAt:time.Now().Add(time.Hour)});err!=nil{t.Fatal(err)}
+	start:=make(chan struct{});var wg sync.WaitGroup
+	var createErr,logoutErr error
+	wg.Add(2)
+	go func(){defer wg.Done();<-start;createErr=a.persistSession(cookieID,&session{Email:"login-logout@example.test",SessionID:"after",ExpiresAt:time.Now().Add(time.Hour)})}()
+	go func(){defer wg.Done();<-start;logoutErr=s.deleteStoredSessions([]string{cookieID})}()
+	close(start);wg.Wait()
+	if logoutErr!=nil{t.Fatalf("JSON logout=%v",logoutErr)}
+	stored:=s.Sessions[sessionIDHash(cookieID)]
+	if createErr==nil {
+		if stored==nil || stored.SessionID!="after"{t.Fatal("login succeeded after serialized logout but new session is missing")}
+	} else {
+		if !errors.Is(createErr,errAuthStoreUnavailable){t.Fatalf("JSON concurrent create error=%v",createErr)}
+		if stored!=nil{t.Fatal("logout completed after rejected duplicate create but old session remains")}
+	}
+}
+
+func TestPostgresConcurrentSessionCreateAndLogoutSerializeForSameCookie(t *testing.T) {
+	s,_:=billingTestStores(t)
+	a:=newAuthService(OIDCConfig{},nil);a.store=s
+	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
+	cookieID:="pg-login-logout-race-"+newID()
+	if err:=a.persistSession(cookieID,&session{Email:"pg-login-logout@example.test",SessionID:"before",ExpiresAt:time.Now().Add(time.Hour)});err!=nil{t.Fatal(err)}
+	key:=sessionIDHash(cookieID);defer func(){_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_sessions WHERE id_hash=$1",key)}()
+	start:=make(chan struct{});var wg sync.WaitGroup
+	var createErr,logoutErr error
+	wg.Add(2)
+	go func(){defer wg.Done();<-start;createErr=a.persistSession(cookieID,&session{Email:"pg-login-logout@example.test",SessionID:"after",ExpiresAt:time.Now().Add(time.Hour)})}()
+	go func(){defer wg.Done();<-start;logoutErr=s.deleteStoredSessions([]string{cookieID})}()
+	close(start);done:=make(chan struct{});go func(){wg.Wait();close(done)}()
+	select{case <-done:case <-ctx.Done():t.Fatal("PostgreSQL create/logout deadlocked on account lock")}
+	if logoutErr!=nil{t.Fatalf("PostgreSQL logout=%v",logoutErr)}
+	var count int;var sessionID string
+	err:=s.pg.QueryRow(ctx,"SELECT count(*),COALESCE(max(session_id),'') FROM auth_sessions WHERE id_hash=$1",key).Scan(&count,&sessionID)
+	if err!=nil{t.Fatal(err)}
+	if createErr==nil {
+		if count!=1 || sessionID!="after"{t.Fatalf("login succeeded after serialized logout but row count/session=%d/%q",count,sessionID)}
+	} else {
+		if !errors.Is(createErr,errAuthStoreUnavailable){t.Fatalf("PostgreSQL concurrent create error=%v",createErr)}
+		if count!=0{t.Fatalf("logout completed after rejected duplicate create but %d old rows remain",count)}
+	}
+}
