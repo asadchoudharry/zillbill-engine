@@ -3082,3 +3082,41 @@ func TestPostgresExpiredDurableSessionCannotAuthenticateFromStaleCache(t *testin
     auth.mu.Unlock()
     if cached { t.Fatal("expired PostgreSQL session remained in the in-memory cache") }
 }
+
+
+func TestJSONConcurrentMultiAccountLogoutUsesStableSerialization(t *testing.T) {
+    s, err := NewStore("")
+    if err != nil { t.Fatal(err) }
+    auth := &authService{store:s}
+    firstID := "json-multi-account-logout-a-" + newID()
+    secondID := "json-multi-account-logout-b-" + newID()
+    if err := auth.persistSession(firstID, &session{Email:"z-last-json@example.test", ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+    if err := auth.persistSession(secondID, &session{Email:"a-first-json@example.test", ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+    start := make(chan struct{})
+    results := make(chan error, 2)
+    var wg sync.WaitGroup
+    for _, ids := range [][]string{{firstID, secondID}, {secondID, firstID}} {
+        ids := ids
+        wg.Add(1)
+        go func() {
+            defer wg.Done()
+            <-start
+            results <- s.deleteStoredSessions(ids)
+        }()
+    }
+    close(start)
+    done := make(chan struct{})
+    go func() { wg.Wait(); close(done) }()
+    select {
+    case <-done:
+    case <-time.After(5 * time.Second):
+        t.Fatal("concurrent JSON multi-account logout did not complete")
+    }
+    close(results)
+    for err := range results {
+        if err != nil { t.Fatalf("concurrent JSON multi-account logout: %v", err) }
+    }
+    if len(s.Sessions) != 0 {
+        t.Fatalf("concurrent JSON multi-account logout left %d durable sessions, want 0", len(s.Sessions))
+    }
+}
