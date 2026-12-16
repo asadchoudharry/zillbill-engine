@@ -3504,3 +3504,36 @@ func TestJSONHTTPLoginAttemptPersistenceFailureReturns503WithoutCookie(t *testin
         t.Fatalf("JSON failed-attempt persistence changed in-memory state: attempts=%d lock=%v", user.FailedAttempts, user.LockedUntil)
     }
 }
+
+
+func TestJSONHTTPAuthMeLastSeenPersistenceFailureReturns503WithoutCookieClear(t *testing.T) {
+    s := newJSONSaveFailureStore(t)
+    now := time.Now().UTC()
+    auth := newAuthService(OIDCConfig{Now:func() time.Time { return now }}, nil)
+    h := handlerWithAuth(s, OIDCConfig{}, auth)
+    cookieID := "json-http-touch-failure-" + newID()
+    lastSeen := now.Add(-sessionLastSeenInterval - time.Minute)
+    key := sessionIDHash(cookieID)
+    original := &StoredSession{
+        Email:"json-http-touch@example.test",
+        SessionID:"json-http-touch-device",
+        ExpiresAt:now.Add(time.Hour),
+        CreatedAt:lastSeen,
+        LastSeenAt:lastSeen,
+    }
+    s.Sessions[key] = original
+    req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    rec := httptest.NewRecorder()
+    h.ServeHTTP(rec, req)
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("JSON auth/me touch persistence failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("failed JSON last-seen persistence emitted cookie invalidation")
+    }
+    stored := s.Sessions[key]
+    if stored != original || !stored.LastSeenAt.Equal(lastSeen) {
+        t.Fatal("failed JSON last-seen persistence changed the durable session snapshot")
+    }
+}
