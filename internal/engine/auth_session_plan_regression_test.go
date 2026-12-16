@@ -2899,7 +2899,7 @@ func TestJSONRevokedDurableSessionCannotAuthenticateFromStaleCache(t *testing.T)
     auth.mu.Lock()
     auth.sessions[cookieID] = sess
     auth.mu.Unlock()
-    if err := s.deleteStoredSession(cookieID); err != nil {
+    if err := auth.deleteStoredSession(cookieID); err != nil {
         t.Fatal(err)
     }
     req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
@@ -2929,7 +2929,7 @@ func TestPostgresRevokedDurableSessionCannotAuthenticateFromStaleCache(t *testin
     auth.mu.Lock()
     auth.sessions[cookieID] = sess
     auth.mu.Unlock()
-    if err := s.deleteStoredSession(cookieID); err != nil {
+    if err := auth.deleteStoredSession(cookieID); err != nil {
         t.Fatal(err)
     }
     req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
