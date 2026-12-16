@@ -3018,3 +3018,23 @@ Branch: `chatgpt/auth-session-durability-20261215`
 3. Continue JSON/PostgreSQL parity for duplicate normalized auth identities, password rollback, individual/bulk revocation and multi-cookie logout.
 4. Continue advisory-lock ordering audit for every durable session mutation path and test concurrent login/logout/expiry/password change.
 5. Keep browser and real-app acceptance NOT RUN until owner disposable HTTPS provisioning; do not mark production READY.
+
+
+### Latest race-gate failure analysis and current reruns — 2026-12-16
+
+- Run `49751074695`, exact HEAD `c63b0a6d0a6980ba245f8deffaf5495c50418be9`: COMPLETED / FAILURE in race stage. Unit/PostgreSQL integration PASS; race FAIL because `TestPostgresConcurrentExpiredCleanupAndPasswordChangeSerializePerAccount` used a 15-second context and reached its deadline at iteration 11. The failure is retained; no race PASS.
+- Run `49751743180`, exact HEAD `690df86a85c896db041fd50e3b20e82b34f8742a`: COMPLETED / FAILURE in race stage for the same 15-second fixture context deadline at iteration 11. Unit/PostgreSQL integration PASS; race FAIL.
+- Run `49754329918`, exact HEAD `c380209f22674c0d2a2fa22de581ebce92bf2a73`: IN PROGRESS at this report update. Format/diff, vet and unit/PostgreSQL integration PASS; race/PostgreSQL integration IN PROGRESS. This is before the test-budget-only correction.
+- Run `49754846180`, exact HEAD `75dd63e2b5bcef3c02f27f1647371b8f05e8b77b`: IN PROGRESS at this report update. Go 1.24, format/diff, vet and unit/PostgreSQL integration PASS; race/PostgreSQL integration IN PROGRESS; cleanup pending. No overall PASS claimed yet.
+- Commit `75dd63e2b5bcef3c02f27f1647371b8f05e8b77b` changes only the regression fixture context budget to 60 seconds. It does not alter production request timeouts or session code.
+- Latest source SHA with completed unit/PostgreSQL integration and vet: `75dd63e2b5bcef3c02f27f1647371b8f05e8b77b`; exact race/cleanup result remains IN PROGRESS.
+- The earlier run `49748394459` PASS at `17e27982`, `49750327981` PASS at `dc4d0221`, and `49750789555` PASS at `dcb178c2` remain exact-HEAD successes; they do not supersede the two later 15-second race fixture failures or prove the newer 60-second fixture.
+- Browser workflow: NOT RUN. Real app login/logout/current-session revocation and actual browser cookie-scope acceptance: NOT RUN; owner disposable HTTPS environment remains unavailable.
+- Production readiness: NOT READY. Muse retains merge/deploy authority. No production data or secret values accessed.
+
+### Immediate next queue
+
+1. Finish run `49754846180` at exact HEAD `75dd63e2b5bcef3c02f27f1647371b8f05e8b77b`; inspect race output and cleanup.
+2. Finish run `49754329918` separately and record its exact result.
+3. If the 60-second race fixture still fails, inspect the exact race log and reduce unnecessary per-iteration password hashing/setup while preserving the concurrency assertion; do not increase production timeouts.
+4. Continue JSON/PostgreSQL parity for ambiguous normalized identities, password rollback, individual/bulk revocation and multi-account logout; keep every result tied to exact HEAD.
