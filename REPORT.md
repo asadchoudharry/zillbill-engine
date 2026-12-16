@@ -3326,3 +3326,13 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - New test `TestLogoutSessionLookupStoreOutageReturns503WithoutClearingCookies` is included in this exact-HEAD full suite. It verifies HTTP 503, no cookie invalidation and no mutation of the in-memory session cache when durable lookup is unavailable.
 - Run `49852372803`, exact workflow/source SHA `8f66a170f7b377f2bce9d178b408e8b153250179`: COMPLETED / SUCCESS. Go 1.24, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS; this closes the prior report's pending durable-login handler CI.
 - Browser B01–B12 remain NOT RUN. Real login/logout, cookie-scope and current-session revocation acceptance remain NOT RUN because the owner disposable HTTPS environment is not available. Production remains NOT READY. Muse retains merge/deploy authority; no merge/deployment performed. Zill Bill only; no Restaurant/POS changes.
+
+
+## Stale-cache authorization after durable session revocation — 2026-12-16
+
+- Added `TestJSONRevokedDurableSessionCannotAuthenticateFromStaleCache` and `TestPostgresRevokedDurableSessionCannotAuthenticateFromStaleCache` in `internal/engine/auth_session_plan_regression_test.go`.
+- Each test creates and persists a durable session, deliberately seeds the in-memory compatibility cache with that session, deletes the durable record, and calls the real `/api/v1/auth/me` handler with the revoked cookie. Expected contract: HTTP 401 (not authenticated) and stale cache entry removed. This covers JSON and PostgreSQL stores.
+- Source commit: `89ed596c7c1ab9030ca4504d0c8afe353f0ec84c`. Exact-HEAD Go 1.24 CI: NOT RUN at report append; pending workflow trigger/completion.
+- Prior exact-HEAD PASS: run `49856080129` at `c640e6e2b0c8967a125eb7f28fd9a40b3d1d0ada` (Go 1.24, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS). This does not validate the new stale-cache regressions.
+- Run `49852372803` at `8f66a170f7b377f2bce9d178b408e8b153250179`: COMPLETED / SUCCESS for all Go gates, closing durable-login HTTP failure handling CI.
+- Browser B01–B12, real browser login/logout, cookie-scope and real current-session revocation: NOT RUN; owner disposable HTTPS environment remains unavailable. Production remains NOT READY. Muse retains merge/deploy authority; no merge/deployment performed. Zill Bill only; no Restaurant/POS changes.
