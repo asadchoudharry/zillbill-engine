@@ -1529,3 +1529,19 @@ func TestPostgresSessionTouchesNeverMoveLastSeenBackward(t *testing.T) {
 	if err := s.pg.QueryRow(context.Background(), "SELECT last_seen_at FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID)).Scan(&got); err != nil { t.Fatal(err) }
 	if !got.Equal(newer) { t.Fatalf("PostgreSQL last_seen_at=%s after older touch, want %s", got, newer) }
 }
+
+
+func TestJSONTouchRejectsCorruptRecordButKeepsMissingDistinct(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	corruptCookie := "corrupt-touch-cookie"
+	s.Sessions[sessionIDHash(corruptCookie)] = nil
+	if err := a.touchStoredSession(corruptCookie, time.Now()); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("touch corrupt JSON record=%v, want storage unavailable", err)
+	}
+	if err := a.touchStoredSession("truly-absent-cookie", time.Now()); !errors.Is(err, errManagedSessionNotFound) {
+		t.Fatalf("touch missing JSON record=%v, want session not found", err)
+	}
+}
