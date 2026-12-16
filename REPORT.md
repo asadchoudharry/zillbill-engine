@@ -2882,3 +2882,20 @@ Branch: `chatgpt/auth-session-durability-20261215`.
 1. Trigger/finish the Go 1.24 regression workflow for exact HEAD `d8498544f6b44752b5647088965d59f606194ad5`, including race and cleanup.
 2. Continue JSON/PostgreSQL expiry cleanup and multi-cookie logout failure parity; ensure failures return 503 without cookie clears or partial row deletion.
 3. Keep browser and real-app acceptance NOT RUN until the owner disposable HTTPS environment is provisioned.
+
+
+### Expiry cleanup gate closure and multi-cookie PostgreSQL logout failure coverage — 2026-12-16
+
+- Run `49736477392`, exact tested HEAD `d8498544f6b44752b5647088965d59f606194ad5`: COMPLETED / SUCCESS. Go 1.24, formatting/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS. This verifies the synthetic PostgreSQL expiry-cleanup DELETE failure returns HTTP 503, emits no cookie clears and retains the expired row.
+- Commit `7ab8a877292667f285b34c0dea2188e7272607a6` — adds `TestPostgresHTTMultiCookieLogoutFailureIsAtomicAndKeepsCookies`. A synthetic trigger failure on the second of two presented cookie IDs must cause HTTP 503, emit no invalidation cookies, and roll back the entire PostgreSQL deletion so both durable session rows remain.
+- Latest source HEAD: `7ab8a877292667f285b34c0dea2188e7272607a6`.
+- Run `49737812459`, exact HEAD `7ab8a877292667f285b34c0dea2188e7272607a6`: IN PROGRESS at report update; no unit/race/cleanup PASS claimed yet.
+- Previous run `49736477392` PASS applies to `d8498544` only, not this later multi-cookie test commit.
+- Browser workflow: NOT RUN. Real application login/logout/current-session revocation and actual browser cookie-scope acceptance: NOT RUN; owner disposable HTTPS environment remains unavailable.
+- Production readiness remains NOT READY. Muse retains merge/deploy authority. No production customer data or secret values accessed.
+
+### Next queue
+
+1. Finish run `49737812459` at exact HEAD `7ab8a877292667f285b34c0dea2188e7272607a6`, including race and cleanup.
+2. Continue JSON/PostgreSQL parity for multi-cookie logout rollback, expiry cleanup, and password-change failure injection.
+3. Keep real-app/browser acceptance NOT RUN until owner-provisioned disposable HTTPS environment is available.
