@@ -662,8 +662,9 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 		s.Sessions = map[string]*StoredSession{}
 	}
 	key := sess.IDHash
-	previous, existed := s.Sessions[key]
-	if existed && previous == nil {
+	if _, existed := s.Sessions[key]; existed {
+		// Session creation is insert-only in PostgreSQL. Keep JSON semantics
+		// identical: never replace an existing cookie-hash record.
 		return errAuthStoreUnavailable
 	}
 	s.Sessions[key] = stored
