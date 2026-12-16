@@ -2281,3 +2281,33 @@ Poll Go run `49688087397` until race/PostgreSQL and cleanup finish. Keep applica
 - Real application login/logout/current-session revocation browser tests remain NOT RUN; owner-configured disposable HTTPS environment is not available. No secrets requested or printed.
 - No source-code change was needed based on the available CI evidence. This entry is append-only and preserves the existing report.
 - Next: re-poll run `49688087397` until the race step and cleanup complete. If GitHub leaves this job permanently in progress, report it as stalled/incomplete and ask Muse to inspect/cancel/re-run through its supervisor workflow; do not manufacture a result.
+
+
+---
+
+## Final Go race workflow result — 2026-12-16 (confirmed complete)
+
+- Repository: `asadchoudharry/zillbill-engine`.
+- Branch: `chatgpt/auth-session-durability-20261215`.
+- Workflow run: `49688087397`.
+- Job: `153054470236`.
+- Exact tested HEAD: `81c47c17658336b9561c3a5143b00ad237898c2d`.
+- GitHub workflow status: `completed`; conclusion: `success`.
+- Job status: `completed`; conclusion: `success`.
+- Overall result: **PASS**.
+- PostgreSQL initialization: PASS.
+- Checkout: PASS.
+- Go 1.24 setup: PASS.
+- Changed-file formatting: PASS.
+- `go vet ./...`: PASS.
+- Unit and PostgreSQL integration: PASS.
+- Race and PostgreSQL integration: PASS (completed 2026-12-16T01:00:38Z).
+- Cleanup / Stop containers: PASS.
+- The supervisor-directed wait was respected; the workflow was neither cancelled nor rerun.
+
+### Remaining acceptance
+- Real application login: NOT RUN.
+- Real application duplicate-cookie logout: NOT RUN.
+- Real application individual current-session revocation: NOT RUN.
+- Both application cookie scopes disappearing: NOT RUN.
+- These remain pending the owner-configured isolated disposable HTTPS tenant. No secrets requested, read, printed or committed.
