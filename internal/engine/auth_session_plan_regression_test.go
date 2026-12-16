@@ -3320,3 +3320,40 @@ func TestPostgresLogoutDeleteFailurePreservesAllCachedSessions(t *testing.T) {
         if !cached { t.Fatalf("failed logout evicted cached session %d", i) }
     }
 }
+
+
+func TestJSONLogoutCorruptSessionLookupReturns503WithoutClearingCookies(t *testing.T) {
+    s, err := NewStore("")
+    if err != nil { t.Fatal(err) }
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    cookieID := "json-logout-corrupt-" + newID()
+    key := sessionIDHash(cookieID)
+    // A nil durable record represents a corrupt persisted snapshot. Keep a
+    // compatibility-cache copy to prove the handler does not trust it when
+    // durable lookup reports corruption.
+    s.Sessions[key] = nil
+    cached := &session{
+        Email:"corrupt-logout@example.test",
+        SessionID:"corrupt-logout-device",
+        ExpiresAt:time.Now().Add(time.Hour),
+        Durable:true,
+    }
+    auth.sessions[cookieID] = cached
+    req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    rec := httptest.NewRecorder()
+    auth.handleLogout(rec, req)
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("corrupt JSON logout lookup HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("corrupt JSON logout lookup emitted cookie invalidation")
+    }
+    if _, exists := s.Sessions[key]; !exists {
+        t.Fatal("corrupt durable JSON record was removed after failed logout")
+    }
+    if auth.sessions[cookieID] != cached {
+        t.Fatal("failed corrupt-record logout evicted cached session")
+    }
+}
