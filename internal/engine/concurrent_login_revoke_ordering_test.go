@@ -27,7 +27,7 @@ func TestJSONConcurrentLoginAndIndividualRevocationBothOrders(t *testing.T) {
 		}
 		email := "json-login-individual-" + suffix + "@example.test"
 		currentID := "json-login-individual-current-" + suffix
-		newID := "json-login-individual-new-" + suffix
+		newCookieID := "json-login-individual-new-" + suffix
 		deviceID := "json-device-" + suffix
 		if err := auth.persistSession(currentID, &session{Email: email, SessionID: "current-" + suffix, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 			t.Fatal(err)
@@ -37,7 +37,7 @@ func TestJSONConcurrentLoginAndIndividualRevocationBothOrders(t *testing.T) {
 		handoff := make(chan struct{})
 		if loginFirst {
 			go func() {
-				loginDone <- auth.persistSession(newID, &session{Email: email, SessionID: deviceID, ExpiresAt: time.Now().Add(time.Hour)})
+				loginDone <- auth.persistSession(newCookieID, &session{Email: email, SessionID: deviceID, ExpiresAt: time.Now().Add(time.Hour)})
 				close(handoff)
 			}()
 			go func() {
@@ -53,7 +53,7 @@ func TestJSONConcurrentLoginAndIndividualRevocationBothOrders(t *testing.T) {
 			}()
 			go func() {
 				<-handoff
-				loginDone <- auth.persistSession(newID, &session{Email: email, SessionID: deviceID, ExpiresAt: time.Now().Add(time.Hour)})
+				loginDone <- auth.persistSession(newCookieID, &session{Email: email, SessionID: deviceID, ExpiresAt: time.Now().Add(time.Hour)})
 			}()
 		}
 		if err := <-loginDone; err != nil {
@@ -69,7 +69,7 @@ func TestJSONConcurrentLoginAndIndividualRevocationBothOrders(t *testing.T) {
 		if s.Sessions[sessionIDHash(currentID)] == nil {
 			t.Fatalf("%s JSON individual revoke removed current session", suffix)
 		}
-		_, exists := s.Sessions[sessionIDHash(newID)]
+		_, exists := s.Sessions[sessionIDHash(newCookieID)]
 		if exists != !loginFirst {
 			t.Fatalf("%s JSON new login exists=%v, want %v", suffix, exists, !loginFirst)
 		}
@@ -89,7 +89,7 @@ func TestPostgresConcurrentLoginAndIndividualRevocationBothOrders(t *testing.T) 
 		}
 		email := "pg-login-individual-" + suffix + "@example.test"
 		currentID := "pg-login-individual-current-" + suffix + "-" + newID()
-		newID := "pg-login-individual-new-" + suffix + "-" + newID()
+		newCookieID := "pg-login-individual-new-" + suffix + "-" + newID()
 		deviceID := "pg-device-" + suffix
 		if err := auth.persistSession(currentID, &session{Email: email, SessionID: "current-" + suffix, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 			t.Fatal(err)
@@ -99,7 +99,7 @@ func TestPostgresConcurrentLoginAndIndividualRevocationBothOrders(t *testing.T) 
 		handoff := make(chan struct{})
 		if loginFirst {
 			go func() {
-				loginDone <- auth.persistSession(newID, &session{Email: email, SessionID: deviceID, ExpiresAt: time.Now().Add(time.Hour)})
+				loginDone <- auth.persistSession(newCookieID, &session{Email: email, SessionID: deviceID, ExpiresAt: time.Now().Add(time.Hour)})
 				close(handoff)
 			}()
 			go func() { <-handoff; _, err := s.revokeManagedSession(ctx, email, deviceID); revokeDone <- err }()
@@ -107,7 +107,7 @@ func TestPostgresConcurrentLoginAndIndividualRevocationBothOrders(t *testing.T) 
 			go func() { _, err := s.revokeManagedSession(ctx, email, deviceID); revokeDone <- err; close(handoff) }()
 			go func() {
 				<-handoff
-				loginDone <- auth.persistSession(newID, &session{Email: email, SessionID: deviceID, ExpiresAt: time.Now().Add(time.Hour)})
+				loginDone <- auth.persistSession(newCookieID, &session{Email: email, SessionID: deviceID, ExpiresAt: time.Now().Add(time.Hour)})
 			}()
 		}
 		if err := <-loginDone; err != nil {
@@ -124,7 +124,7 @@ func TestPostgresConcurrentLoginAndIndividualRevocationBothOrders(t *testing.T) 
 		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(currentID)).Scan(&currentCount); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(newID)).Scan(&loginCount); err != nil {
+		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(newCookieID)).Scan(&loginCount); err != nil {
 			t.Fatal(err)
 		}
 		if currentCount != 1 {
@@ -137,7 +137,7 @@ func TestPostgresConcurrentLoginAndIndividualRevocationBothOrders(t *testing.T) 
 		if loginCount != wantLogin {
 			t.Fatalf("%s PostgreSQL new login count=%d, want %d", suffix, loginCount, wantLogin)
 		}
-		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)", sessionIDHash(currentID), sessionIDHash(newID)); err != nil {
+		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)", sessionIDHash(currentID), sessionIDHash(newCookieID)); err != nil {
 			t.Fatal(err)
 		}
 	}
