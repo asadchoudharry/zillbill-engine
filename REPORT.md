@@ -3311,3 +3311,18 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Run `49852372803`, exact source/workflow commit `8f66a170f7b377f2bce9d178b408e8b153250179`: COMPLETED / SUCCESS. Go 1.24, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup PASS. This closes the previously reported IN PROGRESS status for the durable-login HTTP failure fix. It does not include this new logout regression.
 - Exact-HEAD Go CI for `c640e6e2b0c8967a125eb7f28fd9a40b3d1d0ada`: NOT RUN at report append; awaiting push workflow.
 - Browser B01–B12, including real login/logout, cookie-scope and current-session revocation: NOT RUN; owner disposable HTTPS environment remains unavailable. Production remains NOT READY. Muse retains merge/deploy authority; no merge/deployment performed. Zill Bill only; no Restaurant/POS work.
+
+
+## Logout lookup outage exact-HEAD CI completion — run 49856080129 — 2026-12-16
+
+- Exact tested source SHA: `c640e6e2b0c8967a125eb7f28fd9a40b3d1d0ada`.
+- Workflow run `49856080129`, run number 191: COMPLETED / SUCCESS.
+- Go 1.24 setup: PASS.
+- Changed-file formatting and `git diff --check`: PASS.
+- `go vet ./...`: PASS.
+- `go test -count=1 ./...` (unit + PostgreSQL integration): PASS.
+- `go test -race -count=1 ./...` (race + PostgreSQL integration): PASS.
+- Post-job cleanup / PostgreSQL container shutdown: PASS.
+- New test `TestLogoutSessionLookupStoreOutageReturns503WithoutClearingCookies` is included in this exact-HEAD full suite. It verifies HTTP 503, no cookie invalidation and no mutation of the in-memory session cache when durable lookup is unavailable.
+- Run `49852372803`, exact workflow/source SHA `8f66a170f7b377f2bce9d178b408e8b153250179`: COMPLETED / SUCCESS. Go 1.24, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS; this closes the prior report's pending durable-login handler CI.
+- Browser B01–B12 remain NOT RUN. Real login/logout, cookie-scope and current-session revocation acceptance remain NOT RUN because the owner disposable HTTPS environment is not available. Production remains NOT READY. Muse retains merge/deploy authority; no merge/deployment performed. Zill Bill only; no Restaurant/POS changes.
