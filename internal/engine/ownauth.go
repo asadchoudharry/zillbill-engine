@@ -620,6 +620,10 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 		return errAuthStoreUnavailable
 	}
 	now := a.now().UTC()
+	// Canonicalize the account key before either backend persists it. The
+	// JSON store compares normalized account identities and PostgreSQL's
+	// account-scoped advisory locks use the same canonical form.
+	sess.Email = normalizeEmail(sess.Email)
 	if sess.SessionID == "" {
 		sess.SessionID = newID()
 	}
