@@ -3187,3 +3187,31 @@ func TestPostgresLogoutSuccessEvictsAllDuplicateCookieCacheEntries(t *testing.T)
     }
     if cleared != 2 { t.Fatalf("successful PostgreSQL logout cleared %d cookies, want 2", cleared) }
 }
+
+
+func TestJSONHTTPCurrentSessionRevocationFailurePreservesCookieAndCache(t *testing.T) {
+    s, err := NewStore("")
+    if err != nil { t.Fatal(err) }
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    h := handlerWithAuth(s, OIDCConfig{}, auth)
+    cookieID := "json-http-current-revoke-failure-" + newID()
+    sess := &session{Email:"json-revoke-failure@example.test", SessionID:"json-revoke-failure-device", ExpiresAt:time.Now().Add(time.Hour), Durable:true}
+    if err := auth.persistSession(cookieID, sess); err != nil { t.Fatal(err) }
+    auth.mu.Lock()
+    auth.sessions[cookieID] = sess
+    auth.mu.Unlock()
+    s.path = filepath.Join(t.TempDir(), "blocked-state")
+    if err := os.Mkdir(s.path, 0700); err != nil { t.Fatal(err) }
+    req := httptest.NewRequest(http.MethodDelete, "/api/v1/customer/sessions/"+sess.SessionID, nil)
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    rec := httptest.NewRecorder()
+    h.ServeHTTP(rec, req)
+    if rec.Code != http.StatusServiceUnavailable { t.Fatalf("JSON current revoke failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String()) }
+    if len(rec.Result().Cookies()) != 0 { t.Fatal("failed JSON current revocation emitted cookie invalidation") }
+    if s.Sessions[sessionIDHash(cookieID)] == nil { t.Fatal("failed JSON current revocation removed durable session") }
+    auth.mu.Lock()
+    cached := auth.sessions[cookieID]
+    auth.mu.Unlock()
+    if cached != sess { t.Fatal("failed JSON current revocation evicted or replaced cached session") }
+}
