@@ -3832,3 +3832,65 @@ func TestPostgresConcurrentVerificationTokenConsumptionHasSingleWinner(t *testin
     if !verified || tokens != 0 { t.Fatalf("PostgreSQL verification state verified=%v tokens=%d, want true/0", verified, tokens) }
     _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE email=$1", email)
 }
+
+
+func TestJSONHTTPAuthTokenConfirmationSaveFailurePreservesSnapshotAndCookies(t *testing.T) {
+    cases := []struct{name, purpose, path, password string}{
+        {"password reset", "reset", "/api/v1/auth/reset/confirm", "NewStrongPass123"},
+        {"email verification", "verify", "/api/v1/auth/verify/confirm", ""},
+    }
+    for _, tc := range cases {
+        t.Run(tc.name, func(t *testing.T) {
+            s, path := newPersistedJSONSnapshotStore(t)
+            now := time.Now().UTC()
+            email := "json-token-http-" + newID() + "@example.test"
+            oldHash := regressionLegacyPasswordHash("OldStrongPass123")
+            user := &AuthUser{
+                ID:"json-token-http-user-" + newID(),
+                Email:email,
+                Name:"Owner",
+                PasswordHash:oldHash,
+                FailedAttempts:2,
+            }
+            s.AuthUsers[user.ID] = user
+            sessionKey := "json-token-http-session-" + newID()
+            s.Sessions[sessionKey] = &StoredSession{Email:email, Name:"Owner", SessionID:"preserved-session"}
+            if err := s.save(); err != nil { t.Fatal(err) }
+            token, err := s.issueAuthToken(email, tc.purpose, now)
+            if err != nil { t.Fatal(err) }
+            before, err := os.ReadFile(path)
+            if err != nil { t.Fatal(err) }
+            breakJSONSaveWithoutChangingExistingSnapshot(s, path)
+            h := HandlerWithConfig(s, OIDCConfig{AuthMode:"own", LoginRateLimit:-1, SignupRateLimit:-1})
+            body := `{"token":"` + token + `"`
+            if tc.password != "" {
+                body = `{"token":"` + token + `","password":"` + tc.password + `"}`
+            }
+            rec := ownAuthCall(t, h, http.MethodPost, tc.path, body, "")
+            if rec.Code != http.StatusServiceUnavailable {
+                t.Fatalf("%s JSON token consume failure HTTP=%d body=%s, want 503", tc.name, rec.Code, rec.Body.String())
+            }
+            if len(rec.Result().Cookies()) != 0 {
+                t.Fatalf("%s JSON token consume failure emitted cookie mutation", tc.name)
+            }
+            after, err := os.ReadFile(path)
+            if err != nil { t.Fatal(err) }
+            if !bytes.Equal(before, after) {
+                t.Fatalf("%s JSON token consume failure changed persisted snapshot", tc.name)
+            }
+            if s.AuthTokens[tc.purpose+":"+email] == nil {
+                t.Fatalf("%s JSON token consume failure removed retryable token", tc.name)
+            }
+            if tc.purpose == "reset" {
+                if user.PasswordHash != oldHash || user.FailedAttempts != 2 {
+                    t.Fatal("failed JSON reset changed password or failed-attempt state")
+                }
+                if s.Sessions[sessionKey] == nil {
+                    t.Fatal("failed JSON reset removed existing session")
+                }
+            } else if user.EmailVerified {
+                t.Fatal("failed JSON verification marked identity verified")
+            }
+        })
+    }
+}
