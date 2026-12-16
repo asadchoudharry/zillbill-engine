@@ -3440,3 +3440,43 @@ func TestPostgresHTTPRegistrationSessionPersistenceFailureReturns503WithoutCooki
         t.Fatalf("registration failure left %d durable sessions, want 0", sessions)
     }
 }
+
+
+func TestPostgresHTTPLoginAttemptPersistenceFailureReturns503WithoutCookie(t *testing.T) {
+    s, other := billingTestStores(t)
+    ctx := context.Background()
+    fixture := seedBillingFixture(t, s, "login-attempt-write-failure", time.Now().UTC())
+    email := fixture.slug + "@example.test"
+    if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())", newID(), email, regressionLegacyPasswordHash("CorrectPass123")); err != nil {
+        t.Fatal(err)
+    }
+    triggerName := "zillbill_login_attempt_update_fail_" + newID()
+    functionName := triggerName + "_fn"
+    if _, err := s.pg.Exec(ctx, "CREATE FUNCTION " + functionName + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic failed-login counter persistence failure'; END $$"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.pg.Exec(ctx, "CREATE TRIGGER " + triggerName + " BEFORE UPDATE OF failed_attempts ON auth_users FOR EACH ROW EXECUTE FUNCTION " + functionName + "()"); err != nil {
+        t.Fatal(err)
+    }
+    t.Cleanup(func() {
+        _, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS " + triggerName + " ON auth_users")
+        _, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS " + functionName + "()")
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE email=$1", email)
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE email=$1", email)
+    })
+    h := HandlerWithConfig(other, OIDCConfig{AuthMode:"own", LoginRateLimit:-1, SignupRateLimit:-1})
+    rec := ownAuthCall(t, h, http.MethodPost, "/api/v1/auth/login", "{\"email\":\"" + email + "\",\"password\":\"WrongPass123\"}", "")
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("login failed-attempt persistence failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("failed login-attempt persistence emitted authentication cookie")
+    }
+    var failedAttempts int
+    if err := s.pg.QueryRow(ctx, "SELECT failed_attempts FROM auth_users WHERE email=$1", email).Scan(&failedAttempts); err != nil {
+        t.Fatal(err)
+    }
+    if failedAttempts != 0 {
+        t.Fatalf("failed login-attempt write changed counter to %d, want rollback to 0", failedAttempts)
+    }
+}
