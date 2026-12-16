@@ -3232,3 +3232,13 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - This workflow is a documentation-only follow-up to the source implementation that passed run `49801079961` at exact source SHA `ffbb3b7d02c0a33c82c0bdd6e587e063d6efca38`. Do not treat the documentation commit as a new source implementation or claim its full workflow complete until race and cleanup pass.
 - Browser acceptance remains NOT RUN. No owner-provided disposable HTTPS deployment or originating connected browser context was available. No endpoint, hostname, credential, test identity or secret value was invented.
 - Production remains NOT READY; Muse retains merge/deploy authority. No merge or deployment performed.
+
+
+## Browser acceptance execution runbook preparation — 2026-12-16
+
+- Owner-provided disposable HTTPS environment availability: NOT AVAILABLE / NOT PROVIDED to this execution. No app/API origin, credentials, test accounts, database connection, TLS material, or Playwright deployment access was supplied. No endpoint or credential was invented or probed.
+- Real browser scenarios B01–B12: NOT RUN. Browser login: NOT RUN; browser logout: NOT RUN; host-only/domain cookie-scope: NOT RUN; real current-session revocation: NOT RUN. No browser acceptance PASS or FAIL is claimed.
+- Added `docs/testing/SESSION_BROWSER_EXECUTION_RUNBOOK.md` (commit `a41e68bce2a94ffa0a523efb403ad3d84a325aa8`). It provides a fail-closed preflight, names-only owner prerequisites, 12-scenario execution matrix, redacted evidence template, failure/remediation protocol and release decision. It intentionally contains no guessed routes, selectors, endpoints or credentials.
+- Existing `docs/testing/SESSION_BROWSER_ACCEPTANCE.md` remains the acceptance specification; the new runbook supplements it and does not replace prior history or requirements.
+- Source-level auth regression exact-HEAD Go CI remains PASS at `ffbb3b7d02c0a33c82c0bdd6e587e063d6efca38`, run `49801079961` (Go 1.24, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS). The new change is documentation-only; its push-triggered workflow must still be checked separately.
+- Production remains NOT READY. Muse retains merge/deploy authority. No merge/deployment, production access, customer-data access, or Restaurant/POS work performed.
