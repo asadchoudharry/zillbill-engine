@@ -1887,3 +1887,60 @@ func TestPostgresHTTMultiCookieLogoutFailureIsAtomicAndKeepsCookies(t *testing.T
 		if count != 1 { t.Fatalf("failed multi-cookie logout left hash %q with %d rows, want 1", hash, count) }
 	}
 }
+
+
+func TestJSONPasswordChangeSaveFailureRestoresPasswordAndSessions(t *testing.T) {
+	s := newJSONSaveFailureStore(t)
+	const email = "json-password-change-save-failure@example.test"
+	currentHash := "json-current-password-change"
+	otherHash := "json-other-password-change"
+	user := &AuthUser{ID:"json-password-owner",Email:email,Name:"Owner",PasswordHash:regressionLegacyPasswordHash("OldPass123")}
+	s.AuthUsers[user.ID] = user
+	current := &StoredSession{Email:email,SessionID:"current-public",ExpiresAt:time.Now().Add(time.Hour)}
+	other := &StoredSession{Email:email,SessionID:"other-public",ExpiresAt:time.Now().Add(time.Hour)}
+	s.Sessions[currentHash] = current
+	s.Sessions[otherHash] = other
+	count, err := s.changeCustomerPassword(context.Background(), email, "OldPass123", "NewStrongPass123", currentHash, time.Now())
+	if count != 0 || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("JSON password change=(%d,%v), want storage unavailable", count, err)
+	}
+	if ok, _ := verifyPassword(user.PasswordHash, "OldPass123"); !ok { t.Fatal("failed JSON password change did not restore original password") }
+	if s.Sessions[currentHash] != current || s.Sessions[otherHash] != other {
+		t.Fatal("failed JSON password change did not restore complete session set")
+	}
+}
+
+func TestPostgresHTTPPasswordChangeFailureReturns503AndKeepsCurrentCookieSession(t *testing.T) {
+	s, _ := billingTestStores(t)
+	auth := newAuthService(OIDCConfig{}, nil)
+	auth.store = s
+	h := handlerWithAuth(s, OIDCConfig{}, auth)
+	const email = "pg-http-password-change-failure@example.test"
+	oldPassword := "OldPass123"
+	newPassword := "NewStrongPass123"
+	if _, err := s.pg.Exec(context.Background(), "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())", newID(), email, regressionLegacyPasswordHash(oldPassword)); err != nil { t.Fatal(err) }
+	cookieID := "pg-http-password-change-" + newID()
+	if err := auth.persistSession(cookieID, &session{Email:email, SessionID:"pg-password-current", ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+	triggerName := "zillbill_password_http_fail_" + newID()
+	functionName := triggerName + "_fn"
+	if _, err := s.pg.Exec(context.Background(), "CREATE FUNCTION "+functionName+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic HTTP password update failure'; END $$"); err != nil { t.Fatal(err) }
+	if _, err := s.pg.Exec(context.Background(), "CREATE TRIGGER "+triggerName+" BEFORE UPDATE OF password_hash ON auth_users FOR EACH ROW EXECUTE FUNCTION "+functionName+"()"); err != nil { t.Fatal(err) }
+	t.Cleanup(func() {
+		_, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS "+triggerName+" ON auth_users")
+		_, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS "+functionName+"()")
+		_, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE email=$1", email)
+		_, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE email=$1", email)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/customer/password/change", strings.NewReader(`{"current_password":"OldPass123","new_password":"NewStrongPass123"}`))
+	req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable { t.Fatalf("password change HTTP=%d body=%s, want 503", rec.Code, rec.Body) }
+	if len(rec.Result().Cookies()) != 0 { t.Fatal("failed password change emitted cookie invalidation headers") }
+	var storedHash string
+	if err := s.pg.QueryRow(context.Background(), "SELECT password_hash FROM auth_users WHERE email=$1", email).Scan(&storedHash); err != nil { t.Fatal(err) }
+	if ok, _ := verifyPassword(storedHash, oldPassword); !ok { t.Fatal("failed HTTP password change changed the password") }
+	var sessions int
+	if err := s.pg.QueryRow(context.Background(), "SELECT count(*) FROM auth_sessions WHERE email=$1", email).Scan(&sessions); err != nil { t.Fatal(err) }
+	if sessions != 1 { t.Fatalf("failed HTTP password change left %d sessions, want current session retained", sessions) }
+}
