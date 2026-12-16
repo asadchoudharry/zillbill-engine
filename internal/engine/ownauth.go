@@ -105,8 +105,8 @@ func (s *Store) RegisterAuthUser(ctx context.Context, name, email, phone, passwo
 			return nil, errAuthStoreUnavailable
 		}
 		var exists bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM auth_users WHERE lower(email)=$1)
-			OR EXISTS(SELECT 1 FROM accounts WHERE lower(email)=$1)`, email).Scan(&exists); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM auth_users WHERE lower(btrim(email))=$1)
+			OR EXISTS(SELECT 1 FROM accounts WHERE lower(btrim(email))=$1)`, email).Scan(&exists); err != nil {
 			return nil, errAuthStoreUnavailable
 		}
 		if exists {
@@ -355,9 +355,19 @@ func (s *Store) SetOwnPassword(ctx context.Context, email, name, password string
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, email); err != nil {
 			return errAuthStoreUnavailable
 		}
+		var identityCount int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM auth_users WHERE lower(btrim(email))=$1`, email).Scan(&identityCount); err != nil {
+			return errAuthStoreUnavailable
+		}
+		if identityCount > 1 {
+			return errAuthStoreUnavailable
+		}
+		if identityCount == 1 {
+			return errAuthExists
+		}
 		tag, err := tx.Exec(ctx, `INSERT INTO auth_users(id,email,name,phone,password_hash,created_at)
 			SELECT $1,$2,COALESCE(NULLIF(p.display_name,''),$3),COALESCE(p.phone,''),$4,$5
-			FROM (SELECT 1) seed LEFT JOIN customer_profiles p ON p.email=$2
+			FROM (SELECT 1) seed LEFT JOIN customer_profiles p ON lower(btrim(p.email))=$2
 			ON CONFLICT(email) DO NOTHING`,
 			newID(), email, strings.TrimSpace(name), hash, now)
 		if err != nil {
