@@ -3152,3 +3152,38 @@ func TestLogoutSuccessEvictsAllDuplicateCookieCacheEntries(t *testing.T) {
     }
     if cleared != 2 { t.Fatalf("successful logout cleared %d cookies, want 2", cleared) }
 }
+
+
+func TestPostgresLogoutSuccessEvictsAllDuplicateCookieCacheEntries(t *testing.T) {
+    s, _ := billingTestStores(t)
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    ids := []string{"pg-logout-cache-host-" + newID(), "pg-logout-cache-domain-" + newID()}
+    for _, id := range ids {
+        sess := &session{Email:"pg-logout-cache@example.test", SessionID:newID(), ExpiresAt:time.Now().Add(time.Hour), Durable:true}
+        if err := auth.persistSession(id, sess); err != nil { t.Fatal(err) }
+        auth.mu.Lock()
+        auth.sessions[id] = sess
+        auth.mu.Unlock()
+    }
+    req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+    for _, id := range ids { req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:id}) }
+    rec := httptest.NewRecorder()
+    auth.handleLogout(rec, req)
+    if rec.Code != http.StatusOK { t.Fatalf("PostgreSQL logout HTTP=%d body=%s, want 200", rec.Code, rec.Body.String()) }
+    var remaining int
+    if err := s.pg.QueryRow(context.Background(), "SELECT count(*) FROM auth_sessions WHERE id_hash = ANY($1::text[])", []string{sessionIDHash(ids[0]), sessionIDHash(ids[1])}).Scan(&remaining); err != nil {
+        t.Fatal(err)
+    }
+    if remaining != 0 { t.Fatalf("successful PostgreSQL logout left %d durable sessions", remaining) }
+    auth.mu.Lock()
+    for _, id := range ids {
+        if _, exists := auth.sessions[id]; exists { auth.mu.Unlock(); t.Fatalf("successful PostgreSQL logout retained cache entry for cookie %q", id) }
+    }
+    auth.mu.Unlock()
+    cleared := 0
+    for _, cookie := range rec.Result().Cookies() {
+        if cookie.Name == sessionCookieName && cookie.MaxAge < 0 { cleared++ }
+    }
+    if cleared != 2 { t.Fatalf("successful PostgreSQL logout cleared %d cookies, want 2", cleared) }
+}
