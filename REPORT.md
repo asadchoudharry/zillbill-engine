@@ -3038,3 +3038,45 @@ Branch: `chatgpt/auth-session-durability-20261215`
 2. Finish run `49754329918` separately and record its exact result.
 3. If the 60-second race fixture still fails, inspect the exact race log and reduce unnecessary per-iteration password hashing/setup while preserving the concurrency assertion; do not increase production timeouts.
 4. Continue JSON/PostgreSQL parity for ambiguous normalized identities, password rollback, individual/bulk revocation and multi-account logout; keep every result tied to exact HEAD.
+
+
+---
+
+## Session reliability continuation: identity parity, concurrent revocation, multi-account logout — 2026-12-16
+
+### Exact-HEAD CI evidence
+
+- Run `49786905680`, exact HEAD `0cad46cfb3443fc109c5fc3f1b69e83a39f27c62`: COMPLETED / SUCCESS. Go 1.24 setup, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup PASS. Covers ambiguous-identity HTTP password-change behavior and concurrent login/logout same-cookie regressions.
+- Run `49787309060`, exact HEAD `9d102fcb26e55e36a4b94032e7b40ea5a4eac660`: COMPLETED / SUCCESS. All Go gates PASS, including JSON and PostgreSQL HTTP bulk-revocation failure injection (503, no cookie clears, and complete rollback).
+- Run `49788000494`, exact HEAD `272bc73215a5e5e5ab497429b0942a981531f5ee`: COMPLETED / SUCCESS. All Go gates PASS. Verifies normalized email predicates in PostgreSQL registration and SetOwnPassword migration, including ambiguous legacy auth-user identity fail-closed handling.
+- Run `49789400228`, exact HEAD `9aaac94f57858444b8914218be55a381d202fb15`: COMPLETED / FAILURE in unit/PostgreSQL integration. Format and vet PASS; test failed because the new tenant fixture inserted into a nonexistent `accounts.restaurant` column (schema column is `restaurant_name`). Race stage SKIPPED; do not count as PASS.
+- Run `49791193663`, exact HEAD `5ed695fc83d7a24dfc00fbebbccf855db44089d4`: COMPLETED / FAILURE in unit/PostgreSQL integration for the same invalid tenant fixture column; race stage SKIPPED. Concurrent individual/bulk-revoke tests were present but this run did not reach a successful full suite.
+- Commit `d0293cb551d2da53212a4fec7b3a671288088dc6` fixes the test fixture to use the actual PostgreSQL `accounts.restaurant_name` column and required columns.
+- Run `49791982443`, exact HEAD `d0293cb551d2da53212a4fec7b3a671288088dc6`: COMPLETED / SUCCESS. Go 1.24, formatting, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS. This verifies the registration/migration legacy normalized-identity tests and concurrent individual/bulk revocation tests added before this commit.
+- Commit `c05b01dfe10b11145773d8ec831bdba02d684548` adds JSON HTTP individual-revoke and multi-cookie logout persistence-failure tests; both assert HTTP 503, no cookie invalidation, and restored JSON session snapshots.
+- Run `49792283924`, exact HEAD `c05b01dfe10b11145773d8ec831bdba02d684548`: COMPLETED / SUCCESS. Format, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS.
+- Commit `2bc0ce3ceb1f96b6d4a70d940be8afe3129099a1` adds cross-account multi-cookie logout failure injection for JSON and PostgreSQL. Expected contract: transaction/snapshot rollback preserves both accounts' sessions, returns 503, and emits no cookie invalidation headers.
+- Run `49793924884`, exact HEAD `2bc0ce3ceb1f96b6d4a70d940be8afe3129099a1`: IN PROGRESS at report update; no exact-HEAD test/race/cleanup PASS claimed yet.
+
+### Source and regression work completed
+
+- `internal/engine/ownauth.go`: PostgreSQL registration now checks normalized `lower(btrim(email))` against auth_users and accounts; password migration checks normalized identity count and rejects ambiguous legacy matches; profile lookup during migration uses normalized email.
+- `internal/engine/session_management.go`: password change rejects ambiguous normalized PostgreSQL auth identities and preserves the transactionally protected current session.
+- `internal/engine/auth_session_plan_regression_test.go`: adds JSON/PostgreSQL legacy padded/case-varied identity tests for registration and password migration; HTTP ambiguous-identity 503/no-cookie-clear tests; concurrent login/logout same-cookie tests; concurrent individual+bulk revocation tests; JSON individual-revoke and multi-cookie logout save-failure tests; and cross-account PostgreSQL/JSON logout rollback tests.
+- Existing coverage continues to exercise duplicate normalized identities, password-change rollback, concurrent create/bulk revoke, concurrent individual revoke/create, concurrent password-change/create, expiry cleanup/password-change races, sorted multi-account advisory locks and synthetic PostgreSQL delete/update trigger failures.
+
+### Browser-auth readiness and limits
+
+- Source-level acceptance preparation is present: authenticated customer-session routes are exercised through handler tests; error mapping checks storage failures as HTTP 503; cookie issuance/clearing attributes are tested; multi-cookie logout atomicity is tested at storage and HTTP-handler level.
+- Dedicated browser workflow: NOT RUN / no matching browser workflow file was found at the expected path.
+- Real application browser login/logout, browser cookie-scope behavior, cross-subdomain host-only/domain cookie behavior, and real current-session revocation: NOT RUN. Owner disposable HTTPS environment remains a hard dependency.
+- Do not infer browser acceptance from httptest or PostgreSQL integration tests.
+- Production readiness remains NOT READY. Muse retains merge/deploy authority. No merge/deploy performed. No production customer data or secret values accessed. No Restaurant project files touched.
+
+### Next queue
+
+1. Finish run `49793924884` at exact HEAD `2bc0ce3ceb1f96b6d4a70d940be8afe3129099a1`, including race and cleanup.
+2. Review cross-account logout trigger-failure test results; fix only evidenced issues.
+3. Continue deterministic concurrent login/individual-revoke/bulk-revoke/logout interleavings and verify cookie invalidation is emitted only after durable revocation succeeds.
+4. Continue JSON/PostgreSQL parity for registration, password migration, ambiguous normalized identities and failed password-change rollback.
+5. Prepare browser test scenarios and environment contract, but leave real browser acceptance NOT RUN until the owner supplies the disposable HTTPS environment.
