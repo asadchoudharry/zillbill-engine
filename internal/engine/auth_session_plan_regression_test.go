@@ -3397,3 +3397,46 @@ func TestPostgresDurableSessionTouchFailureDoesNotAuthenticateStaleSnapshot(t *t
         t.Fatalf("failed last-seen update changed timestamp to %s, want %s", storedLastSeen, lastSeen)
     }
 }
+
+
+func TestPostgresHTTPRegistrationSessionPersistenceFailureReturns503WithoutCookie(t *testing.T) {
+    s, other := billingTestStores(t)
+    ctx := context.Background()
+    email := "register-session-failure-" + newID() + "@example.test"
+    triggerName := "zillbill_register_session_insert_fail_" + newID()
+    functionName := triggerName + "_fn"
+    if _, err := s.pg.Exec(ctx, "CREATE FUNCTION " + functionName + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic registration session persistence failure'; END $$"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.pg.Exec(ctx, "CREATE TRIGGER " + triggerName + " BEFORE INSERT ON auth_sessions FOR EACH ROW EXECUTE FUNCTION " + functionName + "()"); err != nil {
+        t.Fatal(err)
+    }
+    t.Cleanup(func() {
+        _, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS " + triggerName + " ON auth_sessions")
+        _, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS " + functionName + "()")
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE email=$1", email)
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE email=$1", email)
+    })
+    h := HandlerWithConfig(other, OIDCConfig{AuthMode:"own", LoginRateLimit:-1, SignupRateLimit:-1})
+    body := "{\"name\":\"Synthetic Owner\",\"email\":\"" + email + "\",\"phone\":\"111\",\"password\":\"CorrectPass123\"}"
+    rec := ownAuthCall(t, h, http.MethodPost, "/api/v1/auth/register", body, "")
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("registration session persistence failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("failed registration session persistence emitted an authentication cookie")
+    }
+    var users, sessions int
+    if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_users WHERE lower(btrim(email))=$1", email).Scan(&users); err != nil {
+        t.Fatal(err)
+    }
+    if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE lower(btrim(email))=$1", email).Scan(&sessions); err != nil {
+        t.Fatal(err)
+    }
+    if users != 1 {
+        t.Fatalf("registration failure left %d user records, want created account preserved for subsequent login", users)
+    }
+    if sessions != 0 {
+        t.Fatalf("registration failure left %d durable sessions, want 0", sessions)
+    }
+}
