@@ -3689,3 +3689,80 @@ func TestPostgresEmailVerificationConsumeFailureRollsBackTokenAndIdentity(t *tes
         t.Fatalf("verification consume partially committed: verified=%v tokens=%d, want false/1", verified, tokens)
     }
 }
+
+
+func TestJSONConcurrentResetTokenConsumptionHasSingleWinner(t *testing.T) {
+    s, err := NewStore("")
+    if err != nil { t.Fatal(err) }
+    now := time.Now().UTC()
+    email := "json-reset-race-" + newID() + "@example.test"
+    user := &AuthUser{
+        ID:"json-reset-race-user-" + newID(),
+        Email:email,
+        Name:"Owner",
+        PasswordHash:regressionLegacyPasswordHash("OldStrongPass123"),
+    }
+    s.AuthUsers[user.ID] = user
+    if err := s.save(); err != nil { t.Fatal(err) }
+    token, err := s.issueAuthToken(email, "reset", now)
+    if err != nil { t.Fatal(err) }
+    start := make(chan struct{})
+    results := make(chan error, 2)
+    for i:=0;i<2;i++ {
+        go func() {
+            <-start
+            _, err := s.consumeAuthToken(context.Background(), token, "reset", "NewStrongPass123", now)
+            results <- err
+        }()
+    }
+    close(start)
+    first, second := <-results, <-results
+    successes, invalid := 0, 0
+    for _, err := range []error{first, second} {
+        if err == nil { successes++ } else if errors.Is(err, errInvalidAuthToken) { invalid++ } else { t.Fatalf("unexpected reset token consume error: %v", err) }
+    }
+    if successes != 1 || invalid != 1 {
+        t.Fatalf("concurrent JSON reset-token results successes=%d invalid=%d, want 1/1", successes, invalid)
+    }
+    if _, exists := s.AuthTokens["reset:"+email]; exists {
+        t.Fatal("successful JSON reset token consumption did not remove one-time token")
+    }
+}
+
+func TestPostgresConcurrentResetTokenConsumptionHasSingleWinner(t *testing.T) {
+    s, _ := billingTestStores(t)
+    ctx := context.Background()
+    fixture := seedBillingFixture(t, s, "pg-reset-token-race", time.Now().UTC())
+    email := fixture.slug + "@example.test"
+    if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())", newID(), email, regressionLegacyPasswordHash("OldStrongPass123")); err != nil {
+        t.Fatal(err)
+    }
+    now := time.Now().UTC()
+    token, err := s.issueAuthToken(email, "reset", now)
+    if err != nil { t.Fatal(err) }
+    start := make(chan struct{})
+    results := make(chan error, 2)
+    for i:=0;i<2;i++ {
+        go func() {
+            <-start
+            _, err := s.consumeAuthToken(ctx, token, "reset", "NewStrongPass123", now)
+            results <- err
+        }()
+    }
+    close(start)
+    first, second := <-results, <-results
+    successes, invalid := 0, 0
+    for _, err := range []error{first, second} {
+        if err == nil { successes++ } else if errors.Is(err, errInvalidAuthToken) { invalid++ } else { t.Fatalf("unexpected PostgreSQL reset token consume error: %v", err) }
+    }
+    if successes != 1 || invalid != 1 {
+        t.Fatalf("concurrent PostgreSQL reset-token results successes=%d invalid=%d, want 1/1", successes, invalid)
+    }
+    var tokens, sessions int
+    if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_tokens WHERE email=$1 AND purpose='reset'", email).Scan(&tokens); err != nil { t.Fatal(err) }
+    if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE email=$1", email).Scan(&sessions); err != nil { t.Fatal(err) }
+    if tokens != 0 || sessions != 0 {
+        t.Fatalf("successful PostgreSQL reset left tokens=%d sessions=%d, want 0/0", tokens, sessions)
+    }
+    _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE email=$1", email)
+}
