@@ -2065,3 +2065,53 @@ func TestPostgresBulkSessionRevocationTriggerFailureRollsBackAllRows(t *testing.
 		if n!=1{t.Fatalf("failed bulk revoke retained %d rows for session %q, want 1",n,id)}
 	}
 }
+
+
+func TestJSONLegacyMixedCaseSessionEmailSupportsRevocationAndPasswordChange(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	const email = "owner@example.test"
+	user := &AuthUser{ID:"legacy-json-owner",Email:" Owner@Example.Test ",Name:"Owner",PasswordHash:regressionLegacyPasswordHash("OldPass123")}
+	s.AuthUsers[user.ID] = user
+	currentHash, otherHash := "legacy-json-current", "legacy-json-other"
+	current := &StoredSession{Email:" OWNER@EXAMPLE.TEST ",SessionID:"legacy-current",ExpiresAt:time.Now().Add(time.Hour)}
+	other := &StoredSession{Email:"Owner@Example.Test",SessionID:"legacy-other",ExpiresAt:time.Now().Add(time.Hour)}
+	s.Sessions[currentHash],s.Sessions[otherHash]=current,other
+	if revoked,err:=s.revokeManagedSession(context.Background(),email,"legacy-other");err!=nil||!revoked{t.Fatalf("legacy JSON individual revoke=(%v,%v)",revoked,err)}
+	count,err:=s.changeCustomerPassword(context.Background(),email,"OldPass123","NewStrongPass123",currentHash,time.Now())
+	if err!=nil||count!=0{t.Fatalf("legacy JSON password change=(%d,%v), want current retained and no other sessions",count,err)}
+	if ok,_:=verifyPassword(user.PasswordHash,"NewStrongPass123");!ok{t.Fatal("legacy JSON password identity did not update")}
+	if s.Sessions[currentHash]!=current{t.Fatal("legacy JSON current session was not preserved")}
+	if _,ok:=s.Sessions[otherHash];ok{t.Fatal("legacy JSON revoked session remains")}
+}
+
+func TestPostgresLegacyMixedCaseSessionEmailSupportsListRevokeAndPasswordChange(t *testing.T) {
+	s,_:=billingTestStores(t)
+	ctx:=context.Background()
+	normalizedEmail:="legacy-pg-session-"+newID()+"@example.test"
+	legacyEmail:="  "+strings.ToUpper(normalizedEmail)+"  "
+	userID:="legacy-pg-owner-"+newID()
+	oldPassword,newPassword:="OldPass123","NewStrongPass123"
+	if _,err:=s.pg.Exec(ctx,"INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())",userID,legacyEmail,regressionLegacyPasswordHash(oldPassword));err!=nil{t.Fatal(err)}
+	ids:=[]string{"legacy-pg-current-"+newID(),"legacy-pg-other-"+newID(),"legacy-pg-individual-"+newID()}
+	publicIDs:=[]string{"legacy-current-public","legacy-other-public","legacy-individual-public"}
+	for i,id:=range ids {
+		if _,err:=s.pg.Exec(ctx,`INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label)
+			VALUES($1,$2,'Owner',false,$3,$4,$5,$6,$6,'Legacy device')`,sessionIDHash(id),legacyEmail,time.Now().Add(time.Hour),"own:"+normalizedEmail,publicIDs[i],time.Now().UTC());err!=nil{t.Fatal(err)}
+	}
+	defer func(){_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_sessions WHERE id_hash IN ($1,$2,$3)",sessionIDHash(ids[0]),sessionIDHash(ids[1]),sessionIDHash(ids[2]));_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_users WHERE id=$1",userID)}()
+	listed,err:=s.listManagedSessions(ctx,normalizedEmail,sessionIDHash(ids[0]),time.Now())
+	if err!=nil||len(listed)!=3{t.Fatalf("legacy PostgreSQL list count=%d err=%v, want 3",len(listed),err)}
+	revoked,err:=s.revokeManagedSession(ctx,normalizedEmail,publicIDs[2])
+	if err!=nil||!revoked{t.Fatalf("legacy PostgreSQL individual revoke=(%v,%v)",revoked,err)}
+	bulkCount,err:=s.revokeOtherManagedSessions(ctx,normalizedEmail,sessionIDHash(ids[0]))
+	if err!=nil||bulkCount!=1{t.Fatalf("legacy PostgreSQL bulk revoke=(%d,%v), want 1",bulkCount,err)}
+	changed,err:=s.changeCustomerPassword(ctx,normalizedEmail,oldPassword,newPassword,sessionIDHash(ids[0]),time.Now())
+	if err!=nil||changed!=0{t.Fatalf("legacy PostgreSQL password change=(%d,%v), want 0",changed,err)}
+	var storedHash string
+	if err:=s.pg.QueryRow(ctx,"SELECT password_hash FROM auth_users WHERE id=$1",userID).Scan(&storedHash);err!=nil{t.Fatal(err)}
+	if ok,_:=verifyPassword(storedHash,newPassword);!ok{t.Fatal("legacy PostgreSQL password identity did not update")}
+	var remaining int
+	if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE lower(btrim(email))=$1",normalizedEmail).Scan(&remaining);err!=nil{t.Fatal(err)}
+	if remaining!=1{t.Fatalf("legacy PostgreSQL remaining sessions=%d, want current session only",remaining)}
+}
