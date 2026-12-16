@@ -1719,7 +1719,7 @@ func TestSessionCookieSetAndClearAttributesMatchBothScopes(t *testing.T) {
 	if hostClear.Name != sessionCookieName || hostClear.Domain != "" || hostClear.Path != "/" || hostClear.MaxAge >= 0 {
 		t.Fatalf("legacy host-only expiry attributes invalid: %+v", hostClear)
 	}
-	if domainSession.Name != sessionCookieName || domainSession.Domain != "."+TenantDomain || domainSession.Path != "/" || domainSession.Value != "synthetic-cookie-value" {
+	if domainSession.Name != sessionCookieName || domainSession.Domain != strings.TrimPrefix("."+TenantDomain, ".") || domainSession.Path != "/" || domainSession.Value != "synthetic-cookie-value" {
 		t.Fatalf("domain session attributes invalid: %+v", domainSession)
 	}
 	for _, cookie := range setCookies {
@@ -1732,7 +1732,7 @@ func TestSessionCookieSetAndClearAttributesMatchBothScopes(t *testing.T) {
 	clearSessionCookies(clearRecorder)
 	clearCookies := clearRecorder.Result().Cookies()
 	if len(clearCookies) != 2 { t.Fatalf("clear session emitted %d cookies, want both scopes", len(clearCookies)) }
-	if clearCookies[0].Domain != "" || clearCookies[1].Domain != "."+TenantDomain {
+	if clearCookies[0].Domain != "" || clearCookies[1].Domain != strings.TrimPrefix("."+TenantDomain, ".") {
 		t.Fatalf("clear scopes order/domains invalid: host=%q domain=%q", clearCookies[0].Domain, clearCookies[1].Domain)
 	}
 	for _, cookie := range clearCookies {
