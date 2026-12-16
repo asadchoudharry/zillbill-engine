@@ -555,7 +555,9 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 		}
 		sess, err := auth.createSessionForRequest(w, r, normalizeEmail(in.Email), name, ttl)
 		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": "could not create session"})
+			// Authentication succeeded, but the durable session was not created.
+			// Report the storage failure consistently and never imply login success.
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Session service unavailable. Please retry."})
 			return
 		}
 		s.auditAuthBestEffort(sess.Email, "login", "success", auth.now())
