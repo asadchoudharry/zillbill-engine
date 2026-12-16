@@ -3617,3 +3617,38 @@ func TestAuthTokenConfirmationStorageOutageReturns503WithoutCookieMutation(t *te
         })
     }
 }
+
+
+func TestJSONEmailVerificationConsumeFailureRestoresTokenAndIdentity(t *testing.T) {
+    s, path := newPersistedJSONSnapshotStore(t)
+    now := time.Now().UTC()
+    email := "verify-consume-rollback@example.test"
+    user := &AuthUser{
+        ID:"verify-consume-rollback",
+        Email:email,
+        Name:"Owner",
+        PasswordHash:regressionLegacyPasswordHash("OldStr0ngPass123"),
+        EmailVerified:false,
+    }
+    s.AuthUsers[user.ID] = user
+    if err := s.save(); err != nil { t.Fatal(err) }
+    token, err := s.issueAuthToken(email, "verify", now)
+    if err != nil { t.Fatal(err) }
+    before, err := os.ReadFile(path)
+    if err != nil { t.Fatal(err) }
+    breakJSONSaveWithoutChangingExistingSnapshot(s, path)
+    if _, err := s.consumeAuthToken(context.Background(), token, "verify", "", now); !errors.Is(err, errAuthStoreUnavailable) {
+        t.Fatalf("verification consume save failure=%v, want errAuthStoreUnavailable", err)
+    }
+    after, err := os.ReadFile(path)
+    if err != nil { t.Fatal(err) }
+    if !bytes.Equal(before, after) {
+        t.Fatal("failed verification consume changed persisted JSON snapshot")
+    }
+    if user.EmailVerified {
+        t.Fatal("failed verification consume left identity marked verified")
+    }
+    if s.AuthTokens["verify:"+email] == nil {
+        t.Fatal("failed verification consume removed the retryable verification token")
+    }
+}
