@@ -318,18 +318,20 @@ func (a *authService) handleLogout(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not log out. Please retry."})
 		return
 	}
+	ids := make([]string, 0, len(r.Cookies()))
 	for _, c := range r.Cookies() {
-		if c.Name != sessionCookieName || c.Value == "" {
-			continue
-		}
-		if err := a.deleteStoredSession(c.Value); err != nil {
-			writeJSON(w, 503, map[string]string{"error": "Could not log out. Please retry."})
-			return
-		}
-		a.mu.Lock()
-		delete(a.sessions, c.Value)
-		a.mu.Unlock()
+		if c.Name == sessionCookieName && c.Value != "" { ids = append(ids, c.Value) }
 	}
+	// Revoke every presented host-only/domain duplicate atomically. On any
+	// storage failure no cookie headers are emitted and the JSON store rolls
+	// back the complete set; PostgreSQL commits all deletes together.
+	if a.store == nil || a.store.deleteStoredSessions(ids) != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Could not log out. Please retry."})
+		return
+	}
+	a.mu.Lock()
+	for _, id := range ids { delete(a.sessions, id) }
+	a.mu.Unlock()
 	if sess != nil {
 		a.store.auditAuthBestEffort(sess.Email, "logout", "success", a.now())
 	}

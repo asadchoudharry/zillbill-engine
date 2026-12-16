@@ -477,7 +477,11 @@ func registerOwnAuthRoutes(mux *http.ServeMux, s *Store, auth *authService, logi
 		if !ownEnabled(w) {
 			return
 		}
-		sess := auth.sessionFromRequest(r)
+		sess, lookupErr := auth.sessionFromRequestResult(r)
+		if errors.Is(lookupErr, errAuthStoreUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Session service unavailable. Please retry."})
+			return
+		}
 		if sess == nil {
 			writeJSON(w, 401, map[string]string{"error": "login required"})
 			return
@@ -536,6 +540,10 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 		return errAuthStoreUnavailable
 	}
 	now := a.now().UTC()
+	// Canonicalize the account key before either backend persists it. The
+	// JSON store compares normalized account identities and PostgreSQL's
+	// account-scoped advisory locks use the same canonical form.
+	sess.Email = normalizeEmail(sess.Email)
 	if sess.SessionID == "" {
 		sess.SessionID = newID()
 	}
@@ -563,11 +571,23 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 	if s.pg != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, err := s.pg.Exec(ctx, `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label)
+		tx, err := s.pg.Begin(ctx)
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		// Serialize session creation with per-account bulk revocation. JSON
+		// storage already serializes these operations under Store.mu.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, normalizeEmail(stored.Email)); err != nil {
+			return errAuthStoreUnavailable
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 			sess.IDHash, stored.Email, stored.Name, stored.MasterAdmin, stored.ExpiresAt, stored.Subject,
-			stored.SessionID, stored.CreatedAt, stored.LastSeenAt, stored.DeviceLabel)
-		if err != nil {
+			stored.SessionID, stored.CreatedAt, stored.LastSeenAt, stored.DeviceLabel); err != nil {
+			return errAuthStoreUnavailable
+		}
+		if err := tx.Commit(ctx); err != nil {
 			return errAuthStoreUnavailable
 		}
 		return nil
@@ -578,14 +598,14 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 		s.Sessions = map[string]*StoredSession{}
 	}
 	key := sess.IDHash
-	previous, existed := s.Sessions[key]
+	if _, existed := s.Sessions[key]; existed {
+		// Session creation is insert-only in PostgreSQL. Keep JSON semantics
+		// identical: never replace an existing cookie-hash record.
+		return errAuthStoreUnavailable
+	}
 	s.Sessions[key] = stored
 	if err := s.save(); err != nil {
-		if existed {
-			s.Sessions[key] = previous
-		} else {
-			delete(s.Sessions, key)
-		}
+		delete(s.Sessions, key)
 		return errAuthStoreUnavailable
 	}
 	return nil
@@ -619,17 +639,27 @@ func (a *authService) loadStoredSessionResult(id string) (*session, error) {
 		stored = st
 	} else {
 		s.mu.Lock()
-		if current := s.Sessions[sessionIDHash(id)]; current != nil {
+		current, exists := s.Sessions[sessionIDHash(id)]
+		if exists && current == nil {
+			s.mu.Unlock()
+			return nil, errAuthStoreUnavailable
+		}
+		if exists {
 			copy := *current
 			stored = &copy
 		}
 		s.mu.Unlock()
-		if stored == nil {
+		if !exists {
 			return nil, errSessionNotFound
 		}
 	}
+	// Normalize legacy records on read as well as on write. Older JSON
+	// snapshots and PostgreSQL rows may contain mixed-case or padded email
+	// values; callers must receive the same canonical identity from either
+	// backend.
+	stored.Email = normalizeEmail(stored.Email)
 	if !a.now().Before(stored.ExpiresAt) {
-		if err := a.deleteStoredSession(id); err != nil {
+		if err := a.deleteStoredSession(id, stored.ExpiresAt); err != nil {
 			return nil, errAuthStoreUnavailable
 		}
 		return nil, errSessionNotFound
@@ -648,9 +678,13 @@ func (a *authService) loadStoredSessionResult(id string) (*session, error) {
 	}
 	now := a.now().UTC()
 	if now.Sub(stored.LastSeenAt) >= sessionLastSeenInterval {
-		if err := a.touchStoredSession(id, now); err == nil {
-			stored.LastSeenAt = now
+		if err := a.touchStoredSession(id, now); err != nil {
+			if errors.Is(err, errManagedSessionNotFound) {
+				return nil, errSessionNotFound
+			}
+			return nil, errAuthStoreUnavailable
 		}
+		stored.LastSeenAt = now
 	}
 	subject := stored.Subject
 	if subject == "" {
@@ -664,28 +698,160 @@ func (a *authService) loadStoredSessionResult(id string) (*session, error) {
 	}, nil
 }
 
-func (a *authService) deleteStoredSession(id string) error {
-	if a.store == nil || strings.TrimSpace(id) == "" {
+// deleteStoredSessions revokes a set of browser cookie IDs as one durable
+// operation. PostgreSQL uses one transaction; JSON performs one save and
+// restores the complete prior map if persistence fails.
+func (s *Store) deleteStoredSessions(ids []string) error {
+	if s == nil {
 		return errAuthStoreUnavailable
 	}
-	s := a.store
+	keys := make([]string, 0, len(ids))
+	seen := map[string]struct{}{}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		key := sessionIDHash(id)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
 	if s.pg != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := s.pg.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash=$1`, sessionIDHash(id)); err != nil {
+		tx, err := s.pg.Begin(ctx)
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+
+		// Logout can present host-only/domain cookies for multiple accounts.
+		// Acquire all affected account locks in sorted order, matching the
+		// per-account lock used by login and password/revocation operations.
+		rows, err := tx.Query(ctx, `SELECT DISTINCT lower(btrim(email)) FROM auth_sessions WHERE id_hash = ANY($1::text[]) ORDER BY lower(btrim(email))`, keys)
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		emails := make([]string, 0, len(keys))
+		for rows.Next() {
+			var email string
+			if err := rows.Scan(&email); err != nil {
+				rows.Close()
+				return errAuthStoreUnavailable
+			}
+			emails = append(emails, normalizeEmail(email))
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return errAuthStoreUnavailable
+		}
+		rows.Close()
+		for _, email := range emails {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, email); err != nil {
+				return errAuthStoreUnavailable
+			}
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash = ANY($1::text[])`, keys); err != nil {
+			return errAuthStoreUnavailable
+		}
+		if err := tx.Commit(ctx); err != nil {
 			return errAuthStoreUnavailable
 		}
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	previous := make(map[string]*StoredSession, len(keys))
+	for _, key := range keys {
+		if value, ok := s.Sessions[key]; ok {
+			if value == nil {
+				return errAuthStoreUnavailable
+			}
+			previous[key] = value
+		}
+	}
+	for _, key := range keys {
+		delete(s.Sessions, key)
+	}
+	if err := s.save(); err != nil {
+		for key, value := range previous {
+			s.Sessions[key] = value
+		}
+		return errAuthStoreUnavailable
+	}
+	return nil
+}
+
+func (a *authService) deleteStoredSession(id string, expectedExpiry ...time.Time) error {
+	if a.store == nil || strings.TrimSpace(id) == "" {
+		return errAuthStoreUnavailable
+	}
+	s := a.store
 	key := sessionIDHash(id)
+	if s.pg != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		tx, err := s.pg.Begin(ctx)
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		var email string
+		var expiresAt time.Time
+		// Read the account key without taking a row lock. All session
+		// mutations acquire the account advisory lock before locking/deleting
+		// session rows; taking FOR UPDATE here first would invert that order
+		// against password change/bulk revoke and can deadlock.
+		err = tx.QueryRow(ctx, `SELECT email,expires_at FROM auth_sessions WHERE id_hash=$1`, key).Scan(&email, &expiresAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		if len(expectedExpiry) > 0 && !expiresAt.Equal(expectedExpiry[0]) {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, normalizeEmail(email)); err != nil {
+			return errAuthStoreUnavailable
+		}
+		// Acquire the account lock before the DELETE row lock, then match the
+		// observed expiry snapshot. A concurrent refresh or revocation that
+		// wins the account lock first cannot be undone by this stale cleanup.
+		if len(expectedExpiry) > 0 {
+			if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash=$1 AND expires_at=$2`, key, expectedExpiry[0]); err != nil {
+				return errAuthStoreUnavailable
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash=$1`, key); err != nil {
+				return errAuthStoreUnavailable
+			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return errAuthStoreUnavailable
+		}
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	previous, existed := s.Sessions[key]
+	if existed && previous == nil {
+		return errAuthStoreUnavailable
+	}
+	if !existed {
+		return nil
+	}
+	if len(expectedExpiry) > 0 && !previous.ExpiresAt.Equal(expectedExpiry[0]) {
+		return nil
+	}
 	delete(s.Sessions, key)
 	if err := s.save(); err != nil {
-		if existed {
-			s.Sessions[key] = previous
-		}
+		s.Sessions[key] = previous
 		return errAuthStoreUnavailable
 	}
 	return nil

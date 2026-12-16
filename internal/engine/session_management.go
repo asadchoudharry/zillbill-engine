@@ -117,15 +117,17 @@ func legacySessionPublicID(idHash string) string {
 }
 
 func (a *authService) touchStoredSession(id string, now time.Time) error {
-	if a.store == nil {
-		return errors.New("session store unavailable")
+	if a.store == nil || strings.TrimSpace(id) == "" {
+		return errAuthStoreUnavailable
 	}
 	key := sessionIDHash(id)
 	if a.store.pg != nil {
-		tag, err := a.store.pg.Exec(context.Background(),
-			`UPDATE auth_sessions SET last_seen_at=$2 WHERE id_hash=$1`, key, now.UTC())
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		tag, err := a.store.pg.Exec(ctx,
+			`UPDATE auth_sessions SET last_seen_at=GREATEST(last_seen_at,$2) WHERE id_hash=$1`, key, now.UTC())
 		if err != nil {
-			return err
+			return errAuthStoreUnavailable
 		}
 		if tag.RowsAffected() == 0 {
 			return errManagedSessionNotFound
@@ -135,15 +137,22 @@ func (a *authService) touchStoredSession(id string, now time.Time) error {
 	s := a.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	stored := s.Sessions[key]
-	if stored == nil {
+	stored, exists := s.Sessions[key]
+	if !exists {
 		return errManagedSessionNotFound
 	}
+	if stored == nil {
+		return errAuthStoreUnavailable
+	}
 	old := stored.LastSeenAt
-	stored.LastSeenAt = now.UTC()
+	updated := now.UTC()
+	if !updated.After(old) {
+		return nil
+	}
+	stored.LastSeenAt = updated
 	if err := s.save(); err != nil {
 		stored.LastSeenAt = old
-		return err
+		return errAuthStoreUnavailable
 	}
 	return nil
 }
@@ -352,29 +361,41 @@ func (s *Store) updateCustomerProfile(ctx context.Context, email, name, phone st
 func (s *Store) listManagedSessions(ctx context.Context, email, currentHash string, now time.Time) ([]ManagedCustomerSession, error) {
 	email = normalizeEmail(email)
 	out := []ManagedCustomerSession{}
+	if s == nil || ctx == nil || ctx.Err() != nil {
+		return nil, errAuthStoreUnavailable
+	}
 	if s.pg != nil {
+		if ctx == nil {
+			return nil, errAuthStoreUnavailable
+		}
 		rows, err := s.pg.Query(ctx, `SELECT session_id,device_label,created_at,last_seen_at,expires_at,id_hash
-			FROM auth_sessions WHERE email=$1 AND expires_at>$2
-			ORDER BY last_seen_at DESC,created_at DESC`, email, now.UTC())
+			FROM auth_sessions WHERE lower(btrim(email))=$1 AND expires_at>$2
+			ORDER BY last_seen_at DESC,created_at DESC,id_hash DESC`, email, now.UTC())
 		if err != nil {
-			return nil, err
+			return nil, errAuthStoreUnavailable
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var item ManagedCustomerSession
 			var idHash string
 			if err := rows.Scan(&item.ID, &item.Device, &item.CreatedAt, &item.LastSeenAt, &item.ExpiresAt, &idHash); err != nil {
-				return nil, err
+				return nil, errAuthStoreUnavailable
 			}
 			item.Current = idHash == currentHash
 			out = append(out, item)
 		}
-		return out, rows.Err()
+		if err := rows.Err(); err != nil {
+			return nil, errAuthStoreUnavailable
+		}
+		return out, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, stored := range s.Sessions {
-		if stored.Email != email || !now.Before(stored.ExpiresAt) {
+		if stored == nil {
+			return nil, errAuthStoreUnavailable
+		}
+		if normalizeEmail(stored.Email) != email || !now.Before(stored.ExpiresAt) {
 			continue
 		}
 		id := stored.SessionID
@@ -394,19 +415,38 @@ func (s *Store) listManagedSessions(ctx context.Context, email, currentHash stri
 		}
 		out = append(out, ManagedCustomerSession{ID: id, Device: device, Current: key == currentHash, CreatedAt: created, LastSeenAt: last, ExpiresAt: stored.ExpiresAt})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].LastSeenAt.After(out[j].LastSeenAt) })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].LastSeenAt.Equal(out[j].LastSeenAt) {
+			return out[i].ID > out[j].ID
+		}
+		return out[i].LastSeenAt.After(out[j].LastSeenAt)
+	})
 	return out, nil
 }
 
 func (s *Store) revokeManagedSession(ctx context.Context, email, id string) (bool, error) {
 	email = normalizeEmail(email)
+	if s == nil || ctx == nil || ctx.Err() != nil || strings.TrimSpace(id) == "" {
+		return false, errAuthStoreUnavailable
+	}
 	if s.pg != nil {
+		tx, err := s.pg.Begin(ctx)
+		if err != nil {
+			return false, errAuthStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, email); err != nil {
+			return false, errAuthStoreUnavailable
+		}
 		var hash string
-		err := s.pg.QueryRow(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND session_id=$2 RETURNING id_hash`, email, id).Scan(&hash)
+		err = tx.QueryRow(ctx, `DELETE FROM auth_sessions WHERE lower(btrim(email))=$1 AND session_id=$2 RETURNING id_hash`, email, id).Scan(&hash)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, errManagedSessionNotFound
 		}
 		if err != nil || hash == "" {
+			return false, errAuthStoreUnavailable
+		}
+		if err := tx.Commit(ctx); err != nil {
 			return false, errAuthStoreUnavailable
 		}
 		return true, nil
@@ -414,7 +454,10 @@ func (s *Store) revokeManagedSession(ctx context.Context, email, id string) (boo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, stored := range s.Sessions {
-		if stored.Email != email {
+		if stored == nil {
+			return false, errAuthStoreUnavailable
+		}
+		if normalizeEmail(stored.Email) != email {
 			continue
 		}
 		publicID := stored.SessionID
@@ -428,7 +471,7 @@ func (s *Store) revokeManagedSession(ctx context.Context, email, id string) (boo
 				s.Sessions[key] = previous
 				return false, errAuthStoreUnavailable
 			}
-			return key != "", nil
+			return true, nil
 		}
 	}
 	return false, errManagedSessionNotFound
@@ -439,21 +482,32 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 	if currentHash == "" {
 		return 0, errCurrentSessionUnavailable
 	}
+	if s == nil || ctx == nil || ctx.Err() != nil {
+		return 0, errAuthStoreUnavailable
+	}
 	if s.pg != nil {
+		if ctx == nil {
+			return 0, errAuthStoreUnavailable
+		}
 		tx, err := s.pg.Begin(ctx)
 		if err != nil {
 			return 0, errAuthStoreUnavailable
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
+		// Match persistSession's account-scoped lock so a concurrent login
+		// cannot race the bulk-revoke DELETE and escape its serialization order.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, normalizeEmail(email)); err != nil {
+			return 0, errAuthStoreUnavailable
+		}
 		var exists int
-		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE email=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&exists)
+		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE lower(btrim(email))=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&exists)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, errCurrentSessionUnavailable
 		}
 		if err != nil {
 			return 0, errAuthStoreUnavailable
 		}
-		tag, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND id_hash<>$2`, email, currentHash)
+		tag, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE lower(btrim(email))=$1 AND id_hash<>$2`, email, currentHash)
 		if err != nil {
 			return 0, errAuthStoreUnavailable
 		}
@@ -464,13 +518,27 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current := s.Sessions[currentHash]
-	if current == nil || current.Email != email {
+	current, exists := s.Sessions[currentHash]
+	if !exists {
 		return 0, errCurrentSessionUnavailable
+	}
+	if current == nil {
+		return 0, errAuthStoreUnavailable
+	}
+	if normalizeEmail(current.Email) != email {
+		return 0, errCurrentSessionUnavailable
+	}
+	// Validate the complete JSON snapshot before mutating any record. A nil
+	// entry means the backing store is corrupt; do not partially revoke other
+	// sessions and then return an error.
+	for _, stored := range s.Sessions {
+		if stored == nil {
+			return 0, errAuthStoreUnavailable
+		}
 	}
 	removed := map[string]*StoredSession{}
 	for key, stored := range s.Sessions {
-		if stored.Email == email && key != currentHash {
+		if normalizeEmail(stored.Email) == email && key != currentHash {
 			removed[key] = stored
 			delete(s.Sessions, key)
 		}
@@ -486,6 +554,9 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 
 func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPassword, newPassword, currentHash string, now time.Time) (int64, error) {
 	email = normalizeEmail(email)
+	if s == nil || ctx == nil || ctx.Err() != nil {
+		return 0, errAuthStoreUnavailable
+	}
 	if currentHash == "" {
 		return 0, errCurrentSessionUnavailable
 	}
@@ -499,24 +570,37 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 	if s.pg != nil {
 		tx, err := s.pg.Begin(ctx)
 		if err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
-		defer tx.Rollback(ctx)
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, email); err != nil {
+			return 0, errAuthStoreUnavailable
+		}
 		var currentSession int
-		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE email=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&currentSession)
+		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE lower(btrim(email))=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&currentSession)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, errCurrentSessionUnavailable
 		}
 		if err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
-		var existing string
-		err = tx.QueryRow(ctx, `SELECT password_hash FROM auth_users WHERE email=$1 FOR UPDATE`, email).Scan(&existing)
-		if errors.Is(err, pgx.ErrNoRows) {
+		var identityCount int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM auth_users WHERE lower(btrim(email))=$1`, email).Scan(&identityCount); err != nil {
+			return 0, errAuthStoreUnavailable
+		}
+		if identityCount == 0 {
 			return 0, errPasswordNotSet
 		}
+		// JSON storage rejects ambiguous normalized identities. Apply the same
+		// fail-closed rule to legacy PostgreSQL rows whose raw UNIQUE email
+		// values differ only by case or surrounding whitespace.
+		if identityCount != 1 {
+			return 0, errAuthStoreUnavailable
+		}
+		var existing string
+		err = tx.QueryRow(ctx, `SELECT password_hash FROM auth_users WHERE lower(btrim(email))=$1 FOR UPDATE`, email).Scan(&existing)
 		if err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		if existing == "" {
 			return 0, errPasswordNotSet
@@ -524,29 +608,40 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 		if ok, _ := verifyPassword(existing, currentPassword); !ok {
 			return 0, errCurrentPassword
 		}
-		if _, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash=$2,failed_attempts=0,locked_until=NULL WHERE email=$1`, email, newHash); err != nil {
-			return 0, err
+		if _, err = tx.Exec(ctx, `UPDATE auth_users SET password_hash=$2,failed_attempts=0,locked_until=NULL WHERE lower(btrim(email))=$1`, email, newHash); err != nil {
+			return 0, errAuthStoreUnavailable
 		}
-		tag, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND id_hash<>$2`, email, currentHash)
+		tag, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE lower(btrim(email))=$1 AND id_hash<>$2`, email, currentHash)
 		if err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		if err = tx.Commit(ctx); err != nil {
-			return 0, err
+			return 0, errAuthStoreUnavailable
 		}
 		return tag.RowsAffected(), nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current := s.Sessions[currentHash]
-	if current == nil || current.Email != email {
+	current, exists := s.Sessions[currentHash]
+	if !exists {
+		return 0, errCurrentSessionUnavailable
+	}
+	if current == nil {
+		return 0, errAuthStoreUnavailable
+	}
+	if normalizeEmail(current.Email) != email {
 		return 0, errCurrentSessionUnavailable
 	}
 	var user *AuthUser
 	for _, u := range s.AuthUsers {
-		if u.Email == email {
+		if u == nil {
+			return 0, errAuthStoreUnavailable
+		}
+		if normalizeEmail(u.Email) == email {
+			if user != nil {
+				return 0, errAuthStoreUnavailable
+			}
 			user = u
-			break
 		}
 	}
 	if user == nil || user.PasswordHash == "" {
@@ -561,7 +656,11 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 	user.FailedAttempts = 0
 	user.LockedUntil = nil
 	for key, v := range s.Sessions {
-		if v.Email == email && key != currentHash {
+		if v == nil {
+			*user = old
+			return 0, errAuthStoreUnavailable
+		}
+		if normalizeEmail(v.Email) == email && key != currentHash {
 			removed[key] = v
 			delete(s.Sessions, key)
 		}
@@ -571,7 +670,7 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 		for k, v := range removed {
 			s.Sessions[k] = v
 		}
-		return 0, err
+		return 0, errAuthStoreUnavailable
 	}
 	return int64(len(removed)), nil
 }
