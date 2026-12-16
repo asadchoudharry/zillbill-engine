@@ -401,7 +401,7 @@ func (s *Store) listManagedSessions(ctx context.Context, email, currentHash stri
 		if stored == nil {
 			return nil, errAuthStoreUnavailable
 		}
-		if stored.Email != email || !now.Before(stored.ExpiresAt) {
+		if normalizeEmail(stored.Email) != email || !now.Before(stored.ExpiresAt) {
 			continue
 		}
 		id := stored.SessionID
@@ -463,7 +463,7 @@ func (s *Store) revokeManagedSession(ctx context.Context, email, id string) (boo
 		if stored == nil {
 			return false, errAuthStoreUnavailable
 		}
-		if stored.Email != email {
+		if normalizeEmail(stored.Email) != email {
 			continue
 		}
 		publicID := stored.SessionID
@@ -531,7 +531,7 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 	if current == nil {
 		return 0, errAuthStoreUnavailable
 	}
-	if current.Email != email {
+	if normalizeEmail(current.Email) != email {
 		return 0, errCurrentSessionUnavailable
 	}
 	// Validate the complete JSON snapshot before mutating any record. A nil
@@ -544,7 +544,7 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 	}
 	removed := map[string]*StoredSession{}
 	for key, stored := range s.Sessions {
-		if stored.Email == email && key != currentHash {
+		if normalizeEmail(stored.Email) == email && key != currentHash {
 			removed[key] = stored
 			delete(s.Sessions, key)
 		}
@@ -656,7 +656,7 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 			*user = old
 			return 0, errAuthStoreUnavailable
 		}
-		if v.Email == email && key != currentHash {
+		if normalizeEmail(v.Email) == email && key != currentHash {
 			removed[key] = v
 			delete(s.Sessions, key)
 		}
