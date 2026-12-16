@@ -2492,7 +2492,7 @@ func TestPostgresRegistrationRejectsLegacyPaddedTenantAccount(t *testing.T) {
 	ctx:=context.Background()
 	const email="pg-legacy-account-registration@example.test"
 	accountID:=newID()
-	if _,err:=s.pg.Exec(ctx,"INSERT INTO accounts(id,email,owner_name,restaurant,slug,created_at) VALUES($1,$2,'Legacy','Legacy Cafe',$3,now())",accountID," "+strings.ToUpper(email)+" ","legacy-"+accountID[:8]);err!=nil{t.Fatal(err)}
+	if _,err:=s.pg.Exec(ctx,"INSERT INTO accounts(id,email,restaurant_name,slug,password_hash,created_at) VALUES($1,$2,'Legacy Cafe',$3,'legacy-test-hash',now())",accountID," "+strings.ToUpper(email)+" ","legacy-"+accountID[:8]);err!=nil{t.Fatal(err)}
 	defer func(){_,_=s.pg.Exec(context.Background(),"DELETE FROM accounts WHERE id=$1",accountID)}()
 	if _,err:=s.RegisterAuthUser(ctx,"New",email,"","NewStrongPass123",time.Now());!errors.Is(err,errAuthExists){t.Fatalf("PostgreSQL register against padded tenant account=%v, want errAuthExists",err)}
 	var count int
