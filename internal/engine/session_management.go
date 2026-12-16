@@ -436,12 +436,23 @@ func (s *Store) revokeManagedSession(ctx context.Context, email, id string) (boo
 		return false, errAuthStoreUnavailable
 	}
 	if s.pg != nil {
+		tx, err := s.pg.Begin(ctx)
+		if err != nil {
+			return false, errAuthStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, email); err != nil {
+			return false, errAuthStoreUnavailable
+		}
 		var hash string
-		err := s.pg.QueryRow(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND session_id=$2 RETURNING id_hash`, email, id).Scan(&hash)
+		err = tx.QueryRow(ctx, `DELETE FROM auth_sessions WHERE email=$1 AND session_id=$2 RETURNING id_hash`, email, id).Scan(&hash)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, errManagedSessionNotFound
 		}
 		if err != nil || hash == "" {
+			return false, errAuthStoreUnavailable
+		}
+		if err := tx.Commit(ctx); err != nil {
 			return false, errAuthStoreUnavailable
 		}
 		return true, nil
@@ -568,6 +579,9 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 			return 0, errAuthStoreUnavailable
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, email); err != nil {
+			return 0, errAuthStoreUnavailable
+		}
 		var currentSession int
 		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE email=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&currentSession)
 		if errors.Is(err, pgx.ErrNoRows) {
