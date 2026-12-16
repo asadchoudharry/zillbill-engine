@@ -3142,10 +3142,10 @@ func TestLogoutSuccessEvictsAllDuplicateCookieCacheEntries(t *testing.T) {
     if rec.Code != http.StatusOK { t.Fatalf("logout HTTP=%d body=%s, want 200", rec.Code, rec.Body.String()) }
     if len(s.Sessions) != 0 { t.Fatalf("successful logout left %d durable sessions", len(s.Sessions)) }
     auth.mu.Lock()
-    defer auth.mu.Unlock()
     for _, id := range ids {
-        if _, exists := auth.sessions[id]; exists { t.Fatalf("successful logout retained cache entry for cookie %q", id) }
+        if _, exists := auth.sessions[id]; exists { auth.mu.Unlock(); t.Fatalf("successful logout retained cache entry for cookie %q", id) }
     }
+    auth.mu.Unlock()
     cleared := 0
     for _, cookie := range rec.Result().Cookies() {
         if cookie.Name == sessionCookieName && cookie.MaxAge < 0 { cleared++ }
