@@ -1815,3 +1815,38 @@ func TestPostgresHTTPIndividualRevokeFailureReturns503WithoutClearingCookies(t *
 	if err := s.pg.QueryRow(context.Background(), "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", targetHash).Scan(&count); err != nil { t.Fatal(err) }
 	if count != 1 { t.Fatalf("failed PostgreSQL HTTP revoke left %d session records, want 1", count) }
 }
+
+
+func TestPostgresExpiredSessionCleanupFailureReturns503AndRetainsRow(t *testing.T) {
+	s, _ := billingTestStores(t)
+	auth := newAuthService(OIDCConfig{}, nil)
+	auth.store = s
+	h := handlerWithAuth(s, OIDCConfig{}, auth)
+	cookieID := "pg-expired-cleanup-" + newID()
+	email := "pg-expired-cleanup@example.test"
+	if err := auth.persistSession(cookieID, &session{
+		Email:email, SessionID:"expired-cleanup-public",
+		ExpiresAt:time.Now().Add(-time.Minute),
+	}); err != nil { t.Fatal(err) }
+	targetHash := sessionIDHash(cookieID)
+	triggerName := "zillbill_expired_cleanup_fail_" + newID()
+	functionName := triggerName + "_fn"
+	if _, err := s.pg.Exec(context.Background(), "CREATE FUNCTION "+functionName+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '"+targetHash+"' THEN RAISE EXCEPTION 'synthetic expired cleanup failure'; END IF; RETURN OLD; END $$"); err != nil { t.Fatal(err) }
+	if _, err := s.pg.Exec(context.Background(), "CREATE TRIGGER "+triggerName+" BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION "+functionName+"()"); err != nil { t.Fatal(err) }
+	t.Cleanup(func() {
+		_, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS "+triggerName+" ON auth_sessions")
+		_, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS "+functionName+"()")
+		_, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash=$1", targetHash)
+	})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expired PostgreSQL cleanup HTTP=%d body=%s, want 503", rec.Code, rec.Body)
+	}
+	if len(rec.Result().Cookies()) != 0 { t.Fatal("failed expiry cleanup emitted cookie invalidation headers") }
+	var count int
+	if err := s.pg.QueryRow(context.Background(), "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", targetHash).Scan(&count); err != nil { t.Fatal(err) }
+	if count != 1 { t.Fatalf("failed expiry cleanup left %d rows, want expired session retained", count) }
+}
