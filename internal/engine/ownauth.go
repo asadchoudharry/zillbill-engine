@@ -93,8 +93,8 @@ func (s *Store) RegisterAuthUser(name, email, phone, password string, now time.T
 	if s.pg != nil {
 		ctx := context.Background()
 		var exists bool
-		if err := s.pg.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM auth_users WHERE email=$1)
-			OR EXISTS(SELECT 1 FROM accounts WHERE lower(email)=$1)`, email).Scan(&exists); err != nil {
+		if err := s.pg.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM auth_users WHERE lower(btrim(email))=$1)
+			OR EXISTS(SELECT 1 FROM accounts WHERE lower(btrim(email))=$1)`, email).Scan(&exists); err != nil {
 			return nil, err
 		}
 		if exists {
@@ -115,7 +115,7 @@ func (s *Store) RegisterAuthUser(name, email, phone, password string, now time.T
 		s.AuthUsers = map[string]*AuthUser{}
 	}
 	for _, x := range s.AuthUsers {
-		if x.Email == email {
+		if normalizeEmail(x.Email) == email {
 			return nil, errAuthExists
 		}
 	}
@@ -289,9 +289,19 @@ func (s *Store) SetOwnPassword(email, name, password string, now time.Time) erro
 		return err
 	}
 	if s.pg != nil {
+		var identityCount int
+		if err := s.pg.QueryRow(context.Background(), `SELECT count(*) FROM auth_users WHERE lower(btrim(email))=$1`, email).Scan(&identityCount); err != nil {
+			return errAuthStoreUnavailable
+		}
+		if identityCount > 1 {
+			return errAuthStoreUnavailable
+		}
+		if identityCount == 1 {
+			return errAuthExists
+		}
 		tag, err := s.pg.Exec(context.Background(), `INSERT INTO auth_users(id,email,name,phone,password_hash,created_at)
 			SELECT $1,$2,COALESCE(NULLIF(p.display_name,''),$3),COALESCE(p.phone,''),$4,$5
-			FROM (SELECT 1) seed LEFT JOIN customer_profiles p ON p.email=$2
+			FROM (SELECT 1) seed LEFT JOIN customer_profiles p ON lower(btrim(p.email))=$2
 			ON CONFLICT(email) DO NOTHING`,
 			newID(), email, strings.TrimSpace(name), hash, now)
 		if err == nil && tag.RowsAffected() == 0 {
@@ -305,7 +315,7 @@ func (s *Store) SetOwnPassword(email, name, password string, now time.Time) erro
 		s.AuthUsers = map[string]*AuthUser{}
 	}
 	for _, u := range s.AuthUsers {
-		if u.Email == email {
+		if normalizeEmail(u.Email) == email {
 			return errAuthExists
 		}
 	}

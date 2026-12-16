@@ -915,52 +915,605 @@ func TestPostgresBulkSessionRevocationTriggerFailureRollsBackAllRows(t *testing.
 	}
 }
 
-
 func TestJSONLegacyMixedCaseSessionEmailSupportsRevocationAndPasswordChange(t *testing.T) {
 	s, err := NewStore("")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	const email = "owner@example.test"
-	user := &AuthUser{ID:"legacy-json-owner",Email:" Owner@Example.Test ",Name:"Owner",PasswordHash:regressionLegacyPasswordHash("OldPass123")}
+	user := &AuthUser{ID: "legacy-json-owner", Email: " Owner@Example.Test ", Name: "Owner", PasswordHash: regressionLegacyPasswordHash("OldPass123")}
 	s.AuthUsers[user.ID] = user
 	currentHash, otherHash := "legacy-json-current", "legacy-json-other"
-	current := &StoredSession{Email:" OWNER@EXAMPLE.TEST ",SessionID:"legacy-current",ExpiresAt:time.Now().Add(time.Hour)}
-	other := &StoredSession{Email:"Owner@Example.Test",SessionID:"legacy-other",ExpiresAt:time.Now().Add(time.Hour)}
-	s.Sessions[currentHash],s.Sessions[otherHash]=current,other
-	if revoked,err:=s.revokeManagedSession(context.Background(),email,"legacy-other");err!=nil||!revoked{t.Fatalf("legacy JSON individual revoke=(%v,%v)",revoked,err)}
-	count,err:=s.changeCustomerPassword(context.Background(),email,"OldPass123","NewStrongPass123",currentHash,time.Now())
-	if err!=nil||count!=0{t.Fatalf("legacy JSON password change=(%d,%v), want current retained and no other sessions",count,err)}
-	if ok,_:=verifyPassword(user.PasswordHash,"NewStrongPass123");!ok{t.Fatal("legacy JSON password identity did not update")}
-	if s.Sessions[currentHash]!=current{t.Fatal("legacy JSON current session was not preserved")}
-	if _,ok:=s.Sessions[otherHash];ok{t.Fatal("legacy JSON revoked session remains")}
+	current := &StoredSession{Email: " OWNER@EXAMPLE.TEST ", SessionID: "legacy-current", ExpiresAt: time.Now().Add(time.Hour)}
+	other := &StoredSession{Email: "Owner@Example.Test", SessionID: "legacy-other", ExpiresAt: time.Now().Add(time.Hour)}
+	s.Sessions[currentHash], s.Sessions[otherHash] = current, other
+	if revoked, err := s.revokeManagedSession(context.Background(), email, "legacy-other"); err != nil || !revoked {
+		t.Fatalf("legacy JSON individual revoke=(%v,%v)", revoked, err)
+	}
+	count, err := s.changeCustomerPassword(context.Background(), email, "OldPass123", "NewStrongPass123", currentHash, time.Now())
+	if err != nil || count != 0 {
+		t.Fatalf("legacy JSON password change=(%d,%v), want current retained and no other sessions", count, err)
+	}
+	if ok, _ := verifyPassword(user.PasswordHash, "NewStrongPass123"); !ok {
+		t.Fatal("legacy JSON password identity did not update")
+	}
+	if s.Sessions[currentHash] != current {
+		t.Fatal("legacy JSON current session was not preserved")
+	}
+	if _, ok := s.Sessions[otherHash]; ok {
+		t.Fatal("legacy JSON revoked session remains")
+	}
 }
 
 func TestPostgresLegacyMixedCaseSessionEmailSupportsListRevokeAndPasswordChange(t *testing.T) {
-	s,_:=billingTestStores(t)
-	ctx:=context.Background()
-	normalizedEmail:="legacy-pg-session-"+newID()+"@example.test"
-	legacyEmail:="  "+strings.ToUpper(normalizedEmail)+"  "
-	userID:="legacy-pg-owner-"+newID()
-	oldPassword,newPassword:="OldPass123","NewStrongPass123"
-	if _,err:=s.pg.Exec(ctx,"INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())",userID,legacyEmail,regressionLegacyPasswordHash(oldPassword));err!=nil{t.Fatal(err)}
-	ids:=[]string{"legacy-pg-current-"+newID(),"legacy-pg-other-"+newID(),"legacy-pg-individual-"+newID()}
-	publicIDs:=[]string{"legacy-current-public","legacy-other-public","legacy-individual-public"}
-	for i,id:=range ids {
-		if _,err:=s.pg.Exec(ctx,`INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label)
-			VALUES($1,$2,'Owner',false,$3,$4,$5,$6,$6,'Legacy device')`,sessionIDHash(id),legacyEmail,time.Now().Add(time.Hour),"own:"+normalizedEmail,publicIDs[i],time.Now().UTC());err!=nil{t.Fatal(err)}
+	s, _ := billingTestStores(t)
+	ctx := context.Background()
+	normalizedEmail := "legacy-pg-session-" + newID() + "@example.test"
+	legacyEmail := "  " + strings.ToUpper(normalizedEmail) + "  "
+	userID := "legacy-pg-owner-" + newID()
+	oldPassword, newPassword := "OldPass123", "NewStrongPass123"
+	if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())", userID, legacyEmail, regressionLegacyPasswordHash(oldPassword)); err != nil {
+		t.Fatal(err)
 	}
-	defer func(){_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_sessions WHERE id_hash IN ($1,$2,$3)",sessionIDHash(ids[0]),sessionIDHash(ids[1]),sessionIDHash(ids[2]));_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_users WHERE id=$1",userID)}()
-	listed,err:=s.listManagedSessions(ctx,normalizedEmail,sessionIDHash(ids[0]),time.Now())
-	if err!=nil||len(listed)!=3{t.Fatalf("legacy PostgreSQL list count=%d err=%v, want 3",len(listed),err)}
-	revoked,err:=s.revokeManagedSession(ctx,normalizedEmail,publicIDs[2])
-	if err!=nil||!revoked{t.Fatalf("legacy PostgreSQL individual revoke=(%v,%v)",revoked,err)}
-	bulkCount,err:=s.revokeOtherManagedSessions(ctx,normalizedEmail,sessionIDHash(ids[0]))
-	if err!=nil||bulkCount!=1{t.Fatalf("legacy PostgreSQL bulk revoke=(%d,%v), want 1",bulkCount,err)}
-	changed,err:=s.changeCustomerPassword(ctx,normalizedEmail,oldPassword,newPassword,sessionIDHash(ids[0]),time.Now())
-	if err!=nil||changed!=0{t.Fatalf("legacy PostgreSQL password change=(%d,%v), want 0",changed,err)}
+	ids := []string{"legacy-pg-current-" + newID(), "legacy-pg-other-" + newID(), "legacy-pg-individual-" + newID()}
+	publicIDs := []string{"legacy-current-public", "legacy-other-public", "legacy-individual-public"}
+	for i, id := range ids {
+		if _, err := s.pg.Exec(ctx, `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label)
+			VALUES($1,$2,'Owner',false,$3,$4,$5,$6,$6,'Legacy device')`, sessionIDHash(id), legacyEmail, time.Now().Add(time.Hour), "own:"+normalizedEmail, publicIDs[i], time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		_, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash IN ($1,$2,$3)", sessionIDHash(ids[0]), sessionIDHash(ids[1]), sessionIDHash(ids[2]))
+		_, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE id=$1", userID)
+	}()
+	listed, err := s.listManagedSessions(ctx, normalizedEmail, sessionIDHash(ids[0]), time.Now())
+	if err != nil || len(listed) != 3 {
+		t.Fatalf("legacy PostgreSQL list count=%d err=%v, want 3", len(listed), err)
+	}
+	revoked, err := s.revokeManagedSession(ctx, normalizedEmail, publicIDs[2])
+	if err != nil || !revoked {
+		t.Fatalf("legacy PostgreSQL individual revoke=(%v,%v)", revoked, err)
+	}
+	bulkCount, err := s.revokeOtherManagedSessions(ctx, normalizedEmail, sessionIDHash(ids[0]))
+	if err != nil || bulkCount != 1 {
+		t.Fatalf("legacy PostgreSQL bulk revoke=(%d,%v), want 1", bulkCount, err)
+	}
+	changed, err := s.changeCustomerPassword(ctx, normalizedEmail, oldPassword, newPassword, sessionIDHash(ids[0]), time.Now())
+	if err != nil || changed != 0 {
+		t.Fatalf("legacy PostgreSQL password change=(%d,%v), want 0", changed, err)
+	}
 	var storedHash string
-	if err:=s.pg.QueryRow(ctx,"SELECT password_hash FROM auth_users WHERE id=$1",userID).Scan(&storedHash);err!=nil{t.Fatal(err)}
-	if ok,_:=verifyPassword(storedHash,newPassword);!ok{t.Fatal("legacy PostgreSQL password identity did not update")}
+	if err := s.pg.QueryRow(ctx, "SELECT password_hash FROM auth_users WHERE id=$1", userID).Scan(&storedHash); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := verifyPassword(storedHash, newPassword); !ok {
+		t.Fatal("legacy PostgreSQL password identity did not update")
+	}
 	var remaining int
-	if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE lower(btrim(email))=$1",normalizedEmail).Scan(&remaining);err!=nil{t.Fatal(err)}
-	if remaining!=1{t.Fatalf("legacy PostgreSQL remaining sessions=%d, want current session only",remaining)}
+	if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE lower(btrim(email))=$1", normalizedEmail).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != 1 {
+		t.Fatalf("legacy PostgreSQL remaining sessions=%d, want current session only", remaining)
+	}
+}
+
+func TestJSONPasswordChangeRejectsAmbiguousNormalizedAuthUsersWithoutMutation(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const email = "json-ambiguous-password@example.test"
+	first := &AuthUser{ID: "json-ambiguous-first", Email: email, Name: "First", PasswordHash: regressionLegacyPasswordHash("OldPass123")}
+	second := &AuthUser{ID: "json-ambiguous-second", Email: " " + strings.ToUpper(email) + " ", Name: "Second", PasswordHash: regressionLegacyPasswordHash("OldPass123")}
+	s.AuthUsers[first.ID], s.AuthUsers[second.ID] = first, second
+	currentHash := "json-ambiguous-current"
+	otherHash := "json-ambiguous-other"
+	current := &StoredSession{Email: email, SessionID: "current", ExpiresAt: time.Now().Add(time.Hour)}
+	other := &StoredSession{Email: email, SessionID: "other", ExpiresAt: time.Now().Add(time.Hour)}
+	s.Sessions[currentHash], s.Sessions[otherHash] = current, other
+	count, err := s.changeCustomerPassword(context.Background(), email, "OldPass123", "NewStrongPass123", currentHash, time.Now())
+	if count != 0 || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("JSON ambiguous password change=(%d,%v), want storage unavailable", count, err)
+	}
+	for _, user := range []*AuthUser{first, second} {
+		if ok, _ := verifyPassword(user.PasswordHash, "OldPass123"); !ok {
+			t.Fatalf("ambiguous JSON identity %s password mutated", user.ID)
+		}
+	}
+	if s.Sessions[currentHash] != current || s.Sessions[otherHash] != other {
+		t.Fatal("ambiguous JSON identity changed session set")
+	}
+}
+
+func TestJSONHTTPPasswordChangeAmbiguousIdentityReturns503WithoutCookieClear(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := newAuthService(OIDCConfig{}, nil)
+	auth.store = s
+	h := handlerWithAuth(s, OIDCConfig{}, auth)
+	const email = "json-http-ambiguous-password@example.test"
+	first := &AuthUser{ID: "json-http-ambiguous-first", Email: email, Name: "First", PasswordHash: regressionLegacyPasswordHash("OldPass123")}
+	second := &AuthUser{ID: "json-http-ambiguous-second", Email: " " + strings.ToUpper(email) + " ", Name: "Second", PasswordHash: regressionLegacyPasswordHash("OldPass123")}
+	s.AuthUsers[first.ID], s.AuthUsers[second.ID] = first, second
+	cookieID := "json-http-ambiguous-cookie"
+	if err := auth.persistSession(cookieID, &session{Email: email, SessionID: "current", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/customer/password/change", strings.NewReader(`{"current_password":"OldPass123","new_password":"NewStrongPass123"}`))
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookieID})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ambiguous JSON HTTP password change=%d body=%s, want 503", rec.Code, rec.Body)
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatal("ambiguous JSON password change emitted cookie invalidation")
+	}
+	for _, user := range []*AuthUser{first, second} {
+		if ok, _ := verifyPassword(user.PasswordHash, "OldPass123"); !ok {
+			t.Fatalf("ambiguous JSON HTTP identity %s password mutated", user.ID)
+		}
+	}
+	if s.Sessions[sessionIDHash(cookieID)] == nil {
+		t.Fatal("ambiguous JSON HTTP password change removed current session")
+	}
+}
+
+func TestPostgresHTTPPasswordChangeAmbiguousIdentityReturns503WithoutCookieClear(t *testing.T) {
+	s, _ := billingTestStores(t)
+	auth := newAuthService(OIDCConfig{}, nil)
+	auth.store = s
+	h := handlerWithAuth(s, OIDCConfig{}, auth)
+	ctx := context.Background()
+	const email = "pg-http-ambiguous-password@example.test"
+	firstID, secondID := newID(), newID()
+	oldHash := regressionLegacyPasswordHash("OldPass123")
+	if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'First','111',$3,now()),($4,$5,'Second','222',$6,now())", firstID, email, oldHash, secondID, " "+strings.ToUpper(email)+" ", oldHash); err != nil {
+		t.Fatal(err)
+	}
+	cookieID := "pg-http-ambiguous-cookie-" + newID()
+	if err := auth.persistSession(cookieID, &session{Email: email, SessionID: "pg-current", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID))
+		_, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE id IN ($1,$2)", firstID, secondID)
+	}()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/customer/password/change", strings.NewReader(`{"current_password":"OldPass123","new_password":"NewStrongPass123"}`))
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookieID})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ambiguous PostgreSQL HTTP password change=%d body=%s, want 503", rec.Code, rec.Body)
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatal("ambiguous PostgreSQL HTTP password change emitted cookie invalidation")
+	}
+	for _, id := range []string{firstID, secondID} {
+		var got string
+		if err := s.pg.QueryRow(ctx, "SELECT password_hash FROM auth_users WHERE id=$1", id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if ok, _ := verifyPassword(got, "OldPass123"); !ok {
+			t.Fatalf("ambiguous PostgreSQL HTTP identity %s password mutated", id)
+		}
+	}
+	var count int
+	if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID)).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("ambiguous PostgreSQL HTTP password change left %d current rows, want 1", count)
+	}
+}
+
+func TestJSONConcurrentSessionCreateAndLogoutSerializeForSameCookie(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	cookieID := "json-login-logout-race"
+	if err := a.persistSession(cookieID, &session{Email: "login-logout@example.test", SessionID: "before", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var createErr, logoutErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		createErr = a.persistSession(cookieID, &session{Email: "login-logout@example.test", SessionID: "after", ExpiresAt: time.Now().Add(time.Hour)})
+	}()
+	go func() { defer wg.Done(); <-start; logoutErr = s.deleteStoredSessions([]string{cookieID}) }()
+	close(start)
+	wg.Wait()
+	if logoutErr != nil {
+		t.Fatalf("JSON logout=%v", logoutErr)
+	}
+	stored := s.Sessions[sessionIDHash(cookieID)]
+	if createErr == nil {
+		if stored == nil || stored.SessionID != "after" {
+			t.Fatal("login succeeded after serialized logout but new session is missing")
+		}
+	} else {
+		if !errors.Is(createErr, errAuthStoreUnavailable) {
+			t.Fatalf("JSON concurrent create error=%v", createErr)
+		}
+		if stored != nil {
+			t.Fatal("logout completed after rejected duplicate create but old session remains")
+		}
+	}
+}
+
+func TestPostgresConcurrentSessionCreateAndLogoutSerializeForSameCookie(t *testing.T) {
+	s, _ := billingTestStores(t)
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cookieID := "pg-login-logout-race-" + newID()
+	if err := a.persistSession(cookieID, &session{Email: "pg-login-logout@example.test", SessionID: "before", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	key := sessionIDHash(cookieID)
+	defer func() { _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash=$1", key) }()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var createErr, logoutErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		createErr = a.persistSession(cookieID, &session{Email: "pg-login-logout@example.test", SessionID: "after", ExpiresAt: time.Now().Add(time.Hour)})
+	}()
+	go func() { defer wg.Done(); <-start; logoutErr = s.deleteStoredSessions([]string{cookieID}) }()
+	close(start)
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("PostgreSQL create/logout deadlocked on account lock")
+	}
+	if logoutErr != nil {
+		t.Fatalf("PostgreSQL logout=%v", logoutErr)
+	}
+	var count int
+	var sessionID string
+	err := s.pg.QueryRow(ctx, "SELECT count(*),COALESCE(max(session_id),'') FROM auth_sessions WHERE id_hash=$1", key).Scan(&count, &sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if createErr == nil {
+		if count != 1 || sessionID != "after" {
+			t.Fatalf("login succeeded after serialized logout but row count/session=%d/%q", count, sessionID)
+		}
+	} else {
+		if !errors.Is(createErr, errAuthStoreUnavailable) {
+			t.Fatalf("PostgreSQL concurrent create error=%v", createErr)
+		}
+		if count != 0 {
+			t.Fatalf("logout completed after rejected duplicate create but %d old rows remain", count)
+		}
+	}
+}
+
+func TestJSONHTTPBulkRevokeSaveFailureReturns503AndRestoresAllSessions(t *testing.T) {
+	s := newJSONSaveFailureStore(t)
+	auth := newAuthService(OIDCConfig{}, nil)
+	auth.store = s
+	h := handlerWithAuth(s, OIDCConfig{}, auth)
+	const email = "json-http-bulk-revoke-failure@example.test"
+	cookieID := "json-http-bulk-current"
+	currentHash := sessionIDHash(cookieID)
+	current := &StoredSession{Email: email, SessionID: "current", ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now(), LastSeenAt: time.Now()}
+	other := &StoredSession{Email: email, SessionID: "other", ExpiresAt: time.Now().Add(time.Hour)}
+	s.Sessions[currentHash] = current
+	s.Sessions["json-http-bulk-other"] = other
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/customer/sessions", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookieID})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("JSON bulk revoke HTTP=%d body=%s, want 503", rec.Code, rec.Body)
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatal("failed JSON bulk revoke emitted cookie invalidation")
+	}
+	if s.Sessions[currentHash] != current || s.Sessions["json-http-bulk-other"] != other {
+		t.Fatal("failed JSON bulk revoke did not restore complete session set")
+	}
+}
+
+func TestPostgresHTTPBulkRevokeFailureReturns503AndPreservesAllSessions(t *testing.T) {
+	s, _ := billingTestStores(t)
+	auth := newAuthService(OIDCConfig{}, nil)
+	auth.store = s
+	h := handlerWithAuth(s, OIDCConfig{}, auth)
+	ctx := context.Background()
+	const email = "pg-http-bulk-revoke-failure@example.test"
+	currentID := "pg-http-bulk-current-" + newID()
+	otherID := "pg-http-bulk-other-" + newID()
+	for _, item := range []struct{ id, sid string }{{currentID, "current"}, {otherID, "other"}} {
+		if err := auth.persistSession(item.id, &session{Email: email, SessionID: item.sid, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	currentHash, otherHash := sessionIDHash(currentID), sessionIDHash(otherID)
+	triggerName := "zillbill_http_bulk_revoke_fail_" + newID()
+	functionName := triggerName + "_fn"
+	if _, err := s.pg.Exec(ctx, "CREATE FUNCTION "+functionName+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '"+otherHash+"' THEN RAISE EXCEPTION 'synthetic HTTP bulk revoke failure'; END IF; RETURN OLD; END $$"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pg.Exec(ctx, "CREATE TRIGGER "+triggerName+" BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION "+functionName+"()"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS "+triggerName+" ON auth_sessions")
+		_, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS "+functionName+"()")
+		_, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)", currentHash, otherHash)
+	})
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/customer/sessions", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: currentID})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("PostgreSQL bulk revoke HTTP=%d body=%s, want 503", rec.Code, rec.Body)
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatal("failed PostgreSQL bulk revoke emitted cookie invalidation")
+	}
+	for _, hash := range []string{currentHash, otherHash} {
+		var count int
+		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", hash).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Fatalf("failed PostgreSQL bulk revoke left %d rows for hash %s, want 1", count, hash)
+		}
+	}
+}
+
+func TestJSONRegistrationAndPasswordMigrationRejectLegacyNormalizedIdentity(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const email = "legacy-identity-write@example.test"
+	legacy := &AuthUser{ID: "legacy-padded-user", Email: " " + strings.ToUpper(email) + " ", Name: "Legacy", PasswordHash: regressionLegacyPasswordHash("OldPass123")}
+	s.AuthUsers[legacy.ID] = legacy
+	if _, err := s.RegisterAuthUser("New", email, "", "NewStrongPass123", time.Now()); !errors.Is(err, errAuthExists) {
+		t.Fatalf("JSON register against padded legacy auth identity=%v, want errAuthExists", err)
+	}
+	if err := s.SetOwnPassword(email, "New", "NewStrongPass123", time.Now()); !errors.Is(err, errAuthExists) {
+		t.Fatalf("JSON password migration against padded legacy identity=%v, want errAuthExists", err)
+	}
+	if len(s.AuthUsers) != 1 || s.AuthUsers[legacy.ID] != legacy {
+		t.Fatal("JSON duplicate identity write mutated auth-user set")
+	}
+}
+
+func TestJSONRegistrationRejectsLegacyPaddedTenantAccount(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const email = "legacy-account-registration@example.test"
+	s.Accounts["legacy-account"] = &Account{ID: "legacy-account", Email: " " + strings.ToUpper(email) + " ", Restaurant: "Legacy"}
+	if _, err := s.RegisterAuthUser("New", email, "", "NewStrongPass123", time.Now()); !errors.Is(err, errAuthExists) {
+		t.Fatalf("JSON register against padded tenant account=%v, want errAuthExists", err)
+	}
+	if len(s.AuthUsers) != 0 {
+		t.Fatal("JSON registration created auth identity for existing legacy account")
+	}
+}
+
+func TestPostgresRegistrationAndPasswordMigrationRejectLegacyNormalizedIdentity(t *testing.T) {
+	s, _ := billingTestStores(t)
+	ctx := context.Background()
+	const email = "pg-legacy-identity-write@example.test"
+	id := newID()
+	if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Legacy','111',$3,now())", id, " "+strings.ToUpper(email)+" ", regressionLegacyPasswordHash("OldPass123")); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE id=$1", id) }()
+	if _, err := s.RegisterAuthUser("New", email, "", "NewStrongPass123", time.Now()); !errors.Is(err, errAuthExists) {
+		t.Fatalf("PostgreSQL register against padded legacy auth identity=%v, want errAuthExists", err)
+	}
+	if err := s.SetOwnPassword(email, "New", "NewStrongPass123", time.Now()); !errors.Is(err, errAuthExists) {
+		t.Fatalf("PostgreSQL password migration against padded legacy identity=%v, want errAuthExists", err)
+	}
+	var count int
+	if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_users WHERE lower(btrim(email))=$1", email).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("PostgreSQL legacy identity writes left %d normalized rows, want 1", count)
+	}
+}
+
+func TestPostgresRegistrationRejectsLegacyPaddedTenantAccount(t *testing.T) {
+	s, _ := billingTestStores(t)
+	ctx := context.Background()
+	const email = "pg-legacy-account-registration@example.test"
+	accountID := newID()
+	if _, err := s.pg.Exec(ctx, "INSERT INTO accounts(id,email,restaurant_name,slug,password_hash,created_at) VALUES($1,$2,'Legacy Cafe',$3,'legacy-test-hash',now())", accountID, " "+strings.ToUpper(email)+" ", "legacy-"+accountID[:8]); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = s.pg.Exec(context.Background(), "DELETE FROM accounts WHERE id=$1", accountID) }()
+	if _, err := s.RegisterAuthUser("New", email, "", "NewStrongPass123", time.Now()); !errors.Is(err, errAuthExists) {
+		t.Fatalf("PostgreSQL register against padded tenant account=%v, want errAuthExists", err)
+	}
+	var count int
+	if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_users WHERE lower(btrim(email))=$1", email).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("PostgreSQL registration created %d auth rows for existing account", count)
+	}
+}
+
+func TestJSONConcurrentIndividualAndBulkRevocationSerialize(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	const iterations = 20
+	for i := 0; i < iterations; i++ {
+		email := "json-individual-bulk-revoke-" + strconv.Itoa(i) + "@example.test"
+		currentID := "json-revoke-current-" + strconv.Itoa(i)
+		otherID := "json-revoke-other-" + strconv.Itoa(i)
+		if err := a.persistSession(currentID, &session{Email: email, SessionID: "current-" + strconv.Itoa(i), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.persistSession(otherID, &session{Email: email, SessionID: "other-" + strconv.Itoa(i), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var individualErr, bulkErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, individualErr = s.revokeManagedSession(context.Background(), email, "other-"+strconv.Itoa(i))
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, bulkErr = s.revokeOtherManagedSessions(context.Background(), email, sessionIDHash(currentID))
+		}()
+		close(start)
+		wg.Wait()
+		if individualErr != nil && !errors.Is(individualErr, errManagedSessionNotFound) {
+			t.Fatalf("iteration %d JSON individual revoke=%v", i, individualErr)
+		}
+		if bulkErr != nil {
+			t.Fatalf("iteration %d JSON bulk revoke=%v", i, bulkErr)
+		}
+		if s.Sessions[sessionIDHash(currentID)] == nil {
+			t.Fatalf("iteration %d JSON bulk revoke removed current session", i)
+		}
+		if s.Sessions[sessionIDHash(otherID)] != nil {
+			t.Fatalf("iteration %d JSON individual/bulk revoke left other session", i)
+		}
+	}
+}
+
+func TestPostgresConcurrentIndividualAndBulkRevocationSerialize(t *testing.T) {
+	s, _ := billingTestStores(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	const iterations = 20
+	for i := 0; i < iterations; i++ {
+		email := "pg-individual-bulk-revoke-" + strconv.Itoa(i) + "@example.test"
+		currentID := "pg-revoke-current-" + strconv.Itoa(i) + "-" + newID()
+		otherID := "pg-revoke-other-" + strconv.Itoa(i) + "-" + newID()
+		if err := (&authService{store: s}).persistSession(currentID, &session{Email: email, SessionID: "current-" + strconv.Itoa(i), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := (&authService{store: s}).persistSession(otherID, &session{Email: email, SessionID: "other-" + strconv.Itoa(i), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var individualErr, bulkErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, individualErr = s.revokeManagedSession(ctx, email, "other-"+strconv.Itoa(i))
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, bulkErr = s.revokeOtherManagedSessions(ctx, email, sessionIDHash(currentID))
+		}()
+		close(start)
+		done := make(chan struct{})
+		go func() { wg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatalf("iteration %d PostgreSQL individual/bulk revoke deadlocked", i)
+		}
+		if individualErr != nil && !errors.Is(individualErr, errManagedSessionNotFound) {
+			t.Fatalf("iteration %d PostgreSQL individual revoke=%v", i, individualErr)
+		}
+		if bulkErr != nil {
+			t.Fatalf("iteration %d PostgreSQL bulk revoke=%v", i, bulkErr)
+		}
+		var currentCount, otherCount int
+		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(currentID)).Scan(&currentCount); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(otherID)).Scan(&otherCount); err != nil {
+			t.Fatal(err)
+		}
+		if currentCount != 1 || otherCount != 0 {
+			t.Fatalf("iteration %d PostgreSQL revoke left current/other=%d/%d, want 1/0", i, currentCount, otherCount)
+		}
+		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)", sessionIDHash(currentID), sessionIDHash(otherID)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestJSONHTTPIndividualRevokeSaveFailureReturns503AndPreservesRecord(t *testing.T) {
+	s := newJSONSaveFailureStore(t)
+	auth := newAuthService(OIDCConfig{}, nil)
+	auth.store = s
+	h := handlerWithAuth(s, OIDCConfig{}, auth)
+	cookieID := "json-http-individual-revoke-cookie"
+	currentHash := sessionIDHash(cookieID)
+	current := &StoredSession{Email: "json-http-individual-revoke@example.test", SessionID: "public-json-revoke", ExpiresAt: time.Now().Add(time.Hour), CreatedAt: time.Now(), LastSeenAt: time.Now()}
+	s.Sessions[currentHash] = current
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/customer/sessions/public-json-revoke", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: cookieID})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("JSON individual revoke HTTP=%d body=%s, want 503", rec.Code, rec.Body)
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatal("failed JSON individual revoke emitted cookie invalidation")
+	}
+	if s.Sessions[currentHash] != current {
+		t.Fatal("failed JSON individual revoke did not restore session record")
+	}
+}
+
+func TestJSONHTTPMultiCookieLogoutSaveFailureIsAtomicAndKeepsCookies(t *testing.T) {
+	s := newJSONSaveFailureStore(t)
+	auth := newAuthService(OIDCConfig{}, nil)
+	auth.store = s
+	firstID, secondID := "json-http-logout-first", "json-http-logout-second"
+	firstHash, secondHash := sessionIDHash(firstID), sessionIDHash(secondID)
+	now := time.Now()
+	first := &StoredSession{Email: "json-http-logout@example.test", SessionID: "first", ExpiresAt: now.Add(time.Hour), CreatedAt: now, LastSeenAt: now}
+	second := &StoredSession{Email: "json-http-logout@example.test", SessionID: "second", ExpiresAt: now.Add(time.Hour), CreatedAt: now, LastSeenAt: now}
+	s.Sessions[firstHash], s.Sessions[secondHash] = first, second
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: firstID})
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: secondID})
+	rec := httptest.NewRecorder()
+	auth.handleLogout(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("JSON multi-cookie logout HTTP=%d body=%s, want 503", rec.Code, rec.Body)
+	}
+	if len(rec.Result().Cookies()) != 0 {
+		t.Fatal("failed JSON multi-cookie logout emitted cookie invalidation")
+	}
+	if s.Sessions[firstHash] != first || s.Sessions[secondHash] != second {
+		t.Fatal("failed JSON multi-cookie logout did not restore both session records")
+	}
 }
