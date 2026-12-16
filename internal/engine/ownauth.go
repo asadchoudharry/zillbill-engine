@@ -669,11 +669,7 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 	}
 	s.Sessions[key] = stored
 	if err := s.save(); err != nil {
-		if existed {
-			s.Sessions[key] = previous
-		} else {
-			delete(s.Sessions, key)
-		}
+		delete(s.Sessions, key)
 		return errAuthStoreUnavailable
 	}
 	return nil
