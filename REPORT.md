@@ -2217,3 +2217,49 @@ Push this readiness hardening, verify the resulting workflow runs. Confirm mecha
 
 ### Next queue
 Push and verify the corrected preflight/docs. Poll runs `49687276061` and `49687276046`; require the credential-free mechanics test PASS while app tests skip when opt-in is false. After Muse/Assad configure the dedicated e2e tenant and secrets, require the two app-level browser tests to execute (not skip) and retain their artifacts.
+
+
+---
+
+## Exact workflow verification for owner-readiness HEAD — 2026-12-16
+
+Branch: `chatgpt/auth-session-durability-20261215`.
+Exact tested HEAD: `81c47c17658336b9561c3a5143b00ad237898c2d`.
+
+### Browser workflow
+- Run `49688087345`, job `153054470108`, exact HEAD `81c47c17658336b9561c3a5143b00ad237898c2d`: SUCCESS.
+- Checkout: PASS.
+- Node 22 setup: PASS.
+- npm install: PASS.
+- Owner opt-in / disposable HTTPS preflight: PASS in disabled mode (application integration intentionally disabled; no credentials present or printed).
+- Playwright Chromium installation on ubuntu-24.04: PASS.
+- `npm test`: PASS overall.
+  - `cookie-jar-mechanics.spec.mjs`: 1 PASS.
+  - `session-cookie.spec.mjs` application logout flow: SKIPPED (owner environment not configured).
+  - `session-cookie.spec.mjs` current-session revocation flow: SKIPPED (owner environment not configured).
+- Playwright HTML/trace artifact upload step: PASS.
+- Browser job cleanup: PASS.
+
+### Go workflow
+- Run `49688087397`, job `153054470236`, exact HEAD `81c47c17658336b9561c3a5143b00ad237898c2d`: still IN PROGRESS at latest poll.
+- Container initialization: PASS.
+- Checkout: PASS.
+- Go 1.24 setup: PASS.
+- Changed-file formatting/diff: PASS.
+- `go vet ./...`: PASS.
+- Unit/PostgreSQL integration: PASS.
+- Race/PostgreSQL integration: IN PROGRESS; overall run NOT COMPLETE. Do not claim full Go CI PASS until this step and cleanup complete.
+
+### Previous readiness HEAD evidence
+- Runs `49687276061` browser and `49687276046` Go tested exact HEAD `f46a448be80fd2c87cd5828f100fe94ea02d65ac`, not `81c47c1`; both SUCCESS.
+- Current browser run above is the authoritative exact-HEAD evidence for `81c47c1`.
+
+### Application integration gate
+- `ZILLBILL_E2E_ENABLED` was not enabled for this run; app tests were skipped.
+- Real application login/logout: NOT RUN.
+- Real application current-session revocation: NOT RUN.
+- Actual app cookie scopes disappearing: NOT RUN.
+- No secret values requested, read, echoed or committed; no production endpoint/account contacted.
+
+### Next queue
+Poll Go run `49688087397` until race/PostgreSQL and cleanup finish. Keep application browser acceptance pending until Muse/Assad configure the dedicated isolated `e2e-*.zillbill.com` HTTPS tenant and repository settings. Then require both app-level tests to execute rather than skip and retain the uploaded trace artifact.
