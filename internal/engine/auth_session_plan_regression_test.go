@@ -1409,3 +1409,66 @@ func TestJSONConcurrentSessionTouchesNeverMoveLastSeenBackward(t *testing.T) {
 		t.Fatalf("concurrent touches left last_seen_at=%s, want monotonic maximum %s", got, want)
 	}
 }
+
+
+func TestJSONConcurrentDuplicateSessionCreateHasExactlyOneWinner(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	const cookieID = "concurrent-duplicate-cookie"
+	const contenders = 20
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	winners := 0
+	for i := 0; i < contenders; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			err := a.persistSession(cookieID, &session{Email: "owner-" + strconv.Itoa(i) + "@example.test", ExpiresAt: time.Now().Add(time.Hour)})
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil { winners++; return }
+			if !errors.Is(err, errAuthStoreUnavailable) { t.Errorf("duplicate create error=%v, want conflict/storage unavailable", err) }
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if winners != 1 { t.Fatalf("duplicate create winners=%d, want exactly one", winners) }
+	if len(s.Sessions) != 1 { t.Fatalf("duplicate create left %d records, want one", len(s.Sessions)) }
+}
+
+func TestPostgresConcurrentDuplicateSessionCreateHasExactlyOneWinner(t *testing.T) {
+	s, _ := billingTestStores(t)
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	const cookieID = "postgres-concurrent-duplicate-cookie"
+	const contenders = 12
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	winners := 0
+	for i := 0; i < contenders; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			err := a.persistSession(cookieID, &session{Email: "owner-" + strconv.Itoa(i) + "@example.test", ExpiresAt: time.Now().Add(time.Hour)})
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil { winners++; return }
+			if !errors.Is(err, errAuthStoreUnavailable) { t.Errorf("PostgreSQL duplicate create error=%v, want storage unavailable", err) }
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if winners != 1 { t.Fatalf("PostgreSQL duplicate create winners=%d, want exactly one", winners) }
+	var count int
+	if err := s.pg.QueryRow(context.Background(), "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID)).Scan(&count); err != nil { t.Fatal(err) }
+	if count != 1 { t.Fatalf("PostgreSQL duplicate create left %d records, want one", count) }
+	if _, err := s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID)); err != nil { t.Fatal(err) }
+}
