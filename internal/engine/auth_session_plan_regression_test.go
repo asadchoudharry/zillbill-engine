@@ -3357,3 +3357,43 @@ func TestJSONLogoutCorruptSessionLookupReturns503WithoutClearingCookies(t *testi
         t.Fatal("failed corrupt-record logout evicted cached session")
     }
 }
+
+
+func TestPostgresDurableSessionTouchFailureDoesNotAuthenticateStaleSnapshot(t *testing.T) {
+    s, _ := billingTestStores(t)
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    cookieID := "pg-touch-failure-" + newID()
+    lastSeen := time.Now().UTC().Add(-sessionLastSeenInterval - time.Minute).Truncate(time.Microsecond)
+    if err := auth.persistSession(cookieID, &session{
+        Email:"pg-touch-failure@example.test",
+        SessionID:"pg-touch-device",
+        ExpiresAt:time.Now().Add(time.Hour),
+        CreatedAt:lastSeen,
+        LastSeenAt:lastSeen,
+    }); err != nil { t.Fatal(err) }
+    targetHash := sessionIDHash(cookieID)
+    triggerName := "zillbill_touch_fail_" + newID()
+    functionName := triggerName + "_fn"
+    if _, err := s.pg.Exec(context.Background(), "CREATE FUNCTION " + functionName + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '" + targetHash + "' THEN RAISE EXCEPTION 'synthetic last-seen persistence failure'; END IF; RETURN NEW; END $$"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.pg.Exec(context.Background(), "CREATE TRIGGER " + triggerName + " BEFORE UPDATE OF last_seen_at ON auth_sessions FOR EACH ROW EXECUTE FUNCTION " + functionName + "()"); err != nil {
+        t.Fatal(err)
+    }
+    t.Cleanup(func() {
+        _, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS " + triggerName + " ON auth_sessions")
+        _, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS " + functionName + "()")
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash=$1", targetHash)
+    })
+    if loaded, err := auth.loadStoredSessionResult(cookieID); loaded != nil || !errors.Is(err, errAuthStoreUnavailable) {
+        t.Fatalf("PostgreSQL lookup with failed last-seen persistence=(%v,%v), want storage unavailable", loaded, err)
+    }
+    var storedLastSeen time.Time
+    if err := s.pg.QueryRow(context.Background(), "SELECT last_seen_at FROM auth_sessions WHERE id_hash=$1", targetHash).Scan(&storedLastSeen); err != nil {
+        t.Fatal(err)
+    }
+    if !storedLastSeen.Equal(lastSeen) {
+        t.Fatalf("failed last-seen update changed timestamp to %s, want %s", storedLastSeen, lastSeen)
+    }
+}
