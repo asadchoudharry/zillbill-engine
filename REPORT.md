@@ -3151,3 +3151,34 @@ Branch: `chatgpt/auth-session-durability-20261215`
 - Source-level review confirms existing JSON/PostgreSQL ambiguous-identity and password-rollback parity, concurrent individual/bulk revocation, multi-account logout, and HTTP failure-injection regression coverage. These existing test cases were part of the passing full-suite run.
 - Browser-auth readiness: the 12-scenario plan is present at `docs/testing/SESSION_BROWSER_ACCEPTANCE.md`. Real browser login/logout, host-only/domain cookie-scope, and real current-session revocation acceptance remain NOT RUN; the owner's disposable HTTPS environment is still required.
 - Production remains NOT READY. Muse retains merge/deploy authority. No merge or deployment performed; no production customer data or secret values accessed.
+
+
+## Password-change rollback parity: PostgreSQL delete-stage failure — 2026-12-16
+
+- Added `TestPostgresPasswordChangeDeleteFailureRollsBackPasswordAndSessions` to `internal/engine/auth_session_plan_regression_test.go`.
+- This complements the existing PostgreSQL password UPDATE-trigger failure test by injecting a failure during deletion of other sessions, after the password UPDATE has executed inside the transaction.
+- Expected contract: HTTP/store operation returns `errAuthStoreUnavailable`; transaction rollback preserves the original password hash, current session and other session. The test is authored but execution remains NOT RUN until exact-HEAD CI completes.
+- Existing JSON save-failure parity test verifies complete in-memory password/session snapshot restoration. Existing JSON/PostgreSQL ambiguous normalized identity tests verify fail-closed behavior, unchanged password hashes and preserved sessions.
+- Existing concurrent multi-account logout test uses reversed cookie order and bounded completion to detect advisory-lock deadlock; cross-account HTTP failure-injection tests verify all account sessions roll back, return 503 and emit no cookie invalidation.
+- HTTP failure-injection matrix reviewed: JSON/PostgreSQL individual revoke; JSON/PostgreSQL bulk revoke; JSON password change save failure; PostgreSQL password UPDATE failure; PostgreSQL password session-DELETE failure (new); JSON/PostgreSQL same-account multi-cookie logout; JSON/PostgreSQL cross-account multi-account logout. Cookie invalidation must occur only after durable success.
+- Source commit for the new regression: `ffbb3b7d02c0a33c82c0bdd6e587e063d6efca38`. Exact-HEAD Go 1.24 CI: NOT RUN at this report append; trigger/inspect the workflow and record every gate honestly.
+
+### Browser-auth environment readiness checklist (names only)
+
+The owner must supply/configure the following in a disposable isolated environment before browser execution:
+- Disposable HTTPS deployment
+- App hostname
+- Authentication/API hostname(s)
+- Valid TLS certificates
+- Cookie Domain/Path/Secure/HttpOnly/SameSite policy
+- Synthetic tenant and test identities
+- Disposable PostgreSQL database
+- Exact candidate schema/migration version
+- Database reset and test-session cleanup capability
+- Owner-managed CI secret-variable names
+- Playwright browser automation access
+- Browser and Playwright version identifiers
+- Deployed build identifier and exact source SHA
+- Isolated failure-injection capability
+
+No credential, secret value, endpoint, or hostname is assumed or invented. Browser login/logout, cookie-scope and real current-session revocation remain NOT RUN. Production remains NOT READY pending all 12 browser scenarios and Muse's independent release gate.
