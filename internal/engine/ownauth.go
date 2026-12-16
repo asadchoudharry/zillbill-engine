@@ -740,9 +740,13 @@ func (a *authService) loadStoredSessionResult(id string) (*session, error) {
 	}
 	now := a.now().UTC()
 	if now.Sub(stored.LastSeenAt) >= sessionLastSeenInterval {
-		if err := a.touchStoredSession(id, now); err == nil {
-			stored.LastSeenAt = now
+		if err := a.touchStoredSession(id, now); err != nil {
+			if errors.Is(err, errManagedSessionNotFound) {
+				return nil, errSessionNotFound
+			}
+			return nil, errAuthStoreUnavailable
 		}
+		stored.LastSeenAt = now
 	}
 	subject := stored.Subject
 	if subject == "" {
