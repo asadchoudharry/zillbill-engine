@@ -3215,3 +3215,54 @@ func TestJSONHTTPCurrentSessionRevocationFailurePreservesCookieAndCache(t *testi
     auth.mu.Unlock()
     if cached != sess { t.Fatal("failed JSON current revocation evicted or replaced cached session") }
 }
+
+
+func TestPostgresHTTPCurrentSessionRevocationFailurePreservesCookieAndCache(t *testing.T) {
+    s, _ := billingTestStores(t)
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    h := handlerWithAuth(s, OIDCConfig{}, auth)
+    cookieID := "pg-http-current-revoke-failure-" + newID()
+    sess := &session{Email:"pg-revoke-failure@example.test", SessionID:"pg-revoke-failure-device-" + newID(), ExpiresAt:time.Now().Add(time.Hour), Durable:true}
+    if err := auth.persistSession(cookieID, sess); err != nil { t.Fatal(err) }
+    auth.mu.Lock()
+    auth.sessions[cookieID] = sess
+    auth.mu.Unlock()
+    targetHash := sessionIDHash(cookieID)
+    triggerName := "zillbill_current_revoke_fail_" + newID()
+    functionName := triggerName + "_fn"
+    if _, err := s.pg.Exec(context.Background(), "CREATE FUNCTION " + functionName + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '" + targetHash + "' THEN RAISE EXCEPTION 'synthetic current session revoke failure'; END IF; RETURN OLD; END $$"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.pg.Exec(context.Background(), "CREATE TRIGGER " + triggerName + " BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION " + functionName + "()"); err != nil {
+        t.Fatal(err)
+    }
+    t.Cleanup(func() {
+        _, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS " + triggerName + " ON auth_sessions")
+        _, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS " + functionName + "()")
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash=$1", targetHash)
+    })
+    req := httptest.NewRequest(http.MethodDelete, "/api/v1/customer/sessions/" + sess.SessionID, nil)
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    rec := httptest.NewRecorder()
+    h.ServeHTTP(rec, req)
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("PostgreSQL current revoke failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("failed PostgreSQL current revocation emitted cookie invalidation")
+    }
+    var count int
+    if err := s.pg.QueryRow(context.Background(), "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", targetHash).Scan(&count); err != nil {
+        t.Fatal(err)
+    }
+    if count != 1 {
+        t.Fatalf("failed PostgreSQL current revocation left %d durable rows, want 1", count)
+    }
+    auth.mu.Lock()
+    cached := auth.sessions[cookieID]
+    auth.mu.Unlock()
+    if cached != sess {
+        t.Fatal("failed PostgreSQL current revocation evicted or replaced cached session")
+    }
+}
