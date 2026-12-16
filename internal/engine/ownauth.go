@@ -789,25 +789,60 @@ func (s *Store) deleteStoredSessions(ids []string) error {
 	keys := make([]string, 0, len(ids))
 	seen := map[string]struct{}{}
 	for _, id := range ids {
-		if strings.TrimSpace(id) == "" { continue }
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
 		key := sessionIDHash(id)
-		if _, ok := seen[key]; ok { continue }
+		if _, ok := seen[key]; ok {
+			continue
+		}
 		seen[key] = struct{}{}
 		keys = append(keys, key)
 	}
-	if len(keys) == 0 { return nil }
+	if len(keys) == 0 {
+		return nil
+	}
 	if s.pg != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		tx, err := s.pg.Begin(ctx)
-		if err != nil { return errAuthStoreUnavailable }
-		defer func(){ _ = tx.Rollback(context.Background()) }()
-		for _, key := range keys {
-			if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash=$1`, key); err != nil {
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+
+		// Logout can present host-only/domain cookies for multiple accounts.
+		// Acquire all affected account locks in sorted order, matching the
+			// per-account lock used by login and password/revocation operations.
+		rows, err := tx.Query(ctx, `SELECT DISTINCT lower(btrim(email)) FROM auth_sessions WHERE id_hash = ANY($1::text[]) ORDER BY lower(btrim(email))`, keys)
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		emails := make([]string, 0, len(keys))
+		for rows.Next() {
+			var email string
+			if err := rows.Scan(&email); err != nil {
+				rows.Close()
+				return errAuthStoreUnavailable
+			}
+			emails = append(emails, normalizeEmail(email))
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return errAuthStoreUnavailable
+		}
+		rows.Close()
+		for _, email := range emails {
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, email); err != nil {
 				return errAuthStoreUnavailable
 			}
 		}
-		if err := tx.Commit(ctx); err != nil { return errAuthStoreUnavailable }
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash = ANY($1::text[])`, keys); err != nil {
+			return errAuthStoreUnavailable
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return errAuthStoreUnavailable
+		}
 		return nil
 	}
 	s.mu.Lock()
@@ -825,7 +860,9 @@ func (s *Store) deleteStoredSessions(ids []string) error {
 		delete(s.Sessions, key)
 	}
 	if err := s.save(); err != nil {
-		for key, value := range previous { s.Sessions[key] = value }
+		for key, value := range previous {
+			s.Sessions[key] = value
+		}
 		return errAuthStoreUnavailable
 	}
 	return nil
