@@ -3242,3 +3242,19 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Existing `docs/testing/SESSION_BROWSER_ACCEPTANCE.md` remains the acceptance specification; the new runbook supplements it and does not replace prior history or requirements.
 - Source-level auth regression exact-HEAD Go CI remains PASS at `ffbb3b7d02c0a33c82c0bdd6e587e063d6efca38`, run `49801079961` (Go 1.24, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS). The new change is documentation-only; its push-triggered workflow must still be checked separately.
 - Production remains NOT READY. Muse retains merge/deploy authority. No merge/deployment, production access, customer-data access, or Restaurant/POS work performed.
+
+
+## Browser execution runbook exact-HEAD CI status — run 49806275865 — 2026-12-16
+
+- Documentation commit under test: `a41e68bce2a94ffa0a523efb403ad3d84a325aa8` (`Add fail-closed browser acceptance execution runbook`).
+- Workflow run `49806275865`, run number 180: IN PROGRESS at this report update.
+- Go 1.24 setup: PASS.
+- Formatting and `git diff --check`: PASS.
+- `go vet ./...`: PASS.
+- `go test -count=1 ./...` (unit + PostgreSQL integration): PASS.
+- `go test -race -count=1 ./...` (race + PostgreSQL integration): IN PROGRESS.
+- Cleanup: PENDING.
+- This run is a repository regression gate triggered by the documentation-only commit; it does not execute Playwright or browser acceptance.
+- Owner disposable HTTPS environment remains NOT PROVIDED / NOT AVAILABLE to this execution. All 12 real-browser scenarios, including login/logout, cookie-scope and current-session revocation, remain NOT RUN.
+- The latest fully passing source-level exact-HEAD Go gate remains run `49801079961` at source SHA `ffbb3b7d02c0a33c82c0bdd6e587e063d6efca38`, with Go 1.24, format/diff, vet, unit/PostgreSQL integration, race and cleanup all PASS.
+- Production remains NOT READY. Muse retains merge/deploy authority; no merge or deployment performed.
