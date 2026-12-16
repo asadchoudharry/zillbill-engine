@@ -3112,3 +3112,14 @@ Branch: `chatgpt/auth-session-durability-20261215`
 - Latest branch HEAD is report-only commit `56c1b6644bcc864482afa4431e40e75af28f605e`; the exact tested source/document commit `db3e3b16` is its parent. No production source code changed after the passing run 49793924884; the subsequent change added the browser acceptance plan and report evidence.
 - Browser/real-app login/logout/cookie-scope/current-session revocation: NOT RUN. Owner disposable HTTPS environment still unavailable.
 - Production remains NOT READY; Muse retains merge/deploy authority. No merge/deployment performed, no production customer data/secrets accessed, and no Restaurant project touched.
+
+
+## Deterministic concurrent login and bulk-revocation ordering — 2026-12-16
+
+- Branch: `chatgpt/auth-session-durability-20261215`.
+- Parent at start of this change: `03c5c110d02ab7e3f593a899fbad9397e9f6bbe8`.
+- Added JSON and PostgreSQL regression tests in `internal/engine/auth_session_plan_regression_test.go` for both serialization orders of concurrent login/session persistence and bulk revocation.
+- The tests coordinate competing goroutines with a hand-off channel to force login-before-revoke and revoke-before-login orderings. Expected invariant: the pre-existing current session survives; a newly logged-in session is removed when login commits before bulk revoke and remains when login commits after bulk revoke.
+- Source change is authored and pushed; formatting, vet, unit/PostgreSQL integration, race and cleanup remain NOT RUN until exact-HEAD CI completes. No PASS is claimed from source inspection.
+- Earlier exact-HEAD CI runs `49793924884` at `2bc0ce3ceb1f96b6d4a70d940be8afe3129099a1` and `49794326317` at `db3e3b168215b5f2b24e39831087d046e167e15f` do not validate this new test commit.
+- Browser login/logout, cookie-scope and real current-session revocation acceptance remain NOT RUN pending the owner's disposable HTTPS environment. Production remains NOT READY. Muse retains merge/deploy authority; no merge or deployment performed.
