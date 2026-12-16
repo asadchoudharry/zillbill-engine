@@ -2829,3 +2829,39 @@ Branch: `chatgpt/auth-session-durability-20261215`.
 1. Finish run `49733210154` on exact HEAD `142219f957c8d8f1faeaf92693d6e4cde792199b`.
 2. Finish run `49733078833` separately; do not conflate report commit's CI with latest source CI.
 3. Continue exact-HEAD parity coverage for JSON/PostgreSQL password-change and individual-revocation races; no browser/real-app claims until owner isolated HTTPS provisioning.
+
+
+---
+
+## Requested CI closure and individual revocation failure-injection continuation — 2026-12-16
+
+### Requested exact-HEAD runs
+
+- Run `49733078833`, exact HEAD `fc4e9dbf6a334563fac05426f23b68e842ad4c22`: COMPLETED / SUCCESS. Go 1.24, formatting/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS. This verifies the JSON concurrent individual-revoke/create and password-change/create tests (as present at that SHA).
+- Run `49733210154`, exact HEAD `142219f957c8d8f1faeaf92693d6e4cde792199b`: COMPLETED / FAILURE. Go 1.24, formatting/diff and vet PASS; unit/PostgreSQL integration FAIL in `TestSessionCookieSetAndClearAttributesMatchBothScopes`; race stage SKIPPED. Failure evidence: Go's `net/http` cookie parser normalizes the leading dot from Domain, while the test incorrectly expected a leading dot in parsed `http.Cookie.Domain`. Production cookie emission was not the failure.
+- Commit `ba38ad0431a71b2b44da42977595582b61e4c26c` corrects the test to compare the normalized domain value.
+- Run `49733887743`, exact HEAD `ba38ad0431a71b2b44da42977595582b61e4c26c`: COMPLETED / SUCCESS. Go 1.24, formatting/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS. This closes the cookie-attribute regression test on the corrected exact HEAD.
+
+### New failure-injection coverage
+
+- Commit `e0214116f88d687b2e1f297bc9d1c899bfe1392a` — `internal/engine/auth_session_plan_regression_test.go`:
+  - JSON individual revocation with a synthetic persistence failure must return errAuthStoreUnavailable and restore the original record.
+  - PostgreSQL individual revocation with a synthetic DELETE trigger failure must return errAuthStoreUnavailable and leave the original row intact.
+- Commit `33e9494491e78bd2986cb3186a143206b8419d5e` — adds HTTP-level PostgreSQL individual-revoke trigger failure coverage; response must be 503, no host/domain cookie invalidation headers may be emitted, and the durable row must remain.
+- Latest branch source HEAD: `33e9494491e78bd2986cb3186a143206b8419d5e`.
+- CI for `e0214116` and `33e94944`: queued/not yet reported complete at this update; exact-HEAD execution NOT COMPLETE. Do not borrow run 49733887743's PASS for these later commits.
+- Run `49733078833` PASS remains applicable only to `fc4e9dbf`; run `49733887743` PASS applies only to `ba38ad04`.
+
+### Acceptance and governance
+
+- Browser workflow: NOT RUN.
+- Real-app login/logout, real current-session revocation and browser host-only/domain cookie-scope acceptance: NOT RUN; owner disposable HTTPS environment remains unavailable.
+- Production readiness: NOT READY. Muse retains merge/deploy authority.
+- No production customer data or secret values accessed.
+
+### Next queue
+
+1. Complete Go unit/PostgreSQL and race gates for `33e94944` exact HEAD.
+2. Review any failure-injection failures and correct only evidence-backed issues.
+3. Continue JSON/PostgreSQL parity for individual revoke, password-change rollback, bulk revoke and multi-cookie logout; add corresponding HTTP 503/no-cookie-clear tests.
+4. Keep browser/real-app acceptance explicitly NOT RUN until owner enables the isolated HTTPS environment.
