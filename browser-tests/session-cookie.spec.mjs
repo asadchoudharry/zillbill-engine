@@ -29,7 +29,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
     const requestHost = new URL(baseURL).hostname.toLowerCase();
     const session = cookies.find(cookie => {
       if (cookie.name !== 'zillbill_session') return false;
-      const cookieDomain = cookie.domain.replace(/^\\./, '').toLowerCase();
+      const cookieDomain = cookie.domain.replace(/^[.]/, '').toLowerCase();
       return requestHost === cookieDomain || requestHost.endsWith('.' + cookieDomain);
     });
     expect(session, 'login must establish the production domain session cookie').toBeTruthy();

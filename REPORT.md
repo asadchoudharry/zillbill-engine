@@ -2054,3 +2054,9 @@ Run the browser workflow on the updated branch and confirm the offline Chromium 
 - Browser workflow now pins `ubuntu-24.04`, a supported Playwright runner. This should remove the identified OS mismatch; the new run must verify it.
 - Fixed the parent-domain matcher to strip a leading dot using an explicit character class, avoiding an over-escaped regular expression.
 - No disposable app environment secrets were used or requested. The credential-free mechanics test is intended to run on CI; real Zill Bill app login/logout browser tests remain skipped until the owner configures the disposable endpoint/credentials.
+
+
+### Follow-up regex source correction — 2026-12-16
+- Final source inspection after the runner pin found the parent-domain dot-strip regex still over-escaped in the browser app test. Replaced it with the unambiguous `/^[.]/` character-class expression.
+- Previous Chromium workflow run `49677560619` remains FAIL due to Ubuntu 26.04 / Playwright 1.57.0 incompatibility; test command was SKIPPED.
+- New pinned-runner browser workflow will validate this correction. No browser PASS claimed before its completion.
