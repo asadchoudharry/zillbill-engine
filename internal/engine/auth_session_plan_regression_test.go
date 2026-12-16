@@ -2121,7 +2121,9 @@ func TestPostgresConcurrentExpiredCleanupAndPasswordChangeSerializePerAccount(t 
 	s, _ := billingTestStores(t)
 	a := newAuthService(OIDCConfig{}, nil)
 	a.store = s
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// Twelve Argon2 password changes run serially through one shared
+	// account lock test fixture; leave enough budget for slower race-enabled CI.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	const iterations = 12
 	for i := 0; i < iterations; i++ {
