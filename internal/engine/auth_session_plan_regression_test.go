@@ -2025,3 +2025,43 @@ func TestPostgresSessionAccountIdentityNormalizationMatchesJSON(t *testing.T) {
 	revoked, err := s.revokeManagedSession(ctx," OWNER@example.test ","pg-normalized-public")
 	if err != nil || !revoked { t.Fatalf("PostgreSQL normalized revoke=(%v,%v), want true,nil",revoked,err) }
 }
+
+
+func TestJSONBulkSessionRevocationSaveFailureRestoresAllSessions(t *testing.T) {
+	s := newJSONSaveFailureStore(t)
+	const email = "json-bulk-revoke-failure@example.test"
+	currentHash, firstHash, secondHash := "json-bulk-current", "json-bulk-first", "json-bulk-second"
+	current := &StoredSession{Email:email,SessionID:"current",ExpiresAt:time.Now().Add(time.Hour)}
+	first := &StoredSession{Email:email,SessionID:"first",ExpiresAt:time.Now().Add(time.Hour)}
+	second := &StoredSession{Email:email,SessionID:"second",ExpiresAt:time.Now().Add(time.Hour)}
+	s.Sessions[currentHash], s.Sessions[firstHash], s.Sessions[secondHash] = current, first, second
+	count, err := s.revokeOtherManagedSessions(context.Background(), email, currentHash)
+	if count != 0 || !errors.Is(err,errAuthStoreUnavailable) { t.Fatalf("JSON bulk revoke=(%d,%v), want storage unavailable",count,err) }
+	if s.Sessions[currentHash] != current || s.Sessions[firstHash] != first || s.Sessions[secondHash] != second {
+		t.Fatal("failed JSON bulk revoke did not restore the complete session set")
+	}
+}
+
+func TestPostgresBulkSessionRevocationTriggerFailureRollsBackAllRows(t *testing.T) {
+	s, _ := billingTestStores(t)
+	ctx := context.Background()
+	const email = "pg-bulk-revoke-failure@example.test"
+	ids := []string{"pg-bulk-current-"+newID(),"pg-bulk-first-"+newID(),"pg-bulk-second-"+newID()}
+	for i,id := range ids {
+		if err := (&authService{store:s}).persistSession(id,&session{Email:email,SessionID:"bulk-public-"+strconv.Itoa(i),ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+	}
+	currentHash := sessionIDHash(ids[0])
+	failureHash := sessionIDHash(ids[2])
+	triggerName := "zillbill_bulk_revoke_fail_"+newID()
+	functionName := triggerName+"_fn"
+	if _,err := s.pg.Exec(ctx,"CREATE FUNCTION "+functionName+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '"+failureHash+"' THEN RAISE EXCEPTION 'synthetic bulk revoke failure'; END IF; RETURN OLD; END $$");err!=nil{t.Fatal(err)}
+	if _,err := s.pg.Exec(ctx,"CREATE TRIGGER "+triggerName+" BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION "+functionName+"()");err!=nil{t.Fatal(err)}
+	t.Cleanup(func(){_,_=s.pg.Exec(context.Background(),"DROP TRIGGER IF EXISTS "+triggerName+" ON auth_sessions");_,_=s.pg.Exec(context.Background(),"DROP FUNCTION IF EXISTS "+functionName+"()");_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_sessions WHERE id_hash IN ($1,$2,$3)",sessionIDHash(ids[0]),sessionIDHash(ids[1]),sessionIDHash(ids[2]))})
+	count,err:=s.revokeOtherManagedSessions(ctx,email,currentHash)
+	if count!=0 || !errors.Is(err,errAuthStoreUnavailable){t.Fatalf("PostgreSQL bulk revoke=(%d,%v), want storage unavailable",count,err)}
+	for _,id:=range ids {
+		var n int
+		if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE id_hash=$1",sessionIDHash(id)).Scan(&n);err!=nil{t.Fatal(err)}
+		if n!=1{t.Fatalf("failed bulk revoke retained %d rows for session %q, want 1",n,id)}
+	}
+}
