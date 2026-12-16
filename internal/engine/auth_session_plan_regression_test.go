@@ -2499,3 +2499,54 @@ func TestPostgresRegistrationRejectsLegacyPaddedTenantAccount(t *testing.T) {
 	if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_users WHERE lower(btrim(email))=$1",email).Scan(&count);err!=nil{t.Fatal(err)}
 	if count!=0{t.Fatalf("PostgreSQL registration created %d auth rows for existing account",count)}
 }
+
+
+func TestJSONConcurrentIndividualAndBulkRevocationSerialize(t *testing.T) {
+	s,err:=NewStore("");if err!=nil{t.Fatal(err)}
+	a:=newAuthService(OIDCConfig{},nil);a.store=s
+	const iterations=20
+	for i:=0;i<iterations;i++{
+		email:="json-individual-bulk-revoke-"+strconv.Itoa(i)+"@example.test"
+		currentID:="json-revoke-current-"+strconv.Itoa(i)
+		otherID:="json-revoke-other-"+strconv.Itoa(i)
+		if err:=a.persistSession(currentID,&session{Email:email,SessionID:"current-"+strconv.Itoa(i),ExpiresAt:time.Now().Add(time.Hour)});err!=nil{t.Fatal(err)}
+		if err:=a.persistSession(otherID,&session{Email:email,SessionID:"other-"+strconv.Itoa(i),ExpiresAt:time.Now().Add(time.Hour)});err!=nil{t.Fatal(err)}
+		start:=make(chan struct{});var wg sync.WaitGroup
+		var individualErr,bulkErr error
+		wg.Add(2)
+		go func(){defer wg.Done();<-start;_,individualErr=s.revokeManagedSession(context.Background(),email,"other-"+strconv.Itoa(i))}()
+		go func(){defer wg.Done();<-start;_,bulkErr=s.revokeOtherManagedSessions(context.Background(),email,sessionIDHash(currentID))}()
+		close(start);wg.Wait()
+		if individualErr!=nil && !errors.Is(individualErr,errManagedSessionNotFound){t.Fatalf("iteration %d JSON individual revoke=%v",i,individualErr)}
+		if bulkErr!=nil{t.Fatalf("iteration %d JSON bulk revoke=%v",i,bulkErr)}
+		if s.Sessions[sessionIDHash(currentID)]==nil{t.Fatalf("iteration %d JSON bulk revoke removed current session",i)}
+		if s.Sessions[sessionIDHash(otherID)]!=nil{t.Fatalf("iteration %d JSON individual/bulk revoke left other session",i)}
+	}
+}
+
+func TestPostgresConcurrentIndividualAndBulkRevocationSerialize(t *testing.T) {
+	s,_:=billingTestStores(t)
+	ctx,cancel:=context.WithTimeout(context.Background(),20*time.Second);defer cancel()
+	const iterations=20
+	for i:=0;i<iterations;i++{
+		email:="pg-individual-bulk-revoke-"+strconv.Itoa(i)+"@example.test"
+		currentID:="pg-revoke-current-"+strconv.Itoa(i)+"-"+newID()
+		otherID:="pg-revoke-other-"+strconv.Itoa(i)+"-"+newID()
+		if err:=(&authService{store:s}).persistSession(currentID,&session{Email:email,SessionID:"current-"+strconv.Itoa(i),ExpiresAt:time.Now().Add(time.Hour)});err!=nil{t.Fatal(err)}
+		if err:=(&authService{store:s}).persistSession(otherID,&session{Email:email,SessionID:"other-"+strconv.Itoa(i),ExpiresAt:time.Now().Add(time.Hour)});err!=nil{t.Fatal(err)}
+		start:=make(chan struct{});var wg sync.WaitGroup
+		var individualErr,bulkErr error
+		wg.Add(2)
+		go func(){defer wg.Done();<-start;_,individualErr=s.revokeManagedSession(ctx,email,"other-"+strconv.Itoa(i))}()
+		go func(){defer wg.Done();<-start;_,bulkErr=s.revokeOtherManagedSessions(ctx,email,sessionIDHash(currentID))}()
+		close(start);done:=make(chan struct{});go func(){wg.Wait();close(done)}()
+		select{case <-done:case <-ctx.Done():t.Fatalf("iteration %d PostgreSQL individual/bulk revoke deadlocked",i)}
+		if individualErr!=nil && !errors.Is(individualErr,errManagedSessionNotFound){t.Fatalf("iteration %d PostgreSQL individual revoke=%v",i,individualErr)}
+		if bulkErr!=nil{t.Fatalf("iteration %d PostgreSQL bulk revoke=%v",i,bulkErr)}
+		var currentCount,otherCount int
+		if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE id_hash=$1",sessionIDHash(currentID)).Scan(&currentCount);err!=nil{t.Fatal(err)}
+		if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE id_hash=$1",sessionIDHash(otherID)).Scan(&otherCount);err!=nil{t.Fatal(err)}
+		if currentCount!=1 || otherCount!=0{t.Fatalf("iteration %d PostgreSQL revoke left current/other=%d/%d, want 1/0",i,currentCount,otherCount)}
+		if _,err:=s.pg.Exec(ctx,"DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)",sessionIDHash(currentID),sessionIDHash(otherID));err!=nil{t.Fatal(err)}
+	}
+}
