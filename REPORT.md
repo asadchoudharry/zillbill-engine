@@ -3135,3 +3135,19 @@ Branch: `chatgpt/auth-session-durability-20261215`
 - HTTP failure-injection coverage also includes individual revoke and bulk revoke for both stores, password change, single/multi-cookie logout, and storage-error mapping. These are source/test-suite findings; execution is PASS only where exact-HEAD CI reports the corresponding step completed successfully.
 - Exact-HEAD Go 1.24 run `49798357799` is currently IN PROGRESS at source SHA `075de7f816e3a826202b5963f6e72c17d1b972e4`: format, vet and unit/PostgreSQL integration PASS; race/PostgreSQL integration IN PROGRESS; cleanup pending. No overall CI PASS claimed.
 - Browser-auth readiness document `docs/testing/SESSION_BROWSER_ACCEPTANCE.md` is present and defines owner-provided disposable HTTPS prerequisites plus 12 scenarios. Browser login/logout, cookie-scope and real current-session revocation remain NOT RUN; production remains NOT READY.
+
+
+## Exact-HEAD Go 1.24 regression gate completion — run 49798357799 — 2026-12-16
+
+- Exact tested source commit: `075de7f816e3a826202b5963f6e72c17d1b972e4` (`Add deterministic concurrent login and bulk revoke ordering tests`).
+- Workflow run `49798357799`, run number 169: COMPLETED / SUCCESS.
+- Go 1.24 setup: PASS.
+- Changed-file formatting and `git diff --check`: PASS.
+- `go vet ./...`: PASS.
+- `go test -count=1 ./...` (unit + PostgreSQL integration): PASS.
+- `go test -race -count=1 ./...` (race + PostgreSQL integration): PASS.
+- Post-job cleanup, including PostgreSQL container shutdown: PASS.
+- This run validates the two new deterministic JSON/PostgreSQL login-versus-bulk-revocation order tests and all repository Go tests at the exact source SHA above. This is the exact-source CI PASS; report-only commits appended afterward do not alter the tested source tree.
+- Source-level review confirms existing JSON/PostgreSQL ambiguous-identity and password-rollback parity, concurrent individual/bulk revocation, multi-account logout, and HTTP failure-injection regression coverage. These existing test cases were part of the passing full-suite run.
+- Browser-auth readiness: the 12-scenario plan is present at `docs/testing/SESSION_BROWSER_ACCEPTANCE.md`. Real browser login/logout, host-only/domain cookie-scope, and real current-session revocation acceptance remain NOT RUN; the owner's disposable HTTPS environment is still required.
+- Production remains NOT READY. Muse retains merge/deploy authority. No merge or deployment performed; no production customer data or secret values accessed.
