@@ -3602,11 +3602,11 @@ func TestAuthTokenConfirmationStorageOutageReturns503WithoutCookieMutation(t *te
             }
             h := HandlerWithConfig(s, OIDCConfig{AuthMode:"own", LoginRateLimit:-1, SignupRateLimit:-1})
             s.pg.Close()
-            body := "{\\"token\\":\\"" + token + "\\""
+            body := `{"token":"` + token + `"`
             if tc.password != "" {
-                body += ",\\"password\\":\\"" + tc.password + "\\""
+                body += `,"password":"` + tc.password + `"`
             }
-            body += "}"
+            body += `}`
             rec := ownAuthCall(t, h, http.MethodPost, tc.path, body, "")
             if rec.Code != http.StatusServiceUnavailable {
                 t.Fatalf("%s storage outage HTTP=%d body=%s, want 503", tc.name, rec.Code, rec.Body.String())
