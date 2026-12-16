@@ -2602,3 +2602,38 @@ Verified implementation HEAD before this report-only commit: `db66f05d387501aaa6
 - PostgreSQL initialization, checkout, Go 1.24 setup, changed-file formatting and `go vet ./...`: PASS.
 - Unit/PostgreSQL integration and race/PostgreSQL integration: NOT COMPLETE; race pending. Overall Go result: NOT RUN to completion / IN PROGRESS. Do not mark this run PASS until final conclusion.
 - The Go workflow was triggered because the workflow file itself changed; no Go source changes were included in this probe slice.
+
+
+---
+
+## Durable-session storage/revocation audit — implementation delivery — 2026-12-16
+
+Repository: `asadchoudharry/zillbill-engine`.
+Branch: `chatgpt/auth-session-durability-20261215`.
+Implementation commits (in order):
+- `eb1b986a224a2492e658c1672df7c4622c22a4db` — session list/individual revocation typed failures, JSON nil-record detection, deterministic tie-break ordering, bounded session touch with typed errors.
+- `5067f3b346a07c9bbd52ebedea6d2b628215b0d5` — password-change nil/canceled context handling and rollback using a non-canceled context.
+- `fc71b02e76b8925676d0eb0efc7b5aed4be3f848` — JSON corrupt-session and canceled-context regressions.
+- `554a83f22034e8031e011abb7269bf8db2a171ce` — PostgreSQL password-change storage failures map to errAuthStoreUnavailable; JSON password-change duplicate/nil identity and nil session records fail closed and roll back; all PostgreSQL transaction failure branches return the typed storage error while preserving expected 401/409 domain errors.
+- `3230cc71ff12dc107c5de2d46c58122125729ba2` — PostgreSQL regressions for session list/individual/bulk revocation storage failures and password update transaction rollback.
+
+### Verified source behavior changes
+
+- Managed session listing now maps PostgreSQL query, scan and rows.Err failures to errAuthStoreUnavailable; canceled request contexts are rejected before JSON/PG reads. JSON nil session records are treated as corrupt storage, not dereferenced.
+- Session list ordering now uses last_seen_at, created_at, and id_hash on PostgreSQL; JSON uses last_seen_at and public ID as a deterministic tie-break.
+- Individual session revocation now rejects nil/canceled contexts, detects corrupt JSON nil records, and maps PG/storage failures to errAuthStoreUnavailable while preserving a genuine missing-session result as errManagedSessionNotFound.
+- Session last-seen touch uses a bounded 5-second context and typed storage errors. A missing row remains errManagedSessionNotFound.
+- Password change rejects nil/canceled context and nil store, uses rollback detached from canceled request context, maps PostgreSQL begin/query/update/delete/commit errors to errAuthStoreUnavailable, and preserves missing current session, missing password, and incorrect password as their domain errors. JSON rejects nil/duplicate auth identities and nil session records and restores the password snapshot if corruption/persistence failure is found.
+- Added JSON and PostgreSQL regression cases covering corrupt session records, canceled contexts, session-list and revocation storage outages, and atomic password/session rollback on a synthetic database trigger failure.
+
+### Gate status
+
+- Prior Go run `49705831569`, exact source HEAD `a7cb2ee674d65aa384c919bd356abe444b27669d`: COMPLETED / SUCCESS. Go 1.24, formatting, vet, unit/PostgreSQL and race/PostgreSQL all PASS; cleanup PASS.
+- Current implementation head `3230cc71ff12dc107c5de2d46c58122125729ba2`: Go workflow run `49710606401` IN PROGRESS at report update. No new implementation tests are claimed PASS until this run completes.
+- Browser workflow for the current Go-only implementation slice: NOT RUN (workflow paths do not trigger browser CI). The previously verified synthetic artifact retention run remains separate evidence.
+- Real-application login/logout/current-session revocation and cookie-scope acceptance: NOT RUN; owner isolated HTTPS E2E environment remains unavailable/disabled.
+- No secrets or production customer data were accessed.
+
+### Next
+
+Inspect run `49710606401` through race and cleanup. Correct only evidenced failures. Continue auditing durable session create/load/delete paths and all HTTP status mappings after the current gate; preserve real-app acceptance as NOT RUN until owner enablement.
