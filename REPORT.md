@@ -2899,3 +2899,25 @@ Branch: `chatgpt/auth-session-durability-20261215`.
 1. Finish run `49737812459` at exact HEAD `7ab8a877292667f285b34c0dea2188e7272607a6`, including race and cleanup.
 2. Continue JSON/PostgreSQL parity for multi-cookie logout rollback, expiry cleanup, and password-change failure injection.
 3. Keep real-app/browser acceptance NOT RUN until owner-provisioned disposable HTTPS environment is available.
+
+
+### Password-change failure-injection and exact gate continuation — 2026-12-16
+
+- Run `49736477392`, exact HEAD `d8498544f6b44752b5647088965d59f606194ad5`: COMPLETED / SUCCESS. Go 1.24, formatting/diff, vet, unit/PostgreSQL integration, race and cleanup PASS.
+- Run `49737812459`, exact HEAD `7ab8a877292667f285b34c0dea2188e7272607a6`: COMPLETED / SUCCESS. Go 1.24, formatting/diff, vet, unit/PostgreSQL integration, race and cleanup PASS. This verifies PostgreSQL multi-cookie logout failure is atomic: both rows remain and no cookie invalidation headers are emitted.
+- Commit `7225377c0bf872fa4f870d9b44118a5db924a7ca` — adds JSON save-failure password-change rollback and PostgreSQL HTTP password-change trigger-failure tests. Expected contract: 503, no cookie clears, original password and current session preserved.
+- Run `49739595353`, exact HEAD `7225377c0bf872fa4f870d9b44118a5db924a7ca`: FAILED at `go vet` because the new HTTP test declared an unused `newPassword` variable; unit and race stages SKIPPED, not PASS.
+- Commit `c7645b688a07435f506b812d54feb141ef8abf3c` removes that unused declaration.
+- Run `49740444846`, exact HEAD `c7645b688a07435f506b812d54feb141ef8abf3c`: COMPLETED / SUCCESS. Go 1.24, formatting/diff, vet, unit/PostgreSQL integration, race and cleanup PASS.
+- Commit `e0717b60dda4fff66c2c8579264f803d1392d1a7` — JSON password change now distinguishes an absent current-session key (errCurrentSessionUnavailable) from a present nil/corrupt current-session record (errAuthStoreUnavailable), preserving the password snapshot.
+- Commit `fc23e98f2fc5c915c2115a3d3beccc6cf0949af8` — adds a regression proving corrupt current session fails closed without password mutation, while a genuinely absent session remains the current-session-unavailable domain error.
+- Latest source HEAD: `fc23e98f2fc5c915c2115a3d3beccc6cf0949af8`.
+- Run `49741776220`, exact HEAD `fc23e98f2fc5c915c2115a3d3beccc6cf0949af8`: IN PROGRESS at report update; later gates NOT COMPLETE and no exact-HEAD PASS claimed.
+- Browser workflow: NOT RUN. Real application login/logout/current-session revocation and browser cookie-scope acceptance: NOT RUN pending owner disposable HTTPS environment.
+- Production readiness remains NOT READY. Muse retains merge/deploy authority. No production customer data or secret values accessed.
+
+### Next queue
+
+1. Complete run `49741776220` at exact HEAD `fc23e98f2fc5c915c2115a3d3beccc6cf0949af8`, including race and cleanup.
+2. Continue password-change and session-revocation parity with HTTP 503/no-cookie-clear failure injection for both JSON and PostgreSQL.
+3. Continue to keep all browser and real-app acceptance NOT RUN until the owner isolated HTTPS environment is provisioned.
