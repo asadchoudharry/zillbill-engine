@@ -618,8 +618,14 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current := s.Sessions[currentHash]
-	if current == nil || current.Email != email {
+	current, exists := s.Sessions[currentHash]
+	if !exists {
+		return 0, errCurrentSessionUnavailable
+	}
+	if current == nil {
+		return 0, errAuthStoreUnavailable
+	}
+	if current.Email != email {
 		return 0, errCurrentSessionUnavailable
 	}
 	var user *AuthUser
