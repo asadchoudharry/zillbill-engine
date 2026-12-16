@@ -1741,3 +1741,44 @@ func TestSessionCookieSetAndClearAttributesMatchBothScopes(t *testing.T) {
 		}
 	}
 }
+
+
+func TestJSONIndividualSessionRevocationSaveFailureRestoresRecord(t *testing.T) {
+	s := newJSONSaveFailureStore(t)
+	cookieID := "json-individual-revoke-save-failure"
+	stored := &StoredSession{Email:"owner@example.test", SessionID:"public-revoke-target", ExpiresAt:time.Now().Add(time.Hour)}
+	s.Sessions[sessionIDHash(cookieID)] = stored
+	revoked, err := s.revokeManagedSession(context.Background(), stored.Email, stored.SessionID)
+	if revoked || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("JSON revoke=(%v,%v), want storage unavailable", revoked, err)
+	}
+	if s.Sessions[sessionIDHash(cookieID)] != stored {
+		t.Fatal("failed JSON individual revoke did not restore original session record")
+	}
+}
+
+func TestPostgresIndividualSessionRevocationTriggerFailureRollsBack(t *testing.T) {
+	s, _ := billingTestStores(t)
+	ctx := context.Background()
+	cookieID := "pg-individual-revoke-failure-" + newID()
+	email := "pg-individual-revoke-failure@example.test"
+	publicID := "public-revoke-" + newID()
+	if err := (&authService{store:s}).persistSession(cookieID, &session{Email:email, SessionID:publicID, ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+	targetHash := sessionIDHash(cookieID)
+	triggerName := "zillbill_revoke_fail_" + newID()
+	functionName := triggerName + "_fn"
+	if _, err := s.pg.Exec(ctx, "CREATE FUNCTION "+functionName+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '"+targetHash+"' THEN RAISE EXCEPTION 'synthetic individual revoke failure'; END IF; RETURN OLD; END $$"); err != nil { t.Fatal(err) }
+	if _, err := s.pg.Exec(ctx, "CREATE TRIGGER "+triggerName+" BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION "+functionName+"()"); err != nil { t.Fatal(err) }
+	t.Cleanup(func() {
+		_, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS "+triggerName+" ON auth_sessions")
+		_, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS "+functionName+"()")
+		_, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash=$1", targetHash)
+	})
+	revoked, err := s.revokeManagedSession(ctx, email, publicID)
+	if revoked || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("PostgreSQL individual revoke=(%v,%v), want storage unavailable", revoked, err)
+	}
+	var count int
+	if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", targetHash).Scan(&count); err != nil { t.Fatal(err) }
+	if count != 1 { t.Fatalf("failed PostgreSQL revoke left %d records, want original record retained", count) }
+}
