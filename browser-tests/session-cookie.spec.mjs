@@ -17,7 +17,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
   }
 
   async function login(page, context) {
-    const response = await page.evaluate(async ({ email, password }) => {
+    const response = await page.evaluate(async ({ email, password, turnstileToken }) => {
       const r = await fetch('/api/v1/auth/login', {
         method: 'POST',
         credentials: 'include',
@@ -25,7 +25,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
         body: JSON.stringify({ email, password, ...(turnstileToken ? { turnstile_token: turnstileToken } : {}) })
       });
       return { status: r.status, body: await r.text() };
-    }, { email, password });
+    }, { email, password, turnstileToken });
     expect(response.status, response.body).toBe(200);
     const cookies = await context.cookies(baseURL);
     const requestHost = new URL(baseURL).hostname.toLowerCase();

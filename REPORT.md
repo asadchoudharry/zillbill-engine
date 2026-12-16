@@ -2392,3 +2392,9 @@ Owner must also:
 
 ### Next queue
 After this commit triggers CI, verify the mechanics test still passes and Go workflow remains green. Once owner configuration is complete, run app integration and require exactly two app tests to execute (not skip), capture traces, and verify artifact upload. No secrets to be requested or displayed.
+
+
+### Follow-up Playwright browser-context binding correction — 2026-12-16
+- Static review of the just-pushed app integration test found the optional `turnstileToken` was referenced inside `page.evaluate` but not included in the serialized argument object. Browser evaluation runs in the page context and cannot close over Node variables.
+- Corrected `login()` to destructure `turnstileToken` from the evaluate argument and pass it explicitly with `email` and `password`. Token remains optional and its value is never logged.
+- Previous commit `141994bc4cdcdf0767583be442185c575b4c441e` is a source delivery only; no workflow result is claimed for it here. This fix is committed in the next descendant.
