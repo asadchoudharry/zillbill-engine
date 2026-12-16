@@ -40,7 +40,7 @@ jobs:
             echo "Application integration disabled; credential-free Chromium mechanics test will run."
           fi
       - run: npx playwright install --with-deps chromium
-      - run: npm test
+      - run: npm run test:ci
       - name: Upload Playwright traces and reports
         if: always()
         uses: actions/upload-artifact@v4

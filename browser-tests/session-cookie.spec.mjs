@@ -8,8 +8,19 @@ const turnstileToken = process.env.ZILLBILL_E2E_TURNSTILE_TOKEN ?? '';
 const appIntegrationEnabled = process.env.ZILLBILL_E2E_ENABLED === 'true';
 
 test.describe('real Chromium session cookie lifecycle', () => {
-  test.skip(!appIntegrationEnabled || !baseURL || !email || !password,
-    'requires disposable ZILLBILL_E2E_BASE_URL / EMAIL / PASSWORD credentials');
+  test.skip(!appIntegrationEnabled,
+    'application integration disabled by ZILLBILL_E2E_ENABLED');
+
+  test.beforeAll(() => {
+    if (!baseURL || !email || !password) {
+      throw new Error('ZILLBILL_E2E_ENABLED=true requires the base URL, email and password Actions secrets.');
+    }
+    const target = new URL(baseURL);
+    const host = target.hostname.toLowerCase();
+    if (target.protocol !== 'https:' || !host.startsWith('e2e-') || !host.endsWith('.zillbill.com') || host === 'zillbill.com') {
+      throw new Error('ZILLBILL_E2E_BASE_URL must be an isolated HTTPS e2e-*.zillbill.com hostname.');
+    }
+  });
 
   async function openEngine(page) {
     const response = await page.goto(new URL('/', baseURL).toString());

@@ -2433,3 +2433,39 @@ After this commit triggers CI, verify the mechanics test still passes and Go wor
 - Browser artifact: `zillbill-browser-results-49694437867`, ID `16950679092`, 628,618 bytes, SHA-256 `8c01d7901dcbcf5631b0fc2b7cb73308404f1c67e1f2031ac1f29b2de30f2860`, expires 2026-12-30T01:38:30Z.
 - Owner integration opt-in was disabled/unconfigured in this run. Real application login/logout, current-session revocation, and actual removal of both cookie scopes remain NOT RUN.
 - No secret values requested, read, printed, or committed.
+
+
+---
+
+## Fail-closed owner opt-in and zero-skip browser acceptance hardening — 2026-12-16
+
+### Source audit
+- Starting branch HEAD: `efa8178dc2f178268f3b8bbff245ef3380aeda45`.
+- Owner environment was not configured in the preceding browser run; real app tests remained skipped.
+- Audit identified a safety gap: the Playwright test-level skip predicate included missing URL/email/password even when `ZILLBILL_E2E_ENABLED=true`. Although workflow preflight also checked them, this could mask a broken test invocation if preflight were changed or bypassed.
+
+### Changes in this delivery
+- `browser-tests/session-cookie.spec.mjs`: app tests now skip only when the explicit opt-in variable is not exactly `true`. With opt-in true, a `beforeAll` guard throws if required values are absent or if the URL is not HTTPS under the isolated `e2e-*.zillbill.com` namespace.
+- `.github/workflows/zillbill-browser-auth.yml`: runs `npm run test:ci` instead of raw `npm test`.
+- `browser-tests/playwright.config.mjs`: adds machine-readable JSON result output alongside list and HTML reports.
+- `browser-tests/package.json`: adds `test:ci`.
+- `browser-tests/assert-results.mjs`: enforces exactly three tests discovered. With opt-in enabled, all three must PASS and zero may be skipped. With opt-in disabled, exactly one mechanics test must PASS and the two app tests must be explicitly skipped. Any mismatch fails CI. The assertion emits counts only, never secret values.
+- `browser-tests/README.md`: documents the fail-closed and zero-skip contract.
+
+### Owner enablement required (names only)
+- Repository variable `ZILLBILL_E2E_ENABLED` = `true`.
+- Required Actions secrets: `ZILLBILL_E2E_BASE_URL`, `ZILLBILL_E2E_EMAIL`, `ZILLBILL_E2E_PASSWORD`.
+- Optional only when the isolated login requires Turnstile: `ZILLBILL_E2E_TURNSTILE_TOKEN`.
+- Host must be an isolated disposable HTTPS `e2e-*.zillbill.com` tenant backed by a disposable database. Pre-seed a dedicated password-enabled account and ensure its verification/login policy allows test login. No live customer data.
+- Once configured, Muse/Assad can manually dispatch the browser workflow or push within its paths. No secret values are needed in chat.
+
+### Verification
+- Static source audit and patch preparation: PASS.
+- Runtime of zero-skip assertion script: NOT RUN yet.
+- New browser workflow: NOT RUN yet.
+- New Go workflow: NOT RUN yet.
+- Real application login/logout/current-session revocation and both-scope removal: NOT RUN.
+- No secret values requested, read, printed or committed. No production endpoint contacted.
+
+### Next queue
+Verify new exact-HEAD browser and Go workflows. In disabled mode, require mechanics PASS + two intentional skips. When owner opt-in is true, require all three tests PASS and zero skips; retain JSON, HTML and trace artifacts even on failure.

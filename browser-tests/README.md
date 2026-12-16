@@ -41,3 +41,14 @@ Use a dedicated disposable HTTPS Zill Bill tenant host in the form `e2e-<isolate
 - HTML report and `test-results/` (including trace ZIPs) are uploaded as a GitHub Actions artifact even when tests fail.
 - Artifact retention: 14 days.
 - A skipped application test is NOT RUN, never PASS.
+
+
+## Fail-closed zero-skip enforcement
+
+- The Playwright application tests skip only when `ZILLBILL_E2E_ENABLED` is not exactly `true`.
+- When enabled, missing base URL/email/password or a URL outside the isolated HTTPS `e2e-*.zillbill.com` namespace fails in both workflow preflight and Playwright `beforeAll`; missing config cannot turn enabled tests into skipped tests.
+- `npm run test:ci` validates the JSON result after Playwright exits:
+  - Disabled mode: exactly 3 tests discovered, 1 passed mechanics test, 2 intentional app skips.
+  - Enabled mode: exactly 3 tests discovered, all 3 passed, zero skipped.
+- A failed assertion, unexpected skip, missing test, or test-count drift fails the workflow. The artifact upload still runs through `if: always()`.
+- No secrets or test values are emitted by the assertion script.

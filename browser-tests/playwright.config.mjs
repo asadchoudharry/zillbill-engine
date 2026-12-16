@@ -6,7 +6,7 @@ export default defineConfig({
   timeout: 45_000,
   fullyParallel: false,
   retries: 0,
-  reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }],],
+  reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }], ['json', { outputFile: 'test-results/results.json' }]],
   use: {
     browserName: 'chromium',
     ignoreHTTPSErrors: true,
