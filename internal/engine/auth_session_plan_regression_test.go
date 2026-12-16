@@ -1970,3 +1970,22 @@ func TestJSONHTTPPasswordChangeSaveFailureReturns503AndRestoresSnapshot(t *testi
 		t.Fatal("failed JSON HTTP password change did not restore both sessions")
 	}
 }
+
+
+func TestJSONPasswordChangeDistinguishesCorruptCurrentSessionFromMissing(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	const email = "json-corrupt-current-password@example.test"
+	user := &AuthUser{ID:"json-corrupt-current-owner",Email:email,Name:"Owner",PasswordHash:regressionLegacyPasswordHash("OldPass123")}
+	s.AuthUsers[user.ID] = user
+	s.Sessions["corrupt-current-hash"] = nil
+	count, err := s.changeCustomerPassword(context.Background(), email, "OldPass123", "NewStrongPass123", "corrupt-current-hash", time.Now())
+	if count != 0 || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("corrupt current password session=(%d,%v), want storage unavailable", count, err)
+	}
+	if ok, _ := verifyPassword(user.PasswordHash, "OldPass123"); !ok { t.Fatal("corrupt current session changed password") }
+	count, err = s.changeCustomerPassword(context.Background(), email, "OldPass123", "NewStrongPass123", "absent-current-hash", time.Now())
+	if count != 0 || !errors.Is(err, errCurrentSessionUnavailable) {
+		t.Fatalf("missing current password session=(%d,%v), want current-session-unavailable", count, err)
+	}
+}
