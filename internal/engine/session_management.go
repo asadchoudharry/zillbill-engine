@@ -125,7 +125,7 @@ func (a *authService) touchStoredSession(id string, now time.Time) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		tag, err := a.store.pg.Exec(ctx,
-			`UPDATE auth_sessions SET last_seen_at=$2 WHERE id_hash=$1`, key, now.UTC())
+			`UPDATE auth_sessions SET last_seen_at=GREATEST(last_seen_at,$2) WHERE id_hash=$1`, key, now.UTC())
 		if err != nil {
 			return errAuthStoreUnavailable
 		}
@@ -142,7 +142,11 @@ func (a *authService) touchStoredSession(id string, now time.Time) error {
 		return errManagedSessionNotFound
 	}
 	old := stored.LastSeenAt
-	stored.LastSeenAt = now.UTC()
+	updated := now.UTC()
+	if !updated.After(old) {
+		return nil
+	}
+	stored.LastSeenAt = updated
 	if err := s.save(); err != nil {
 		stored.LastSeenAt = old
 		return errAuthStoreUnavailable
