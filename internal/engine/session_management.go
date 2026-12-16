@@ -526,6 +526,9 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 
 func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPassword, newPassword, currentHash string, now time.Time) (int64, error) {
 	email = normalizeEmail(email)
+	if s == nil || ctx == nil || ctx.Err() != nil {
+		return 0, errAuthStoreUnavailable
+	}
 	if currentHash == "" {
 		return 0, errCurrentSessionUnavailable
 	}
@@ -541,7 +544,7 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 		if err != nil {
 			return 0, err
 		}
-		defer tx.Rollback(ctx)
+		defer func() { _ = tx.Rollback(context.Background()) }()
 		var currentSession int
 		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE email=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&currentSession)
 		if errors.Is(err, pgx.ErrNoRows) {
