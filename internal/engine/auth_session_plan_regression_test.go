@@ -1240,3 +1240,79 @@ func TestPostgresDurableSessionTouchMapsUnavailableStore(t *testing.T) {
 		t.Fatalf("touch unavailable PostgreSQL=%v, want errAuthStoreUnavailable", err)
 	}
 }
+
+
+func TestSessionCookieDuplicateOrderingFallsBackOnlyAfterGenuineAbsence(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	validID := "domain-cookie-valid"
+	if err := a.persistSession(validID, &session{Email:"owner@example.test", Name:"Valid domain session", ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:"stale-host-only-cookie"})
+	req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:validID})
+	loaded, err := a.sessionFromRequestResult(req)
+	if err != nil || loaded == nil || loaded.Email != "owner@example.test" {
+		t.Fatalf("stale host-only then valid domain cookie=(%+v,%v), want authenticated domain session", loaded, err)
+	}
+
+	// A storage failure for the first presented cookie must not be hidden by
+	// falling through to a second cookie that happens to be valid.
+	broken, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	broken.path = filepath.Join(t.TempDir(), "blocked-state")
+	if err := os.Mkdir(broken.path, 0700); err != nil { t.Fatal(err) }
+	brokenAuth := newAuthService(OIDCConfig{}, nil)
+	brokenAuth.store = broken
+	expiredID := "expired-host-only-cookie"
+	broken.Sessions[sessionIDHash(expiredID)] = &StoredSession{
+		Email:"owner@example.test", SessionID:"expired", ExpiresAt:time.Now().Add(-time.Minute),
+		CreatedAt:time.Now().Add(-time.Hour), LastSeenAt:time.Now().Add(-time.Hour),
+	}
+	if err := brokenAuth.persistSession("valid-domain-cookie", &session{Email:"owner@example.test", ExpiresAt:time.Now().Add(time.Hour)}); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("expected synthetic store failure while preparing second cookie, got %v", err)
+	}
+	// Insert the valid record in memory after the failed persistence setup.
+	broken.Sessions[sessionIDHash("valid-domain-cookie")] = &StoredSession{Email:"owner@example.test", ExpiresAt:time.Now().Add(time.Hour)}
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:expiredID})
+	req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:"valid-domain-cookie"})
+	loaded, err = brokenAuth.sessionFromRequestResult(req)
+	if loaded != nil || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("expired first cookie with cleanup outage=(%+v,%v), want storage unavailable without fallback", loaded, err)
+	}
+}
+
+func TestConcurrentExpiredSessionCleanupIsIdempotent(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{Now: func() time.Time { return time.Now().UTC() }}, nil)
+	a.store = s
+	cookieID := "concurrent-expired-session"
+	s.Sessions[sessionIDHash(cookieID)] = &StoredSession{
+		Email:"expired@example.test", SessionID:"expired-public",
+		ExpiresAt:time.Now().Add(-time.Hour), CreatedAt:time.Now().Add(-9*time.Hour),
+		LastSeenAt:time.Now().Add(-9*time.Hour),
+	}
+	const workers = 24
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			loaded, err := a.loadStoredSessionResult(cookieID)
+			if loaded != nil || !errors.Is(err, errSessionNotFound) {
+				t.Errorf("expired concurrent lookup=(%+v,%v), want genuine not-found", loaded, err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if _, exists := s.Sessions[sessionIDHash(cookieID)]; exists {
+		t.Fatal("concurrent expired-session cleanup left the expired record")
+	}
+}
