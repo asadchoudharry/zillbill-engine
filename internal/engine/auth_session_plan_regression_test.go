@@ -2626,3 +2626,76 @@ func TestJSONHTTPMultiAccountLogoutSaveFailureRollsBackAllAccounts(t *testing.T)
 	if len(rec.Result().Cookies())!=0{t.Fatal("failed JSON cross-account logout emitted cookie invalidation")}
 	if s.Sessions[firstHash]!=first || s.Sessions[secondHash]!=second{t.Fatal("failed JSON cross-account logout did not restore both account sessions")}
 }
+
+
+// Deterministic login/revocation ordering regressions. Competing goroutines are
+// coordinated to force both serialization orders. A prior current session must
+// survive either order; a login before bulk revocation is revoked, while a login
+// after bulk revocation remains durable.
+func TestJSONConcurrentLoginAndBulkRevocationBothOrders(t *testing.T) {
+ s, err := NewStore("")
+ if err != nil { t.Fatal(err) }
+ auth := newAuthService(OIDCConfig{}, nil)
+ auth.store = s
+ for _, loginFirst := range []bool{true, false} {
+  suffix := "revoke-first"
+  if loginFirst { suffix = "login-first" }
+  email := "json-login-revoke-" + suffix + "@example.test"
+  currentID := "json-login-revoke-current-" + suffix
+  loginID := "json-login-revoke-new-" + suffix
+  if err := auth.persistSession(currentID, &session{Email:email, SessionID:"current-"+suffix, ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+  currentHash := sessionIDHash(currentID)
+  loginDone := make(chan error, 1)
+  revokeDone := make(chan error, 1)
+  handoff := make(chan struct{})
+  if loginFirst {
+   go func() { loginDone <- auth.persistSession(loginID, &session{Email:email, SessionID:"login-"+suffix, ExpiresAt:time.Now().Add(time.Hour)}); close(handoff) }()
+   go func() { <-handoff; _, err := s.revokeOtherManagedSessions(context.Background(), email, currentHash); revokeDone <- err }()
+  } else {
+   go func() { _, err := s.revokeOtherManagedSessions(context.Background(), email, currentHash); revokeDone <- err; close(handoff) }()
+   go func() { <-handoff; loginDone <- auth.persistSession(loginID, &session{Email:email, SessionID:"login-"+suffix, ExpiresAt:time.Now().Add(time.Hour)}) }()
+  }
+  if err := <-loginDone; err != nil { t.Fatalf("%s JSON login: %v", suffix, err) }
+  if err := <-revokeDone; err != nil { t.Fatalf("%s JSON bulk revoke: %v", suffix, err) }
+  if s.Sessions[currentHash] == nil { t.Fatalf("%s JSON revocation removed current session", suffix) }
+  _, loginExists := s.Sessions[sessionIDHash(loginID)]
+  if loginExists != !loginFirst { t.Fatalf("%s JSON login session exists=%v, want %v", suffix, loginExists, !loginFirst) }
+ }
+}
+
+func TestPostgresConcurrentLoginAndBulkRevocationBothOrders(t *testing.T) {
+ s, _ := billingTestStores(t)
+ ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+ defer cancel()
+ auth := newAuthService(OIDCConfig{}, nil)
+ auth.store = s
+ for _, loginFirst := range []bool{true, false} {
+  suffix := "revoke-first"
+  if loginFirst { suffix = "login-first" }
+  email := "pg-login-revoke-" + suffix + "@example.test"
+  currentID := "pg-login-revoke-current-" + suffix + "-" + newID()
+  loginID := "pg-login-revoke-new-" + suffix + "-" + newID()
+  if err := auth.persistSession(currentID, &session{Email:email, SessionID:"current-"+suffix, ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+  currentHash := sessionIDHash(currentID)
+  loginDone := make(chan error, 1)
+  revokeDone := make(chan error, 1)
+  handoff := make(chan struct{})
+  if loginFirst {
+   go func() { loginDone <- auth.persistSession(loginID, &session{Email:email, SessionID:"login-"+suffix, ExpiresAt:time.Now().Add(time.Hour)}); close(handoff) }()
+   go func() { <-handoff; _, err := s.revokeOtherManagedSessions(ctx, email, currentHash); revokeDone <- err }()
+  } else {
+   go func() { _, err := s.revokeOtherManagedSessions(ctx, email, currentHash); revokeDone <- err; close(handoff) }()
+   go func() { <-handoff; loginDone <- auth.persistSession(loginID, &session{Email:email, SessionID:"login-"+suffix, ExpiresAt:time.Now().Add(time.Hour)}) }()
+  }
+  if err := <-loginDone; err != nil { t.Fatalf("%s PostgreSQL login: %v", suffix, err) }
+  if err := <-revokeDone; err != nil { t.Fatalf("%s PostgreSQL bulk revoke: %v", suffix, err) }
+  var currentCount, loginCount int
+  if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", currentHash).Scan(&currentCount); err != nil { t.Fatal(err) }
+  if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(loginID)).Scan(&loginCount); err != nil { t.Fatal(err) }
+  if currentCount != 1 { t.Fatalf("%s PostgreSQL current session count=%d, want 1", suffix, currentCount) }
+  wantLogin := 0
+  if !loginFirst { wantLogin = 1 }
+  if loginCount != wantLogin { t.Fatalf("%s PostgreSQL login session count=%d, want %d", suffix, loginCount, wantLogin) }
+  if _, err := s.pg.Exec(ctx, "DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)", currentHash, sessionIDHash(loginID)); err != nil { t.Fatal(err) }
+ }
+}
