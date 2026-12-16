@@ -2637,3 +2637,48 @@ Implementation commits (in order):
 ### Next
 
 Inspect run `49710606401` through race and cleanup. Correct only evidenced failures. Continue auditing durable session create/load/delete paths and all HTTP status mappings after the current gate; preserve real-app acceptance as NOT RUN until owner enablement.
+
+
+---
+
+## Durable session lifecycle and HTTP contract continuation — 2026-12-16
+
+Repository: `asadchoudharry/zillbill-engine`.
+Branch: `chatgpt/auth-session-durability-20261215`.
+
+### Exact-HEAD Go gate closure
+
+- Run `49711243807`, exact tested HEAD `f81166502bbd8ccae646aac6a9bd0aec15852ce0`: COMPLETED / SUCCESS.
+- Go 1.24 setup, changed-file formatting/diff check, `go vet ./...`, `go test -count=1 ./...`, `go test -race -count=1 ./...`, PostgreSQL service and cleanup: PASS.
+- This closes the earlier NOT COMPLETE status for run 49711243807. Its PASS applies to `f8116650` and ancestors only, not to subsequent commits.
+
+### Additional durable session lifecycle source hardening
+
+- Commit `1426f9fae6ebb5dcded7375361c4c4f1aa2d20d2` — `internal/engine/ownauth.go`:
+  - JSON durable session create refuses to overwrite a corrupt existing nil record.
+  - JSON durable lookup distinguishes an absent key (errSessionNotFound) from a present nil record (errAuthStoreUnavailable).
+  - Atomic multi-cookie deletion validates every existing record before deleting any, preventing partial mutation when one cookie maps to corrupt JSON state.
+  - Single-session deletion treats a corrupt nil record as storage unavailable and an already-absent record as idempotent success.
+- Commit `ddc179e41496a55ed2e2c05c2c97955257c963a3` — `internal/engine/auth_session_plan_regression_test.go`:
+  - Adds JSON lifecycle tests for corrupt create, lookup, single delete and atomic multi-cookie delete.
+- Commit `0562d9ef9d17f871359893af48d2e0ea5a6f581e` — adds HTTP contract tests:
+  - Corrupt managed-session list returns 503.
+  - Genuine missing individual session revocation returns 404.
+  - JSON persistence failure during current-session revocation returns 503, preserves the stored session, and emits no cookie invalidation headers.
+- Commit `6fd0bb3f07e4a051c04dad37ae6a327aa01680f7` — adds PostgreSQL closed-pool failure-injection coverage for durable session create, lookup, single delete and multi-cookie delete; each must return errAuthStoreUnavailable rather than reporting success or unauthenticated.
+
+### Verification status
+
+- Run `49711243807`: PASS, exact HEAD `f81166502bbd8ccae646aac6a9bd0aec15852ce0`.
+- Run `49713103563`: head SHA `0562d9ef9d17f871359893af48d2e0ea5a6f581e`; Go setup, formatting, vet and unit/PostgreSQL tests: PASS; race/PostgreSQL integration was IN PROGRESS at the last observation. This run does NOT include the later PostgreSQL closed-pool test commit `6fd0bb3f`.
+- Run `49713502281`: exact HEAD `6fd0bb3f07e4a051c04dad37ae6a327aa01680f7`; queued/in progress at the last observation, before execution stages completed. Overall and all test gates for this exact HEAD: NOT RUN to completion / IN PROGRESS. Do not infer a result from run 49713103563.
+- Browser workflow for these Go-only lifecycle changes: NOT RUN.
+- Real application login/logout, actual current-session revocation, and host-only/domain-cookie deletion against the app: NOT RUN; owner-provisioned isolated HTTPS E2E environment remains unavailable/disabled.
+- No production customer data or secret values were accessed.
+
+### Next queue
+
+1. Finish run `49713502281` at exact HEAD `6fd0bb3f07e4a051c04dad37ae6a327aa01680f7`, including race and cleanup.
+2. Correct only evidenced failures and rerun exact HEAD.
+3. Continue auditing expired-session cleanup, last-seen touch concurrency, cookie duplicate ordering, and HTTP status/cookie behavior for storage failure versus genuine absence.
+4. Keep Muse as the only merge/deploy gate. Production readiness remains NOT READY until all required exact-HEAD and owner-enabled real-app acceptance evidence exists.
