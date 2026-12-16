@@ -1374,3 +1374,38 @@ func TestJSONBulkRevokeDistinguishesCorruptCurrentFromMissing(t *testing.T) {
 	}
 	if s.Sessions["other"] == nil { t.Fatal("failed bulk revoke mutated other session") }
 }
+
+
+func TestJSONConcurrentSessionTouchesNeverMoveLastSeenBackward(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	cookieID := "monotonic-touch-cookie"
+	old := time.Now().Add(-time.Hour)
+	s.Sessions[sessionIDHash(cookieID)] = &StoredSession{
+		Email:"touch@example.test", SessionID:"touch-public",
+		ExpiresAt:time.Now().Add(time.Hour), LastSeenAt:old,
+	}
+	first := time.Now().UTC()
+	later := first.Add(2*time.Minute)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, instant := range []time.Time{later, first, later.Add(time.Minute), first.Add(time.Second)} {
+		instant := instant
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if err := a.touchStoredSession(cookieID, instant); err != nil {
+				t.Errorf("concurrent touch %s: %v", instant, err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	want := later.Add(time.Minute)
+	if got := s.Sessions[sessionIDHash(cookieID)].LastSeenAt; !got.Equal(want) {
+		t.Fatalf("concurrent touches left last_seen_at=%s, want monotonic maximum %s", got, want)
+	}
+}
