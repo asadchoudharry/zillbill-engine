@@ -739,7 +739,7 @@ func (a *authService) loadStoredSessionResult(id string) (*session, error) {
 	// backend.
 	stored.Email = normalizeEmail(stored.Email)
 	if !a.now().Before(stored.ExpiresAt) {
-		if err := a.deleteStoredSession(id); err != nil {
+		if err := a.deleteStoredSession(id, stored.ExpiresAt); err != nil {
 			return nil, errAuthStoreUnavailable
 		}
 		return nil, errSessionNotFound
@@ -868,22 +868,54 @@ func (s *Store) deleteStoredSessions(ids []string) error {
 	return nil
 }
 
-func (a *authService) deleteStoredSession(id string) error {
+func (a *authService) deleteStoredSession(id string, expectedExpiry ...time.Time) error {
 	if a.store == nil || strings.TrimSpace(id) == "" {
 		return errAuthStoreUnavailable
 	}
 	s := a.store
+	key := sessionIDHash(id)
 	if s.pg != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := s.pg.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash=$1`, sessionIDHash(id)); err != nil {
+		tx, err := s.pg.Begin(ctx)
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		var email string
+		var expiresAt time.Time
+		err = tx.QueryRow(ctx, `SELECT email,expires_at FROM auth_sessions WHERE id_hash=$1 FOR UPDATE`, key).Scan(&email, &expiresAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		if len(expectedExpiry) > 0 && !expiresAt.Equal(expectedExpiry[0]) {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, normalizeEmail(email)); err != nil {
+			return errAuthStoreUnavailable
+		}
+		// Recheck the exact expiry snapshot after acquiring the same account
+		// lock as login creation. A concurrent refresh of this cookie hash
+		// must not be deleted based on a stale expired-session read.
+		if len(expectedExpiry) > 0 {
+			if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash=$1 AND expires_at=$2`, key, expectedExpiry[0]); err != nil {
+				return errAuthStoreUnavailable
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash=$1`, key); err != nil {
+				return errAuthStoreUnavailable
+			}
+		}
+		if err := tx.Commit(ctx); err != nil {
 			return errAuthStoreUnavailable
 		}
 		return nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := sessionIDHash(id)
 	previous, existed := s.Sessions[key]
 	if existed && previous == nil {
 		return errAuthStoreUnavailable
@@ -891,11 +923,12 @@ func (a *authService) deleteStoredSession(id string) error {
 	if !existed {
 		return nil
 	}
+	if len(expectedExpiry) > 0 && !previous.ExpiresAt.Equal(expectedExpiry[0]) {
+		return nil
+	}
 	delete(s.Sessions, key)
 	if err := s.save(); err != nil {
-		if existed {
-			s.Sessions[key] = previous
-		}
+		s.Sessions[key] = previous
 		return errAuthStoreUnavailable
 	}
 	return nil
