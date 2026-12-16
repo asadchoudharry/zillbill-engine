@@ -3268,3 +3268,15 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - This is a repository CI PASS for the runbook documentation commit. It is not a browser test and does not change the browser acceptance status.
 - Owner disposable HTTPS environment: NOT PROVIDED / NOT AVAILABLE. Browser B01–B12: NOT RUN. Real login/logout, cookie-scope and current-session revocation: NOT RUN.
 - Production remains NOT READY pending exact deployed-candidate browser acceptance and Muse's independent release gate. No merge/deployment performed.
+
+
+## Concurrent login and individual revocation ordering preparation — 2026-12-16
+
+- Owner disposable HTTPS environment remains unavailable; B01–B12 browser scenarios remain NOT RUN. No browser target, endpoint, credentials or test account was invented or probed.
+- Added `TestJSONConcurrentLoginAndIndividualRevocationBothOrders` and `TestPostgresConcurrentLoginAndIndividualRevocationBothOrders` to `internal/engine/auth_session_plan_regression_test.go`.
+- Each regression forces both serialization orders using a hand-off channel: (1) session login/persistence completes before individual device revocation, so the new session must be removed; (2) revocation checks before login, returns `errManagedSessionNotFound`, and the later login remains durable. Both orders assert the pre-existing current session remains intact. PostgreSQL tests use bounded context and remove their synthetic session rows.
+- Source commits: `77328984fbc0f985552069dd8fc589110831c461` (initial addition) and `c1eb96d6d3c4667caead6e719e2e4ec1ac8b1a54` (identifier clarity correction; final source candidate).
+- Exact-source Go 1.24 workflow run `49849873654`, run number 185, triggered for SHA `c1eb96d6d3c4667caead6e719e2e4ec1ac8b1a54`: QUEUED at this report update. Formatting, vet, unit/PostgreSQL integration, race and cleanup: NOT RUN pending runner execution. Do not reuse earlier CI PASS for this new source SHA.
+- Prior fully passing source CI: run `49801079961` at `ffbb3b7d02c0a33c82c0bdd6e587e063d6efca38` (Go 1.24, formatting/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS). It does not validate the new individual-revocation tests.
+- Browser execution runbook: `docs/testing/SESSION_BROWSER_EXECUTION_RUNBOOK.md`, commit `a41e68bce2a94ffa0a523efb403ad3d84a325aa8`; its documentation-only Go workflow `49806275865` completed SUCCESS (all Go gates PASS). This is not browser acceptance.
+- Browser login/logout, cookie-scope and real current-session revocation: NOT RUN. Production remains NOT READY. Muse retains merge/deploy authority; no merge or deployment performed.
