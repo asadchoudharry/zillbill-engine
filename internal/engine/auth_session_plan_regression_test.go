@@ -1631,3 +1631,79 @@ func TestPostgresConcurrentPasswordChangeAndCreateSerializePerAccount(t *testing
 		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_users WHERE email=$1", email); err != nil { t.Fatal(err) }
 	}
 }
+
+
+func TestJSONConcurrentIndividualRevokeAndCreateSerializePerAccount(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	const email = "json-individual-revoke-race@example.test"
+	for i := 0; i < 24; i++ {
+		targetCookie := "json-target-" + strconv.Itoa(i)
+		newCookie := "json-new-" + strconv.Itoa(i)
+		targetPublic := "json-target-public-" + strconv.Itoa(i)
+		if err := a.persistSession(targetCookie, &session{Email:email, SessionID:targetPublic, ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var createErr, revokeErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			createErr = a.persistSession(newCookie, &session{Email:email, SessionID:"json-new-public-" + strconv.Itoa(i), ExpiresAt:time.Now().Add(time.Hour)})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, revokeErr = s.revokeManagedSession(context.Background(), email, targetPublic)
+		}()
+		close(start)
+		wg.Wait()
+		if createErr != nil { t.Fatalf("iteration %d create: %v", i, createErr) }
+		if revokeErr != nil { t.Fatalf("iteration %d revoke: %v", i, revokeErr) }
+		if s.Sessions[sessionIDHash(targetCookie)] != nil { t.Fatalf("iteration %d target session survived revoke", i) }
+		if s.Sessions[sessionIDHash(newCookie)] == nil { t.Fatalf("iteration %d concurrently created session missing", i) }
+		for key, stored := range s.Sessions { if stored != nil && stored.Email == email { delete(s.Sessions, key) } }
+	}
+}
+
+func TestJSONConcurrentPasswordChangeAndCreateSerializePerAccount(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	ctx := context.Background()
+	oldPassword := "OldPass123"
+	newPassword := "NewStrongPass123"
+	for i := 0; i < 20; i++ {
+		email := "json-password-race-" + strconv.Itoa(i) + "@example.test"
+		user := &AuthUser{ID:newID(), Email:email, Name:"Owner", PasswordHash:regressionLegacyPasswordHash(oldPassword)}
+		s.AuthUsers[user.ID] = user
+		currentCookie := "json-password-current-" + strconv.Itoa(i)
+		newCookie := "json-password-new-" + strconv.Itoa(i)
+		if err := a.persistSession(currentCookie, &session{Email:email, SessionID:"current-" + strconv.Itoa(i), ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var createErr, changeErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			createErr = a.persistSession(newCookie, &session{Email:email, SessionID:"new-" + strconv.Itoa(i), ExpiresAt:time.Now().Add(time.Hour)})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, changeErr = s.changeCustomerPassword(ctx, email, oldPassword, newPassword, sessionIDHash(currentCookie), time.Now())
+		}()
+		close(start)
+		wg.Wait()
+		if createErr != nil { t.Fatalf("iteration %d create: %v", i, createErr) }
+		if changeErr != nil { t.Fatalf("iteration %d password change: %v", i, changeErr) }
+		if s.Sessions[sessionIDHash(currentCookie)] == nil { t.Fatalf("iteration %d current session was revoked", i) }
+		if ok, _ := verifyPassword(user.PasswordHash, newPassword); !ok { t.Fatalf("iteration %d password not updated", i) }
+		for key, stored := range s.Sessions { if stored != nil && stored.Email == email { delete(s.Sessions, key) } }
+		delete(s.AuthUsers, user.ID)
+	}
+}
