@@ -2584,3 +2584,21 @@ Verified implementation HEAD before this report-only commit: `db66f05d387501aaa6
 - Normal artifact upload: PASS.
 - Synthetic failure artifact-retention proof: NOT RUN pending the newly triggered workflow.
 - Next: inspect the browser workflow triggered by `[synthetic-failure-probe]`; require job failure specifically at the synthetic probe, upload step SUCCESS, and artifact containing both synthetic probe files. Then continue the next uncompleted source-level reliability queue item in this report without repeating completed hardening. Muse retains merge/deploy authority.
+
+
+### Synthetic failure-path artifact proof — completed 2026-12-16
+
+- Trigger commit: `a7cb2ee674d65aa384c919bd356abe444b27669d` (workflow source); branch also contains probe source commit `7e260538b48a90be53ddc857f9a91ff7bff4bef0`.
+- Browser run `49705831575`, exact workflow head `a7cb2ee674d65aa384c919bd356abe444b27669d`: job conclusion FAILURE, as deliberately intended.
+- Step evidence: Playwright completed SUCCESS; intentional synthetic artifact-retention failure probe completed FAILURE; subsequent Upload Playwright traces and reports step completed SUCCESS.
+- Artifact `zillbill-browser-results-49705831575`, ID `16957451874`, 631209 bytes, SHA-256 `664420c7188f099668456eb05cd375cf72a0854cc57fab75c06f245ce69164a6`.
+- Downloaded and inspected the ZIP. It contains both `test-results/synthetic-failure-probe.txt` and `playwright-report/synthetic-failure-probe.txt`, each with the expected synthetic-only evidence. It also retained the Playwright JSON report, HTML report and trace ZIP. This proves artifact upload executes and retains files after the intentional non-zero probe.
+- Synthetic failure-path artifact retention: PASS. This run's overall job FAILURE is expected and is not a product regression.
+- No live app endpoint, customer record, or secret was accessed.
+
+### Follow-on Go gate for the probe commit
+
+- Go workflow run `49705831569`, exact workflow head `a7cb2ee674d65aa384c919bd356abe444b27669d`: IN PROGRESS at Unit and PostgreSQL integration test step at report update.
+- PostgreSQL initialization, checkout, Go 1.24 setup, changed-file formatting and `go vet ./...`: PASS.
+- Unit/PostgreSQL integration and race/PostgreSQL integration: NOT COMPLETE; race pending. Overall Go result: NOT RUN to completion / IN PROGRESS. Do not mark this run PASS until final conclusion.
+- The Go workflow was triggered because the workflow file itself changed; no Go source changes were included in this probe slice.
