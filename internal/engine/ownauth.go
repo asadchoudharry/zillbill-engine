@@ -733,6 +733,11 @@ func (a *authService) loadStoredSessionResult(id string) (*session, error) {
 			return nil, errSessionNotFound
 		}
 	}
+	// Normalize legacy records on read as well as on write. Older JSON
+	// snapshots and PostgreSQL rows may contain mixed-case or padded email
+	// values; callers must receive the same canonical identity from either
+	// backend.
+	stored.Email = normalizeEmail(stored.Email)
 	if !a.now().Before(stored.ExpiresAt) {
 		if err := a.deleteStoredSession(id); err != nil {
 			return nil, errAuthStoreUnavailable
