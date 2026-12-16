@@ -1556,3 +1556,40 @@ func TestJSONHTTPMultiAccountLogoutSaveFailureRollsBackAllAccounts(t *testing.T)
 	if len(rec.Result().Cookies())!=0{t.Fatal("failed JSON cross-account logout emitted cookie invalidation")}
 	if s.Sessions[firstHash]!=first || s.Sessions[secondHash]!=second{t.Fatal("failed JSON cross-account logout did not restore both account sessions")}
 }
+
+// A failure after the password UPDATE but during session deletion must roll
+// back both mutations in the same PostgreSQL transaction. This complements the
+// UPDATE-trigger failure test, which fails before the session DELETE is reached.
+func TestPostgresPasswordChangeDeleteFailureRollsBackPasswordAndSessions(t *testing.T) {
+ s, _ := billingTestStores(t)
+ ctx := context.Background()
+ fixture := seedBillingFixture(t, s, "password-change-delete-failure", time.Now().UTC())
+ email := fixture.slug + "@example.test"
+ oldPassword := "OldPass123"
+ if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())", newID(), email, regressionLegacyPasswordHash(oldPassword)); err != nil { t.Fatal(err) }
+ currentID := "password-delete-failure-current-" + newID()
+ otherID := "password-delete-failure-other-" + newID()
+ auth := &authService{store:s}
+ if err := auth.persistSession(currentID, &session{Email:email, SessionID:"current", ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+ if err := auth.persistSession(otherID, &session{Email:email, SessionID:"other", ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+ currentHash, otherHash := sessionIDHash(currentID), sessionIDHash(otherID)
+ triggerName := "zillbill_password_delete_fail_" + newID()
+ functionName := triggerName + "_fn"
+ if _, err := s.pg.Exec(ctx, "CREATE FUNCTION "+functionName+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '"+otherHash+"' THEN RAISE EXCEPTION 'synthetic password session deletion failure'; END IF; RETURN OLD; END $$"); err != nil { t.Fatal(err) }
+ if _, err := s.pg.Exec(ctx, "CREATE TRIGGER "+triggerName+" BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION "+functionName+"()"); err != nil { t.Fatal(err) }
+ t.Cleanup(func() {
+  _, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS "+triggerName+" ON auth_sessions")
+  _, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS "+functionName+"()")
+  _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)", currentHash, otherHash)
+  _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE email=$1", email)
+ })
+ count, err := s.changeCustomerPassword(ctx, email, oldPassword, "NewStrongPass123", currentHash, time.Now())
+ if count != 0 || !errors.Is(err, errAuthStoreUnavailable) { t.Fatalf("password change delete failure=(%d,%v), want storage unavailable", count, err) }
+ var storedHash string
+ if err := s.pg.QueryRow(ctx, "SELECT password_hash FROM auth_users WHERE email=$1", email).Scan(&storedHash); err != nil { t.Fatal(err) }
+ if ok, _ := verifyPassword(storedHash, oldPassword); !ok { t.Fatal("session-delete failure did not roll back password hash") }
+ var currentCount, otherCount int
+ if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", currentHash).Scan(&currentCount); err != nil { t.Fatal(err) }
+ if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", otherHash).Scan(&otherCount); err != nil { t.Fatal(err) }
+ if currentCount != 1 || otherCount != 1 { t.Fatalf("session-delete failure left current/other rows=%d/%d, want 1/1", currentCount, otherCount) }
+}
