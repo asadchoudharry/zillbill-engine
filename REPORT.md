@@ -3280,3 +3280,24 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Prior fully passing source CI: run `49801079961` at `ffbb3b7d02c0a33c82c0bdd6e587e063d6efca38` (Go 1.24, formatting/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS). It does not validate the new individual-revocation tests.
 - Browser execution runbook: `docs/testing/SESSION_BROWSER_EXECUTION_RUNBOOK.md`, commit `a41e68bce2a94ffa0a523efb403ad3d84a325aa8`; its documentation-only Go workflow `49806275865` completed SUCCESS (all Go gates PASS). This is not browser acceptance.
 - Browser login/logout, cookie-scope and real current-session revocation: NOT RUN. Production remains NOT READY. Muse retains merge/deploy authority; no merge or deployment performed.
+
+
+## Closure of individual-revocation CI and durable-login HTTP failure handling — 2026-12-16
+
+### Prior queue closure
+- Run `49849873654`, run number 185, exact source SHA `c1eb96d6d3c4667caead6e719e2e4ec1ac8b1a54`: COMPLETED / SUCCESS.
+- Go 1.24 setup, formatting/diff check, `go vet ./...`, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup: PASS.
+- This closes the previously reported IN PROGRESS status for the concurrent login/individual-revocation tests. No failure remediation was required for that run.
+
+### New source-level HTTP failure-injection item
+- `internal/engine/ownauth.go`: own-login handler now returns HTTP 503 with the standard session-service-unavailable response when credential authentication succeeds but durable session creation fails. Previously this path returned HTTP 500 with a different error contract.
+- `internal/engine/auth_session_plan_regression_test.go`: added `TestPostgresHTTPLoginSessionPersistenceFailureReturns503WithoutCookie`. It injects a PostgreSQL trigger failure on `auth_sessions` INSERT, then asserts HTTP 503, no authentication cookie, and zero persisted sessions for the synthetic identity.
+- `.github/workflows/zillbill-engine-regression.yml`: added `internal/engine/ownauth.go` to the gofmt/diff-check file list so this production handler change is formatted in CI.
+- Source commits: `86feb661159d7ae6c63600703b8f64063fd7605f` (handler), `7d54e510a4529aca0253623ca5bbe5a5fcc3655a` (regression test), `8f66a170f7b377f2bce9d178b408e8b153250179` (CI formatting coverage). Final source candidate at this point: `8f66a170f7b377f2bce9d178b408e8b153250179`.
+- New source exact-HEAD CI: NOT RUN at report append; do not transfer PASS from run `49849873654` because the handler/test changes are newer.
+
+### Honest gate status
+- Run `49849873654` at `c1eb96d6d3c4667caead6e719e2e4ec1ac8b1a54`: PASS for all Go gates.
+- New HTTP failure-injection source at `8f66a170f7b377f2bce9d178b408e8b153250179`: CI NOT RUN pending workflow trigger/completion.
+- Browser B01–B12, including real login/logout, cookie-scope and current-session revocation: NOT RUN; no owner disposable HTTPS environment supplied.
+- Production remains NOT READY. Muse retains merge/deploy authority; no merge or deployment performed. Zill Bill only; no Restaurant/POS changes.
