@@ -2408,3 +2408,48 @@ func TestPostgresConcurrentSessionCreateAndLogoutSerializeForSameCookie(t *testi
 		if count!=0{t.Fatalf("logout completed after rejected duplicate create but %d old rows remain",count)}
 	}
 }
+
+
+func TestJSONHTTPBulkRevokeSaveFailureReturns503AndRestoresAllSessions(t *testing.T) {
+	s:=newJSONSaveFailureStore(t)
+	auth:=newAuthService(OIDCConfig{},nil);auth.store=s
+	h:=handlerWithAuth(s,OIDCConfig{},auth)
+	const email="json-http-bulk-revoke-failure@example.test"
+	cookieID:="json-http-bulk-current"
+	currentHash:=sessionIDHash(cookieID)
+	current:=&StoredSession{Email:email,SessionID:"current",ExpiresAt:time.Now().Add(time.Hour),CreatedAt:time.Now(),LastSeenAt:time.Now()}
+	other:=&StoredSession{Email:email,SessionID:"other",ExpiresAt:time.Now().Add(time.Hour)}
+	s.Sessions[currentHash]=current
+	s.Sessions["json-http-bulk-other"]=other
+	req:=httptest.NewRequest(http.MethodDelete,"/api/v1/customer/sessions",nil)
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:cookieID})
+	rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+	if rec.Code!=http.StatusServiceUnavailable{t.Fatalf("JSON bulk revoke HTTP=%d body=%s, want 503",rec.Code,rec.Body)}
+	if len(rec.Result().Cookies())!=0{t.Fatal("failed JSON bulk revoke emitted cookie invalidation")}
+	if s.Sessions[currentHash]!=current || s.Sessions["json-http-bulk-other"]!=other{t.Fatal("failed JSON bulk revoke did not restore complete session set")}
+}
+
+func TestPostgresHTTPBulkRevokeFailureReturns503AndPreservesAllSessions(t *testing.T) {
+	s,_:=billingTestStores(t)
+	auth:=newAuthService(OIDCConfig{},nil);auth.store=s
+	h:=handlerWithAuth(s,OIDCConfig{},auth)
+	ctx:=context.Background()
+	const email="pg-http-bulk-revoke-failure@example.test"
+	currentID:="pg-http-bulk-current-"+newID()
+	otherID:="pg-http-bulk-other-"+newID()
+	for _,item:=range []struct{id,sid string}{{currentID,"current"},{otherID,"other"}}{
+		if err:=auth.persistSession(item.id,&session{Email:email,SessionID:item.sid,ExpiresAt:time.Now().Add(time.Hour)});err!=nil{t.Fatal(err)}
+	}
+	currentHash,otherHash:=sessionIDHash(currentID),sessionIDHash(otherID)
+	triggerName:="zillbill_http_bulk_revoke_fail_"+newID()
+	functionName:=triggerName+"_fn"
+	if _,err:=s.pg.Exec(ctx,"CREATE FUNCTION "+functionName+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '"+otherHash+"' THEN RAISE EXCEPTION 'synthetic HTTP bulk revoke failure'; END IF; RETURN OLD; END $$");err!=nil{t.Fatal(err)}
+	if _,err:=s.pg.Exec(ctx,"CREATE TRIGGER "+triggerName+" BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION "+functionName+"()");err!=nil{t.Fatal(err)}
+	t.Cleanup(func(){_,_=s.pg.Exec(context.Background(),"DROP TRIGGER IF EXISTS "+triggerName+" ON auth_sessions");_,_=s.pg.Exec(context.Background(),"DROP FUNCTION IF EXISTS "+functionName+"()");_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)",currentHash,otherHash)})
+	req:=httptest.NewRequest(http.MethodDelete,"/api/v1/customer/sessions",nil)
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:currentID})
+	rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
+	if rec.Code!=http.StatusServiceUnavailable{t.Fatalf("PostgreSQL bulk revoke HTTP=%d body=%s, want 503",rec.Code,rec.Body)}
+	if len(rec.Result().Cookies())!=0{t.Fatal("failed PostgreSQL bulk revoke emitted cookie invalidation")}
+	for _,hash:=range []string{currentHash,otherHash}{var count int;if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE id_hash=$1",hash).Scan(&count);err!=nil{t.Fatal(err)};if count!=1{t.Fatalf("failed PostgreSQL bulk revoke left %d rows for hash %s, want 1",count,hash)}}
+}
