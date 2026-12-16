@@ -2585,3 +2585,44 @@ func TestJSONHTTPMultiCookieLogoutSaveFailureIsAtomicAndKeepsCookies(t *testing.
 	if len(rec.Result().Cookies())!=0{t.Fatal("failed JSON multi-cookie logout emitted cookie invalidation")}
 	if s.Sessions[firstHash]!=first || s.Sessions[secondHash]!=second{t.Fatal("failed JSON multi-cookie logout did not restore both session records")}
 }
+
+
+func TestPostgresHTTPMultiAccountLogoutFailureRollsBackAllAccounts(t *testing.T) {
+	s,_:=billingTestStores(t)
+	auth:=newAuthService(OIDCConfig{},nil);auth.store=s
+	firstID,secondID:="pg-multi-account-first-"+newID(),"pg-multi-account-second-"+newID()
+	firstEmail,secondEmail:="a-multi-account@example.test","z-multi-account@example.test"
+	if err:=auth.persistSession(firstID,&session{Email:firstEmail,SessionID:"first",ExpiresAt:time.Now().Add(time.Hour)});err!=nil{t.Fatal(err)}
+	if err:=auth.persistSession(secondID,&session{Email:secondEmail,SessionID:"second",ExpiresAt:time.Now().Add(time.Hour)});err!=nil{t.Fatal(err)}
+	firstHash,secondHash:=sessionIDHash(firstID),sessionIDHash(secondID)
+	triggerName:="zillbill_multi_account_logout_fail_"+newID()
+	functionName:=triggerName+"_fn"
+	if _,err:=s.pg.Exec(context.Background(),"CREATE FUNCTION "+functionName+"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '"+secondHash+"' THEN RAISE EXCEPTION 'synthetic cross-account logout failure'; END IF; RETURN OLD; END $$");err!=nil{t.Fatal(err)}
+	if _,err:=s.pg.Exec(context.Background(),"CREATE TRIGGER "+triggerName+" BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION "+functionName+"()");err!=nil{t.Fatal(err)}
+	t.Cleanup(func(){_,_=s.pg.Exec(context.Background(),"DROP TRIGGER IF EXISTS "+triggerName+" ON auth_sessions");_,_=s.pg.Exec(context.Background(),"DROP FUNCTION IF EXISTS "+functionName+"()");_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_sessions WHERE id_hash IN ($1,$2)",firstHash,secondHash)})
+	req:=httptest.NewRequest(http.MethodPost,"/api/v1/auth/logout",nil)
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:firstID})
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:secondID})
+	rec:=httptest.NewRecorder();auth.handleLogout(rec,req)
+	if rec.Code!=http.StatusServiceUnavailable{t.Fatalf("cross-account logout HTTP=%d body=%s, want 503",rec.Code,rec.Body)}
+	if len(rec.Result().Cookies())!=0{t.Fatal("failed cross-account logout emitted cookie invalidation")}
+	for _,hash:=range []string{firstHash,secondHash}{var count int;if err:=s.pg.QueryRow(context.Background(),"SELECT count(*) FROM auth_sessions WHERE id_hash=$1",hash).Scan(&count);err!=nil{t.Fatal(err)};if count!=1{t.Fatalf("cross-account logout failure left %d rows for %s, want 1",count,hash)}}
+}
+
+func TestJSONHTTPMultiAccountLogoutSaveFailureRollsBackAllAccounts(t *testing.T) {
+	s:=newJSONSaveFailureStore(t)
+	auth:=newAuthService(OIDCConfig{},nil);auth.store=s
+	firstID,secondID:="json-multi-account-first","json-multi-account-second"
+	firstHash,secondHash:=sessionIDHash(firstID),sessionIDHash(secondID)
+	now:=time.Now()
+	first:=&StoredSession{Email:"a-json-multi-account@example.test",SessionID:"first",ExpiresAt:now.Add(time.Hour),CreatedAt:now,LastSeenAt:now}
+	second:=&StoredSession{Email:"z-json-multi-account@example.test",SessionID:"second",ExpiresAt:now.Add(time.Hour),CreatedAt:now,LastSeenAt:now}
+	s.Sessions[firstHash],s.Sessions[secondHash]=first,second
+	req:=httptest.NewRequest(http.MethodPost,"/api/v1/auth/logout",nil)
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:firstID})
+	req.AddCookie(&http.Cookie{Name:sessionCookieName,Value:secondID})
+	rec:=httptest.NewRecorder();auth.handleLogout(rec,req)
+	if rec.Code!=http.StatusServiceUnavailable{t.Fatalf("JSON cross-account logout HTTP=%d body=%s, want 503",rec.Code,rec.Body)}
+	if len(rec.Result().Cookies())!=0{t.Fatal("failed JSON cross-account logout emitted cookie invalidation")}
+	if s.Sessions[firstHash]!=first || s.Sessions[secondHash]!=second{t.Fatal("failed JSON cross-account logout did not restore both account sessions")}
+}
