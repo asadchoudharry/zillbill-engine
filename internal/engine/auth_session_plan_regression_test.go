@@ -1076,3 +1076,54 @@ func TestPostgresPasswordChangeMapsStorageFailuresAndRollsBack(t *testing.T) {
 	if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE email=$1", email).Scan(&sessions); err != nil { t.Fatal(err) }
 	if sessions != 1 { t.Fatalf("failed password change removed %d sessions; want current session retained", 1-sessions) }
 }
+
+
+func TestJSONDurableSessionCorruptRecordsFailClosedAcrossLifecycle(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	const cookieID = "synthetic-cookie-id"
+	key := sessionIDHash(cookieID)
+
+	t.Run("create refuses to overwrite corrupt existing record", func(t *testing.T) {
+		s.Sessions[key] = nil
+		sess := &session{Email: "owner@example.test", ExpiresAt: time.Now().Add(time.Hour)}
+		if err := a.persistSession(cookieID, sess); !errors.Is(err, errAuthStoreUnavailable) {
+			t.Fatalf("persist over corrupt record=%v, want storage unavailable", err)
+		}
+		if value, exists := s.Sessions[key]; !exists || value != nil {
+			t.Fatal("failed create overwrote or removed the corrupt prior record")
+		}
+	})
+
+	t.Run("lookup distinguishes corrupt record from missing session", func(t *testing.T) {
+		if loaded, err := a.loadStoredSessionResult(cookieID); loaded != nil || !errors.Is(err, errAuthStoreUnavailable) {
+			t.Fatalf("load corrupt record=(%v,%v), want storage unavailable", loaded, err)
+		}
+	})
+
+	t.Run("single deletion refuses corrupt record", func(t *testing.T) {
+		if err := a.deleteStoredSession(cookieID); !errors.Is(err, errAuthStoreUnavailable) {
+			t.Fatalf("single delete corrupt record=%v, want storage unavailable", err)
+		}
+		if value, exists := s.Sessions[key]; !exists || value != nil {
+			t.Fatal("single delete changed corrupt record")
+		}
+	})
+
+	t.Run("multi-cookie deletion refuses corrupt member atomically", func(t *testing.T) {
+		otherID := "synthetic-second-cookie"
+		otherKey := sessionIDHash(otherID)
+		s.Sessions[otherKey] = &StoredSession{Email: "owner@example.test", SessionID: "second", ExpiresAt: time.Now().Add(time.Hour)}
+		if err := s.deleteStoredSessions([]string{otherID, cookieID}); !errors.Is(err, errAuthStoreUnavailable) {
+			t.Fatalf("multi-cookie delete with corrupt member=%v, want storage unavailable", err)
+		}
+		if value, exists := s.Sessions[key]; !exists || value != nil {
+			t.Fatal("multi-cookie delete removed corrupt member")
+		}
+		if s.Sessions[otherKey] == nil {
+			t.Fatal("multi-cookie delete partially removed valid member")
+		}
+	})
+}
