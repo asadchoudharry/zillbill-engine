@@ -3258,3 +3258,13 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Owner disposable HTTPS environment remains NOT PROVIDED / NOT AVAILABLE to this execution. All 12 real-browser scenarios, including login/logout, cookie-scope and current-session revocation, remain NOT RUN.
 - The latest fully passing source-level exact-HEAD Go gate remains run `49801079961` at source SHA `ffbb3b7d02c0a33c82c0bdd6e587e063d6efca38`, with Go 1.24, format/diff, vet, unit/PostgreSQL integration, race and cleanup all PASS.
 - Production remains NOT READY. Muse retains merge/deploy authority; no merge or deployment performed.
+
+
+## Browser execution runbook exact-HEAD CI completion — run 49806275865 — 2026-12-16
+
+- Exact tested documentation commit: `a41e68bce2a94ffa0a523efb403ad3d84a325aa8`.
+- Workflow run `49806275865`, run number 180: COMPLETED / SUCCESS.
+- Go 1.24 setup: PASS; formatting/diff check: PASS; `go vet ./...`: PASS; unit/PostgreSQL integration: PASS; race/PostgreSQL integration: PASS; cleanup: PASS.
+- This is a repository CI PASS for the runbook documentation commit. It is not a browser test and does not change the browser acceptance status.
+- Owner disposable HTTPS environment: NOT PROVIDED / NOT AVAILABLE. Browser B01–B12: NOT RUN. Real login/logout, cookie-scope and current-session revocation: NOT RUN.
+- Production remains NOT READY pending exact deployed-candidate browser acceptance and Muse's independent release gate. No merge/deployment performed.
