@@ -2263,3 +2263,21 @@ Exact tested HEAD: `81c47c17658336b9561c3a5143b00ad237898c2d`.
 
 ### Next queue
 Poll Go run `49688087397` until race/PostgreSQL and cleanup finish. Keep application browser acceptance pending until Muse/Assad configure the dedicated isolated `e2e-*.zillbill.com` HTTPS tenant and repository settings. Then require both app-level tests to execute rather than skip and retain the uploaded trace artifact.
+
+
+---
+
+## Go workflow 49688087397 final-result recheck — 2026-12-16
+
+- Repository: `asadchoudharry/zillbill-engine`.
+- Branch: `chatgpt/auth-session-durability-20261215`.
+- Exact tested HEAD: `81c47c17658336b9561c3a5143b00ad237898c2d`.
+- Workflow: Go 1.24 regression gate, run `49688087397`, job `153054470236`.
+- Latest authoritative GitHub job poll still reports `status=in_progress`, `conclusion=null`. Race and PostgreSQL integration remains `in_progress`; cleanup steps are pending.
+- Completed stages: PostgreSQL container initialization PASS; checkout PASS; Go 1.24 setup PASS; changed-file formatting PASS; `go vet ./...` PASS; unit/PostgreSQL integration PASS.
+- Race/PostgreSQL integration: IN PROGRESS (not PASS, not FAIL).
+- Overall run: IN PROGRESS / final result NOT YET AVAILABLE. Do not classify as PASS or FAIL.
+- A follow-up log fetch returned 404 BlobNotFound; this is an unavailable log artifact, not evidence of a workflow failure. The job-status endpoint continues to report the active race step.
+- Real application login/logout/current-session revocation browser tests remain NOT RUN; owner-configured disposable HTTPS environment is not available. No secrets requested or printed.
+- No source-code change was needed based on the available CI evidence. This entry is append-only and preserves the existing report.
+- Next: re-poll run `49688087397` until the race step and cleanup complete. If GitHub leaves this job permanently in progress, report it as stalled/incomplete and ask Muse to inspect/cancel/re-run through its supervisor workflow; do not manufacture a result.
