@@ -2411,3 +2411,25 @@ After this commit triggers CI, verify the mechanics test still passes and Go wor
 - Owner opt-in remains disabled/unconfigured: the browser integration test suite is expected to skip its two real-app tests while the credential-free mechanics test runs. Real application login/logout/current-session revocation and both-scope cookie deletion remain NOT RUN.
 - No secret values requested, read, printed, or added to the repository.
 - Do not mark either current workflow PASS until its final conclusion is available.
+
+
+### Final CI completion for owner-readiness implementation — 2026-12-16
+
+- Go workflow `49694437824`, job `153076021760`, exact tested HEAD `4a69d2294b06022ae185c2aa79bffb9efe8e6b82`: **SUCCESS / PASS**.
+  - PostgreSQL initialization: PASS.
+  - Checkout: PASS.
+  - Go 1.24 setup: PASS.
+  - Changed-file formatting: PASS.
+  - `go vet ./...`: PASS.
+  - Unit/PostgreSQL integration: PASS.
+  - Race/PostgreSQL integration: PASS.
+  - Container cleanup: PASS.
+- Browser workflow `49694437867`, job `153076022228`, exact tested HEAD `4a69d2294b06022ae185c2aa79bffb9efe8e6b82`: **SUCCESS / PASS** for the workflow.
+  - npm install: PASS.
+  - owner-disabled preflight: PASS.
+  - Chromium install: PASS.
+  - Playwright suite: 1 PASS (credential-free mechanics), 2 SKIPPED (real application logout and current-session revocation). Those two app tests remain NOT RUN.
+  - Artifact upload: PASS.
+- Browser artifact: `zillbill-browser-results-49694437867`, ID `16950679092`, 628,618 bytes, SHA-256 `8c01d7901dcbcf5631b0fc2b7cb73308404f1c67e1f2031ac1f29b2de30f2860`, expires 2026-12-30T01:38:30Z.
+- Owner integration opt-in was disabled/unconfigured in this run. Real application login/logout, current-session revocation, and actual removal of both cookie scopes remain NOT RUN.
+- No secret values requested, read, printed, or committed.
