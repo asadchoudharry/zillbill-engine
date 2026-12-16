@@ -2811,3 +2811,21 @@ Branch: `chatgpt/auth-session-durability-20261215`.
 1. Finish run `49727772577` on exact HEAD `679aeb29415748e64d893495cbf4d4b4e750b38c`, including race and cleanup.
 2. Finish run `49727615102` and record its result separately; it must not be confused with the latest code gate.
 3. Continue session revoke/password-change concurrency tests and HTTP cookie invalidation behavior. Keep every PASS tied to the exact source SHA actually tested.
+
+
+### JSON parity, password race correction, and cookie-scope test coverage — 2026-12-16
+
+- Run `49727772577`, exact HEAD `679aeb29415748e64d893495cbf4d4b4e750b38c`: COMPLETED / SUCCESS. Go 1.24, formatting, vet, unit/PostgreSQL integration, race and cleanup PASS. The unique per-iteration auth identities fixed the earlier test-fixture issue.
+- Run `49727615102`, exact HEAD `98ffd2b9db0079ab4b97bb937c7c26540bcf81c1`: COMPLETED / FAILURE. The unit/PostgreSQL stage failed in the password-change/create concurrency fixture because it reused the same password identity across iterations; race stage SKIPPED, not PASS. The fixture correction was delivered in `679aeb29` and its exact-head run `49727772577` is PASS.
+- Commit `fc4e9dbf6a334563fac05426f23b68e842ad4c22` adds JSON concurrent individual-revoke/create and password-change/create parity tests (24 and 20 iterations respectively), asserting the current session is preserved, revoked target absent, newly created session retained, and password update committed.
+- Commit `142219f957c8d8f1faeaf92693d6e4cde792199b` adds cookie attribute coverage for host-only expiry plus domain session issuance and both-scope clearing: names, paths, domains, Max-Age, Secure, HttpOnly and SameSite.
+- Run `49733078833`, exact HEAD `fc4e9dbf6a334563fac05426f23b68e842ad4c22`: IN PROGRESS at report update; Go 1.24, formatting, vet PASS; unit/PostgreSQL integration IN PROGRESS; race and cleanup NOT COMPLETE.
+- Run `49733210154`, exact HEAD `142219f957c8d8f1faeaf92693d6e4cde792199b`: IN PROGRESS at report update; PostgreSQL initialization in progress; later gates NOT RUN.
+- Browser workflow: NOT RUN. Real application login/logout/current-session revocation and browser cookie-scope acceptance: NOT RUN; owner isolated HTTPS environment remains unavailable/disabled.
+- Production readiness remains NOT READY. Muse retains merge/deploy authority. No secrets or production customer data accessed.
+
+### Next queue
+
+1. Finish run `49733210154` on exact HEAD `142219f957c8d8f1faeaf92693d6e4cde792199b`.
+2. Finish run `49733078833` separately; do not conflate report commit's CI with latest source CI.
+3. Continue exact-HEAD parity coverage for JSON/PostgreSQL password-change and individual-revocation races; no browser/real-app claims until owner isolated HTTPS provisioning.
