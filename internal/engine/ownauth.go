@@ -884,7 +884,11 @@ func (a *authService) deleteStoredSession(id string, expectedExpiry ...time.Time
 		defer func() { _ = tx.Rollback(context.Background()) }()
 		var email string
 		var expiresAt time.Time
-		err = tx.QueryRow(ctx, `SELECT email,expires_at FROM auth_sessions WHERE id_hash=$1 FOR UPDATE`, key).Scan(&email, &expiresAt)
+		// Read the account key without taking a row lock. All session
+		// mutations acquire the account advisory lock before locking/deleting
+		// session rows; taking FOR UPDATE here first would invert that order
+		// against password change/bulk revoke and can deadlock.
+		err = tx.QueryRow(ctx, `SELECT email,expires_at FROM auth_sessions WHERE id_hash=$1`, key).Scan(&email, &expiresAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -897,9 +901,9 @@ func (a *authService) deleteStoredSession(id string, expectedExpiry ...time.Time
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, normalizeEmail(email)); err != nil {
 			return errAuthStoreUnavailable
 		}
-		// Recheck the exact expiry snapshot after acquiring the same account
-		// lock as login creation. A concurrent refresh of this cookie hash
-		// must not be deleted based on a stale expired-session read.
+		// Acquire the account lock before the DELETE row lock, then match the
+		// observed expiry snapshot. A concurrent refresh or revocation that
+		// wins the account lock first cannot be undone by this stale cleanup.
 		if len(expectedExpiry) > 0 {
 			if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE id_hash=$1 AND expires_at=$2`, key, expectedExpiry[0]); err != nil {
 				return errAuthStoreUnavailable
