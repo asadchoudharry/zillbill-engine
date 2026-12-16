@@ -2946,3 +2946,35 @@ func TestPostgresRevokedDurableSessionCannotAuthenticateFromStaleCache(t *testin
         t.Fatal("revoked PostgreSQL durable session remained in the in-memory authentication cache")
     }
 }
+
+
+func TestDurableSessionStoreOutageDoesNotEvictCachedSession(t *testing.T) {
+    pool, err := pgxpool.New(context.Background(), "postgres://test:test@127.0.0.1:1/zillbill?sslmode=disable&connect_timeout=1")
+    if err != nil {
+        t.Fatal(err)
+    }
+    pool.Close()
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = &Store{pg:pool}
+    cookieID := "cached-durable-outage-" + newID()
+    cached := &session{
+        Email:"cached-outage@example.test",
+        SessionID:"cached-device",
+        ExpiresAt:time.Now().Add(time.Hour),
+        Durable:true,
+    }
+    auth.sessions[cookieID] = cached
+    req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    rec := httptest.NewRecorder()
+    auth.handleMe(rec, req)
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("durable session store outage auth/me=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("durable session store outage emitted cookie invalidation")
+    }
+    if auth.sessions[cookieID] != cached {
+        t.Fatal("temporary durable-store outage evicted cached session")
+    }
+}
