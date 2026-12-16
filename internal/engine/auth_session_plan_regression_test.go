@@ -3480,3 +3480,27 @@ func TestPostgresHTTPLoginAttemptPersistenceFailureReturns503WithoutCookie(t *te
         t.Fatalf("failed login-attempt write changed counter to %d, want rollback to 0", failedAttempts)
     }
 }
+
+
+func TestJSONHTTPLoginAttemptPersistenceFailureReturns503WithoutCookie(t *testing.T) {
+    s := newJSONSaveFailureStore(t)
+    user := &AuthUser{
+        ID:"json-http-login-failure-" + newID(),
+        Email:"json-http-login-failure@example.test",
+        Name:"Synthetic Owner",
+        PasswordHash:regressionLegacyPasswordHash("CorrectPass123"),
+    }
+    s.AuthUsers[user.ID] = user
+    h := HandlerWithConfig(s, OIDCConfig{AuthMode:"own", LoginRateLimit:-1, SignupRateLimit:-1})
+    rec := ownAuthCall(t, h, http.MethodPost, "/api/v1/auth/login",
+        "{\"email\":\"" + user.Email + "\",\"password\":\"WrongPass123\"}", "")
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("JSON login failed-attempt persistence HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("JSON failed-attempt persistence emitted authentication cookie")
+    }
+    if user.FailedAttempts != 0 || user.LockedUntil != nil {
+        t.Fatalf("JSON failed-attempt persistence changed in-memory state: attempts=%d lock=%v", user.FailedAttempts, user.LockedUntil)
+    }
+}
