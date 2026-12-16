@@ -984,3 +984,36 @@ func TestOIDCAuthorizeReturns503WhenDurableSessionStoreUnavailable(t *testing.T)
  rec:=httptest.NewRecorder();h.ServeHTTP(rec,req)
  if rec.Code!=http.StatusServiceUnavailable {t.Fatalf("OIDC authorize status=%d location=%q body=%s want 503",rec.Code,rec.Header().Get("Location"),rec.Body)}
 }
+
+
+func TestJSONManagedSessionListAndRevokeRejectCorruptRecords(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	s.Sessions["corrupt"] = nil
+	if _, err := s.listManagedSessions(context.Background(), "owner@example.test", "", time.Now()); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("list corrupt session error=%v, want errAuthStoreUnavailable", err)
+	}
+	if revoked, err := s.revokeManagedSession(context.Background(), "owner@example.test", "public-id"); revoked || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("revoke corrupt session=(%v,%v), want storage unavailable", revoked, err)
+	}
+}
+
+func TestManagedSessionListAndRevocationRejectCanceledContext(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	s.Sessions["current-hash"] = &StoredSession{Email: "owner@example.test", SessionID: "current", ExpiresAt: time.Now().Add(time.Hour)}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.listManagedSessions(ctx, "owner@example.test", "current-hash", time.Now()); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("list canceled context error=%v, want errAuthStoreUnavailable", err)
+	}
+	if revoked, err := s.revokeManagedSession(ctx, "owner@example.test", "current"); revoked || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("revoke canceled context=(%v,%v), want storage unavailable", revoked, err)
+	}
+	if count, err := s.revokeOtherManagedSessions(ctx, "owner@example.test", "current-hash"); count != 0 || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("bulk revoke canceled context=(%d,%v), want storage unavailable", count, err)
+	}
+	if s.Sessions["current-hash"] == nil {
+		t.Fatal("canceled revocation mutated the stored session")
+	}
+}
