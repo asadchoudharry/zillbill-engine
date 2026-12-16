@@ -1174,3 +1174,27 @@ func TestDurableSessionHTTPContractsForCorruptionAndMissingRevocation(t *testing
 		if s.Sessions[sessionIDHash(cookieID)] == nil { t.Fatal("failed revocation removed the durable session") }
 	})
 }
+
+
+func TestPostgresDurableSessionCreateLookupAndDeleteMapUnavailable(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), "postgres://test:test@127.0.0.1:1/zillbill?sslmode=disable&connect_timeout=1")
+	if err != nil { t.Fatal(err) }
+	pool.Close()
+	s := &Store{pg: pool}
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	cookieID := "closed-pool-session-" + newID()
+	sess := &session{Email:"owner@example.test", ExpiresAt:time.Now().Add(time.Hour)}
+	if err := a.persistSession(cookieID, sess); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("PostgreSQL create error=%v, want errAuthStoreUnavailable", err)
+	}
+	if loaded, err := a.loadStoredSessionResult(cookieID); loaded != nil || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("PostgreSQL lookup=(%v,%v), want storage unavailable", loaded, err)
+	}
+	if err := a.deleteStoredSession(cookieID); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("PostgreSQL single delete error=%v, want errAuthStoreUnavailable", err)
+	}
+	if err := s.deleteStoredSessions([]string{cookieID}); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("PostgreSQL atomic delete error=%v, want errAuthStoreUnavailable", err)
+	}
+}
