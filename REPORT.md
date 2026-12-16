@@ -3123,3 +3123,15 @@ Branch: `chatgpt/auth-session-durability-20261215`
 - Source change is authored and pushed; formatting, vet, unit/PostgreSQL integration, race and cleanup remain NOT RUN until exact-HEAD CI completes. No PASS is claimed from source inspection.
 - Earlier exact-HEAD CI runs `49793924884` at `2bc0ce3ceb1f96b6d4a70d940be8afe3129099a1` and `49794326317` at `db3e3b168215b5f2b24e39831087d046e167e15f` do not validate this new test commit.
 - Browser login/logout, cookie-scope and real current-session revocation acceptance remain NOT RUN pending the owner's disposable HTTPS environment. Production remains NOT READY. Muse retains merge/deploy authority; no merge or deployment performed.
+
+
+## JSON/PostgreSQL parity and failure-injection source review — 2026-12-16
+
+- Reviewed the existing regression suite at source commit `075de7f816e3a826202b5963f6e72c17d1b972e4`; the new deterministic login/bulk-revocation tests are included in the same exact-HEAD CI run.
+- Ambiguous identity parity is covered by `TestJSONPasswordChangeRejectsAmbiguousNormalizedAuthUsersWithoutMutation` and `TestPostgresPasswordChangeRejectsAmbiguousNormalizedAuthIdentities`, plus JSON/PostgreSQL HTTP 503/no-cookie-clear cases and legacy normalized-identity registration/password-migration cases.
+- Password rollback parity is covered by `TestJSONPasswordChangeSaveFailureRestoresPasswordAndSessions`, `TestPostgresPasswordChangeMapsStorageFailuresAndRollsBack`, `TestJSONHTTPPasswordChangeSaveFailureReturns503AndRestoresSnapshot`, and `TestPostgresHTTPPasswordChangeFailureReturns503AndKeepsCurrentCookieSession`.
+- Individual/bulk revocation concurrency is covered for both JSON and PostgreSQL by `TestJSONConcurrentIndividualAndBulkRevocationSerialize` and `TestPostgresConcurrentIndividualAndBulkRevocationSerialize`; further PostgreSQL tests cover session-create/bulk-revoke and individual-revoke/create interleavings.
+- Multi-account logout coverage includes stable advisory-lock ordering and JSON/PostgreSQL HTTP failure-injection rollback tests: both account sessions remain durable, response is HTTP 503, and no cookie invalidation is emitted on failed persistence.
+- HTTP failure-injection coverage also includes individual revoke and bulk revoke for both stores, password change, single/multi-cookie logout, and storage-error mapping. These are source/test-suite findings; execution is PASS only where exact-HEAD CI reports the corresponding step completed successfully.
+- Exact-HEAD Go 1.24 run `49798357799` is currently IN PROGRESS at source SHA `075de7f816e3a826202b5963f6e72c17d1b972e4`: format, vet and unit/PostgreSQL integration PASS; race/PostgreSQL integration IN PROGRESS; cleanup pending. No overall CI PASS claimed.
+- Browser-auth readiness document `docs/testing/SESSION_BROWSER_ACCEPTANCE.md` is present and defines owner-provided disposable HTTPS prerequisites plus 12 scenarios. Browser login/logout, cookie-scope and real current-session revocation remain NOT RUN; production remains NOT READY.
