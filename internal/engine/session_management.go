@@ -137,9 +137,12 @@ func (a *authService) touchStoredSession(id string, now time.Time) error {
 	s := a.store
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	stored := s.Sessions[key]
-	if stored == nil {
+	stored, exists := s.Sessions[key]
+	if !exists {
 		return errManagedSessionNotFound
+	}
+	if stored == nil {
+		return errAuthStoreUnavailable
 	}
 	old := stored.LastSeenAt
 	updated := now.UTC()
