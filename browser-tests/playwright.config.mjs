@@ -6,10 +6,10 @@ export default defineConfig({
   timeout: 45_000,
   fullyParallel: false,
   retries: 0,
-  reporter: 'list',
+  reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }],],
   use: {
     browserName: 'chromium',
     ignoreHTTPSErrors: true,
-    trace: 'retain-on-failure'
+    trace: 'on'
   }
 });

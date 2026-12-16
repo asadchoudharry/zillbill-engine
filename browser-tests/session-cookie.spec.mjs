@@ -4,9 +4,10 @@ import { randomUUID } from 'node:crypto';
 const baseURL = process.env.ZILLBILL_E2E_BASE_URL;
 const email = process.env.ZILLBILL_E2E_EMAIL;
 const password = process.env.ZILLBILL_E2E_PASSWORD;
+const appIntegrationEnabled = process.env.ZILLBILL_E2E_ENABLED === 'true';
 
 test.describe('real Chromium session cookie lifecycle', () => {
-  test.skip(!baseURL || !email || !password,
+  test.skip(!appIntegrationEnabled || !baseURL || !email || !password,
     'requires disposable ZILLBILL_E2E_BASE_URL / EMAIL / PASSWORD credentials');
 
   async function openEngine(page) {

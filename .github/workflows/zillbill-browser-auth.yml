@@ -20,11 +20,33 @@ jobs:
       ZILLBILL_E2E_BASE_URL: ${{ secrets.ZILLBILL_E2E_BASE_URL }}
       ZILLBILL_E2E_EMAIL: ${{ secrets.ZILLBILL_E2E_EMAIL }}
       ZILLBILL_E2E_PASSWORD: ${{ secrets.ZILLBILL_E2E_PASSWORD }}
+      ZILLBILL_E2E_ENABLED: ${{ vars.ZILLBILL_E2E_ENABLED }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install
+      - name: Validate opt-in and disposable HTTPS target
+        shell: bash
+        run: |
+          if [[ "$ZILLBILL_E2E_ENABLED" == "true" ]]; then
+            test -n "$ZILLBILL_E2E_BASE_URL"
+            test -n "$ZILLBILL_E2E_EMAIL"
+            test -n "$ZILLBILL_E2E_PASSWORD"
+            node --input-type=module -e 'const u = new URL(process.env.ZILLBILL_E2E_BASE_URL); if (u.protocol !== "https:" || u.hostname === "zillbill.com" || u.hostname.endsWith(".zillbill.com")) process.exit(1);'
+          else
+            echo "Application integration disabled; credential-free Chromium mechanics test will run."
+          fi
       - run: npx playwright install --with-deps chromium
       - run: npm test
+      - name: Upload Playwright traces and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zillbill-browser-results-${{ github.run_id }}
+          path: |
+            browser-tests/test-results/
+            browser-tests/playwright-report/
+          if-no-files-found: warn
+          retention-days: 14

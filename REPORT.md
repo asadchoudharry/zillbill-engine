@@ -2137,3 +2137,43 @@ Poll browser run 49680818184 and Go run 49680818233. If the mechanics test passe
 - Remaining real application integration tests require Muse/Assad to configure the disposable HTTPS engine endpoint and dedicated test account through the existing CI environment variables. No secret value is needed in chat; configure only in repository Actions secrets.
 - Once enabled, run the app-level Chromium login + duplicate-cookie logout and current-session revocation tests, capture Playwright traces, and retain the actual run URL and result.
 - Do not treat skipped app tests as acceptance.
+
+
+---
+
+## Owner-configured browser integration readiness hardening — 2026-12-16
+
+### Current verified starting point
+- Starting branch HEAD: `d8c20a4b85e567c4e98bbb5db4c4a3e952a05d8f`.
+- The corrected fixture commit `21073c9928ede5fb8321a13c5d82312fb032b7b7` is present in branch history; run `49680818184` passed the credential-free Chromium mechanics test (1 passed, 2 app integration tests skipped).
+- Go run `49681065746` passed against exact HEAD `9af6dd5aa271be398c1c590d892fb9d73ef57942`.
+- Current starting report HEAD had full report size 185,334 bytes.
+
+### Readiness changes
+- Added `browser-tests/README.md` with exact GitHub Actions names only:
+  - Repository variable: `ZILLBILL_E2E_ENABLED` (must equal `true`).
+  - Repository secrets: `ZILLBILL_E2E_BASE_URL`, `ZILLBILL_E2E_EMAIL`, `ZILLBILL_E2E_PASSWORD`.
+- Browser workflow passes the variable into the job and performs a silent preflight. When enabled, all three secrets must exist and the URL must be HTTPS and outside the production `zillbill.com` host family. No values are echoed.
+- App integration tests now require the explicit enable variable as well as all three environment values. With integration disabled, the credential-free Chromium mechanics test still runs and app tests are intentionally skipped.
+- Playwright tracing changed to `on` for all tests; HTML report and test-results/traces are uploaded with `if: always()` as a 14-day GitHub Actions artifact, including failure traces.
+
+### Acceptance execution contract
+Once owner configuration is complete and the workflow is enabled:
+- Login 200 and parent-domain session cookie discovery.
+- Add a distinct stale host-only duplicate.
+- Assert both cookie values are sent on real browser requests.
+- Assert `/api/v1/auth/me` stays 200 despite stale same-name cookie.
+- Logout 200, both cookie scopes disappear, subsequent `/auth/me` 401.
+- Current-session revocation 200, both cookie scopes disappear, subsequent `/auth/me` 401.
+- Traces and HTML report are retained as artifacts even on failure.
+
+### Verification status at source preparation
+- Starting exact Go/browser evidence remains as above.
+- New readiness workflow, silent preflight, enabled/disabled skip logic, always-on traces and artifact upload: source prepared; NOT RUN until pushed and Actions executes it.
+- Owner-provided disposable environment: NOT CONFIGURED / NOT RUN.
+- Real application login/logout and individual revocation: NOT RUN.
+- Secrets were not requested, read, printed or added to source.
+- No production host or live account was contacted.
+
+### Next queue
+Push this readiness hardening, verify the resulting workflow runs. Confirm mechanics test PASS while app tests remain intentionally skipped when opt-in is false. When Muse/Assad independently configure the named variable and secrets, run the same workflow and require all three application integration tests to execute (not skip) with retained Playwright artifacts. Muse remains release gate owner.

@@ -1,0 +1,40 @@
+# Zill Bill browser acceptance readiness
+
+## GitHub Actions configuration
+
+Configure these names only in repository settings; never place values in commits, issue comments, chat, or workflow logs.
+
+### Repository variable
+- `ZILLBILL_E2E_ENABLED`
+
+Required value to enable application integration tests: `true`.
+
+### Repository Actions secrets
+- `ZILLBILL_E2E_BASE_URL`
+- `ZILLBILL_E2E_EMAIL`
+- `ZILLBILL_E2E_PASSWORD`
+
+Use a dedicated disposable HTTPS Zill Bill environment and a dedicated test account. The workflow rejects non-HTTPS URLs and the production `zillbill.com` host family. Do not use production credentials or a live customer account.
+
+## Skip-to-run conditions
+
+- If `ZILLBILL_E2E_ENABLED` is not exactly `true`, app login/logout and current-session revocation tests are skipped intentionally. The credential-free Chromium cookie mechanics test still runs.
+- If the variable is `true`, all three secrets must be present or the workflow fails during preflight before launching Chromium against the app.
+- The base URL must be HTTPS and must not be `zillbill.com` or any subdomain of it.
+- After configuration, push a change under `.github/workflows/zillbill-browser-auth.yml` or `browser-tests/**`, or manually dispatch the workflow. No secret values are required in chat.
+
+## Application acceptance assertions
+
+1. Login returns HTTP 200 and sets a session cookie scoped to the configured host or its parent domain.
+2. Chromium retains a valid parent-domain cookie and a distinct stale host-only cookie with the same name.
+3. Both values appear in the outgoing Cookie request header.
+4. `/api/v1/auth/me` remains HTTP 200 when both cookie values are present, proving the stale cookie does not shadow the valid session.
+5. Logout returns HTTP 200, invalidates host-only and parent-domain cookie scopes, and subsequent `/api/v1/auth/me` returns HTTP 401.
+6. Current managed-session revocation returns HTTP 200, invalidates both cookie scopes, and subsequent `/api/v1/auth/me` returns HTTP 401.
+
+## Evidence retention
+
+- Playwright tracing is enabled for every test.
+- HTML report and `test-results/` (including trace ZIPs) are uploaded as a GitHub Actions artifact even when tests fail.
+- Artifact retention: 14 days.
+- A skipped application test is NOT RUN, never PASS.
