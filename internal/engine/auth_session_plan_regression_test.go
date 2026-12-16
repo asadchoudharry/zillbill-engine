@@ -1917,7 +1917,6 @@ func TestPostgresHTTPPasswordChangeFailureReturns503AndKeepsCurrentCookieSession
 	h := handlerWithAuth(s, OIDCConfig{}, auth)
 	const email = "pg-http-password-change-failure@example.test"
 	oldPassword := "OldPass123"
-	newPassword := "NewStrongPass123"
 	if _, err := s.pg.Exec(context.Background(), "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())", newID(), email, regressionLegacyPasswordHash(oldPassword)); err != nil { t.Fatal(err) }
 	cookieID := "pg-http-password-change-" + newID()
 	if err := auth.persistSession(cookieID, &session{Email:email, SessionID:"pg-password-current", ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
