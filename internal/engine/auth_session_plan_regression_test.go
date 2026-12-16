@@ -2115,3 +2115,45 @@ func TestPostgresLegacyMixedCaseSessionEmailSupportsListRevokeAndPasswordChange(
 	if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE lower(btrim(email))=$1",normalizedEmail).Scan(&remaining);err!=nil{t.Fatal(err)}
 	if remaining!=1{t.Fatalf("legacy PostgreSQL remaining sessions=%d, want current session only",remaining)}
 }
+
+
+func TestPostgresConcurrentExpiredCleanupAndPasswordChangeSerializePerAccount(t *testing.T) {
+	s, _ := billingTestStores(t)
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	const iterations = 12
+	for i := 0; i < iterations; i++ {
+		email := "expiry-password-race-" + strconv.Itoa(i) + "@example.test"
+		if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())", newID(), email, regressionLegacyPasswordHash("OldPass123")); err != nil { t.Fatal(err) }
+		currentCookie := "expiry-password-current-" + strconv.Itoa(i) + "-" + newID()
+		expiredCookie := "expiry-password-expired-" + strconv.Itoa(i) + "-" + newID()
+		if err := a.persistSession(currentCookie, &session{Email:email, SessionID:"current-"+strconv.Itoa(i), ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+		if err := a.persistSession(expiredCookie, &session{Email:email, SessionID:"expired-"+strconv.Itoa(i), ExpiresAt:time.Now().Add(-time.Minute)}); err != nil { t.Fatal(err) }
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var lookupErr, changeErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, lookupErr = a.loadStoredSessionResult(expiredCookie)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, changeErr = s.changeCustomerPassword(ctx, email, "OldPass123", "NewStrongPass123", sessionIDHash(currentCookie), time.Now())
+		}()
+		close(start)
+		wg.Wait()
+		if !errors.Is(lookupErr, errSessionNotFound) { t.Fatalf("iteration %d expired lookup=%v, want session not found", i, lookupErr) }
+		if changeErr != nil { t.Fatalf("iteration %d password change=%v", i, changeErr) }
+		var currentCount, expiredCount int
+		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(currentCookie)).Scan(&currentCount); err != nil { t.Fatal(err) }
+		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(expiredCookie)).Scan(&expiredCount); err != nil { t.Fatal(err) }
+		if currentCount != 1 || expiredCount != 0 { t.Fatalf("iteration %d current/expired rows=%d/%d, want 1/0", i, currentCount, expiredCount) }
+		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_sessions WHERE email=$1", email); err != nil { t.Fatal(err) }
+		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_users WHERE email=$1", email); err != nil { t.Fatal(err) }
+	}
+}
