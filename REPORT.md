@@ -2793,3 +2793,21 @@ Branch: `chatgpt/auth-session-durability-20261215`.
 1. Complete run `49727423331` at exact HEAD `424424285c705fc088e8b792f0c1eab5230684eb`.
 2. Continue exact-HEAD PostgreSQL/JSON consistency testing for individual revocation and password-change concurrency.
 3. Keep real-app browser acceptance explicitly NOT RUN until owner provisioning.
+
+
+### Individual revoke/password-change concurrency and regression follow-up — 2026-12-16
+
+- Run `49726958226`, exact HEAD `b7e6de84b33ef2af9388441237852722fbc64e18`: COMPLETED / SUCCESS. Go 1.24, formatting, vet, unit/PostgreSQL integration, race and cleanup PASS.
+- Run `49727423331`, exact HEAD `424424285c705fc088e8b792f0c1eab5230684eb`: FAILED in `TestPostgresConcurrentPasswordChangeAndCreateSerializePerAccount`. The log showed iteration 1 failed with `current password is incorrect`. Cause found in the regression fixture: it reused one auth identity across 12 password-change iterations, so the first iteration changed the password and later iterations incorrectly attempted the old password. This is a test-isolation defect, not a production assertion; the test was rewritten to create and clean a unique auth identity for every iteration.
+- Commit `679aeb29415748e64d893495cbf4d4b4e750b38c` — isolates each PostgreSQL password-change/create race iteration with a unique synthetic email/auth row and verifies the new password after each race before cleanup.
+- Run `49727772577`, exact HEAD `679aeb29415748e64d893495cbf4d4b4e750b38c`: IN PROGRESS at report update; no exact-HEAD PASS claimed yet.
+- Run `49727615102`, exact HEAD `98ffd2b9db0079ab4b97bb937c7c26540bcf81c1`: IN PROGRESS at last observation in Unit/PostgreSQL integration stage. It is a report-only append commit and not the latest code; its test results are NOT COMPLETE.
+- Latest source changes remain the per-account advisory-lock serialization for session creation, bulk revocation, individual revocation and password change; PostgreSQL last-seen monotonicity at microsecond precision; JSON parity and concurrency regression coverage.
+- Browser workflow: NOT RUN. Real-app login/logout/current-session revocation and actual browser cookie-scope acceptance: NOT RUN pending owner-provisioned isolated HTTPS environment.
+- Production readiness remains NOT READY; Muse retains merge/deploy authority. No secrets or production customer data accessed.
+
+### Next queue
+
+1. Finish run `49727772577` on exact HEAD `679aeb29415748e64d893495cbf4d4b4e750b38c`, including race and cleanup.
+2. Finish run `49727615102` and record its result separately; it must not be confused with the latest code gate.
+3. Continue session revoke/password-change concurrency tests and HTTP cookie invalidation behavior. Keep every PASS tied to the exact source SHA actually tested.
