@@ -2102,3 +2102,38 @@ Run the browser workflow on the updated branch and confirm the offline Chromium 
 
 ### Next queue
 Poll browser run 49680818184 and Go run 49680818233. If the mechanics test passes, retain its trace/artifact and report PASS. If it fails, fix the exact assertion/fixture and rerun. Keep the app integration tests explicitly NOT RUN until Muse/Assad configure the disposable environment separately.
+
+
+---
+
+## Corrected Chromium fixture verified and executed — 2026-12-16
+
+### Push verification
+- Corrected fixture is present on feature branch `chatgpt/auth-session-durability-20261215`.
+- Fixture commit: `21073c9928ede5fb8321a13c5d82312fb032b7b7`, parent `b241fa9b131133fc2d9d2d44b30bec22d4753d61`.
+- The correction removes `path` from the host-only cookie definition while retaining `url`; parent-domain cookie still uses `domain` + `path`.
+- Current branch HEAD before this report append: `9af6dd5aa271be398c1c590d892fb9d73ef57942`, parent `21073c9928ede5fb8321a13c5d82312fb032b7b7`. Its tree contains the corrected `browser-tests/cookie-jar-mechanics.spec.mjs` blob `0fbd347d9f69b473752661c734eebffaa3820e13`.
+
+### Chromium mechanics execution
+- Browser workflow run `49680818184` tested exact implementation HEAD `21073c9928ede5fb8321a13c5d82312fb032b7b7`: SUCCESS.
+- npm install: PASS.
+- Playwright Chromium installation on ubuntu-24.04: PASS.
+- `npm test`: PASS — one test passed, two application integration tests skipped.
+- `cookie-jar-mechanics.spec.mjs`: PASS. Chromium retained both same-name host-only and parent-domain cookies with distinct values and sent both values on a real browser request intercepted by the test fixture.
+- `session-cookie.spec.mjs` app login/logout and individual revocation tests: SKIPPED because the disposable application URL and test account variables were not configured. This is NOT RUN, not a pass.
+- No secrets requested, printed or accessed; no production endpoint contacted.
+
+### Go regression on current branch tip
+- Run `49681065746` tested exact HEAD `9af6dd5aa271be398c1c590d892fb9d73ef57942`: SUCCESS.
+- Go 1.24 setup, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup: all PASS.
+
+### Historical browser failure and fix
+- Run `49679186469` on `f3e21b16e80d552b9d3ff7cc5561c3796e40e7a0`: FAIL because the host-only fixture cookie incorrectly specified both `url` and `path`. The Playwright browser install itself passed.
+- Corrected in `21073c9928ede5fb8321a13c5d82312fb032b7b7`; subsequent browser run `49680818184` passed the mechanics test.
+- Run `49680208517` on `e196ed1455949b59c3f23b1494f9936737fbe162`: FAIL on the earlier ubuntu-latest/Playwright OS incompatibility; corrected by pinning `ubuntu-24.04`.
+
+### Next unblocked work
+- The credential-free mechanics test is now green.
+- Remaining real application integration tests require Muse/Assad to configure the disposable HTTPS engine endpoint and dedicated test account through the existing CI environment variables. No secret value is needed in chat; configure only in repository Actions secrets.
+- Once enabled, run the app-level Chromium login + duplicate-cookie logout and current-session revocation tests, capture Playwright traces, and retain the actual run URL and result.
+- Do not treat skipped app tests as acceptance.
