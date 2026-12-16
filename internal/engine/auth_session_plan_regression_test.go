@@ -3583,24 +3583,31 @@ func TestJSONHTTPRegistrationPersistenceFailureReturns503WithoutCookie(t *testin
 
 
 func TestAuthTokenConfirmationStorageOutageReturns503WithoutCookieMutation(t *testing.T) {
-    cases := []struct{name, path, body string}{
-        {"password reset", "/api/v1/auth/reset/confirm", "{\"token\":\"synthetic-reset-token\",\"password\":\"NewStrongPass123\"}"},
-        {"email verification", "/api/v1/auth/verify/confirm", "{\"token\":\"synthetic-verify-token\"}"},
+    cases := []struct{name, purpose, path, password string}{
+        {"password reset", "reset", "/api/v1/auth/reset/confirm", "NewStrongPass123"},
+        {"email verification", "verify", "/api/v1/auth/verify/confirm", ""},
     }
     for _, tc := range cases {
         t.Run(tc.name, func(t *testing.T) {
-            pool, err := pgxpool.New(context.Background(), "postgres://test:test@127.0.0.1:1/zillbill?sslmode=disable&connect_timeout=1")
-            if err != nil { t.Fatal(err) }
-            pool.Close()
-            s, err := NewStore("")
-            if err != nil { t.Fatal(err) }
-            auth := newAuthService(OIDCConfig{AuthMode:"own"}, nil)
-            h := handlerWithAuth(s, OIDCConfig{AuthMode:"own"}, auth)
-            auth.store = &Store{pg:pool}
-            req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
-            req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:"existing-session-cookie"})
-            rec := httptest.NewRecorder()
-            h.ServeHTTP(rec, req)
+            s, _ := billingTestStores(t)
+            ctx := context.Background()
+            email := "token-outage-" + newID() + "@example.test"
+            passwordHash := regressionLegacyPasswordHash("OldStrongPass123")
+            if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at,email_verified) VALUES($1,$2,'Owner','111',$3,now(),FALSE)", newID(), email, passwordHash); err != nil {
+                t.Fatal(err)
+            }
+            token, err := s.issueAuthToken(email, tc.purpose, time.Now().UTC())
+            if err != nil {
+                t.Fatalf("issue valid %s token: %v", tc.purpose, err)
+            }
+            h := HandlerWithConfig(s, OIDCConfig{AuthMode:"own", LoginRateLimit:-1, SignupRateLimit:-1})
+            s.pg.Close()
+            body := "{\\"token\\":\\"" + token + "\\""
+            if tc.password != "" {
+                body += ",\\"password\\":\\"" + tc.password + "\\""
+            }
+            body += "}"
+            rec := ownAuthCall(t, h, http.MethodPost, tc.path, body, "")
             if rec.Code != http.StatusServiceUnavailable {
                 t.Fatalf("%s storage outage HTTP=%d body=%s, want 503", tc.name, rec.Code, rec.Body.String())
             }
