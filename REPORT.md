@@ -3196,3 +3196,18 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Cleanup: PENDING.
 - No overall exact-HEAD CI PASS is claimed until race and cleanup complete. Prior run `49798357799` PASS applies only to source SHA `075de7f816e3a826202b5963f6e72c17d1b972e4` and does not validate the new PostgreSQL delete-stage password rollback test.
 - Browser checklist is documented above; no environment credentials/endpoints are assumed. Real browser login/logout, cookie-scope and current-session revocation remain NOT RUN. Production remains NOT READY.
+
+
+## Exact-HEAD Go 1.24 CI completion — run 49801079961 — 2026-12-16
+
+- Exact tested source commit: `ffbb3b7d02c0a33c82c0bdd6e587e063d6efca38`.
+- Workflow run `49801079961`, run number 173: COMPLETED / SUCCESS.
+- Go 1.24 setup: PASS.
+- Changed-file formatting and `git diff --check`: PASS.
+- `go vet ./...`: PASS.
+- `go test -count=1 ./...` (unit + PostgreSQL integration): PASS.
+- `go test -race -count=1 ./...` (race + PostgreSQL integration): PASS.
+- Post-job cleanup, including PostgreSQL service shutdown: PASS.
+- This exact-HEAD run includes the PostgreSQL password-change session-DELETE failure injection test, alongside the full JSON/PostgreSQL parity, concurrent revocation/logout and HTTP failure-injection suite.
+- Browser acceptance: NOT RUN. The 12-scenario plan and names-only disposable HTTPS environment checklist are present. Real browser login/logout, host-only/domain cookie-scope, and real current-session revocation acceptance remain NOT RUN because the owner environment has not been supplied/configured in this task.
+- Production remains NOT READY pending actual browser acceptance and Muse's independent release gate. No merge/deployment performed; no production customer data or secret values accessed.
