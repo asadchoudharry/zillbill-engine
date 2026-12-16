@@ -2978,3 +2978,59 @@ func TestDurableSessionStoreOutageDoesNotEvictCachedSession(t *testing.T) {
         t.Fatal("temporary durable-store outage evicted cached session")
     }
 }
+
+
+func TestJSONCurrentSessionRevocationCannotReuseCachedCookie(t *testing.T) {
+    s, err := NewStore("")
+    if err != nil { t.Fatal(err) }
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    h := handlerWithAuth(s, OIDCConfig{}, auth)
+    cookieID := "json-current-revoke-cache-" + newID()
+    sess := &session{Email:"json-current-revoke@example.test", SessionID:"json-current-revoke-device", ExpiresAt:time.Now().Add(time.Hour), Durable:true}
+    if err := auth.persistSession(cookieID, sess); err != nil { t.Fatal(err) }
+    auth.mu.Lock()
+    auth.sessions[cookieID] = sess
+    auth.mu.Unlock()
+    revoke := httptest.NewRequest(http.MethodDelete, "/api/v1/customer/sessions/"+sess.SessionID, nil)
+    revoke.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    revoked := httptest.NewRecorder()
+    h.ServeHTTP(revoked, revoke)
+    if revoked.Code != http.StatusOK { t.Fatalf("JSON current revoke HTTP=%d body=%s", revoked.Code, revoked.Body.String()) }
+    verify := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+    verify.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    verified := httptest.NewRecorder()
+    h.ServeHTTP(verified, verify)
+    if verified.Code != http.StatusUnauthorized { t.Fatalf("revoked JSON cookie reused: auth/me HTTP=%d body=%s, want 401", verified.Code, verified.Body.String()) }
+    auth.mu.Lock()
+    _, cached := auth.sessions[cookieID]
+    auth.mu.Unlock()
+    if cached { t.Fatal("revoked JSON current session remained cached after subsequent authorization check") }
+}
+
+func TestPostgresCurrentSessionRevocationCannotReuseCachedCookie(t *testing.T) {
+    s, _ := billingTestStores(t)
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    h := handlerWithAuth(s, OIDCConfig{}, auth)
+    cookieID := "pg-current-revoke-cache-" + newID()
+    sess := &session{Email:"pg-current-revoke@example.test", SessionID:"pg-current-revoke-device", ExpiresAt:time.Now().Add(time.Hour), Durable:true}
+    if err := auth.persistSession(cookieID, sess); err != nil { t.Fatal(err) }
+    auth.mu.Lock()
+    auth.sessions[cookieID] = sess
+    auth.mu.Unlock()
+    revoke := httptest.NewRequest(http.MethodDelete, "/api/v1/customer/sessions/"+sess.SessionID, nil)
+    revoke.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    revoked := httptest.NewRecorder()
+    h.ServeHTTP(revoked, revoke)
+    if revoked.Code != http.StatusOK { t.Fatalf("PostgreSQL current revoke HTTP=%d body=%s", revoked.Code, revoked.Body.String()) }
+    verify := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+    verify.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    verified := httptest.NewRecorder()
+    h.ServeHTTP(verified, verify)
+    if verified.Code != http.StatusUnauthorized { t.Fatalf("revoked PostgreSQL cookie reused: auth/me HTTP=%d body=%s, want 401", verified.Code, verified.Body.String()) }
+    auth.mu.Lock()
+    _, cached := auth.sessions[cookieID]
+    auth.mu.Unlock()
+    if cached { t.Fatal("revoked PostgreSQL current session remained cached after subsequent authorization check") }
+}
