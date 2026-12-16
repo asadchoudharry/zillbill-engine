@@ -3266,3 +3266,57 @@ func TestPostgresHTTPCurrentSessionRevocationFailurePreservesCookieAndCache(t *t
         t.Fatal("failed PostgreSQL current revocation evicted or replaced cached session")
     }
 }
+
+
+func TestPostgresLogoutDeleteFailurePreservesAllCachedSessions(t *testing.T) {
+    s, _ := billingTestStores(t)
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    ids := []string{"pg-logout-cache-first-" + newID(), "pg-logout-cache-second-" + newID()}
+    hashes := []string{sessionIDHash(ids[0]), sessionIDHash(ids[1])}
+    for i, id := range ids {
+        sess := &session{
+            Email:"logout-cache-atomic@example.test",
+            SessionID:"logout-cache-device-" + newID(),
+            ExpiresAt:time.Now().Add(time.Hour),
+            Durable:true,
+        }
+        if err := auth.persistSession(id, sess); err != nil { t.Fatal(err) }
+        auth.mu.Lock()
+        auth.sessions[id] = sess
+        auth.mu.Unlock()
+        _ = i
+    }
+    triggerName := "zillbill_logout_cache_fail_" + newID()
+    functionName := triggerName + "_fn"
+    if _, err := s.pg.Exec(context.Background(), "CREATE FUNCTION " + functionName + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '" + hashes[1] + "' THEN RAISE EXCEPTION 'synthetic logout cache deletion failure'; END IF; RETURN OLD; END $$"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.pg.Exec(context.Background(), "CREATE TRIGGER " + triggerName + " BEFORE DELETE ON auth_sessions FOR EACH ROW EXECUTE FUNCTION " + functionName + "()"); err != nil {
+        t.Fatal(err)
+    }
+    t.Cleanup(func() {
+        _, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS " + triggerName + " ON auth_sessions")
+        _, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS " + functionName + "()")
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash = ANY($1::text[])", hashes)
+    })
+    req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+    for _, id := range ids { req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:id}) }
+    rec := httptest.NewRecorder()
+    auth.handleLogout(rec, req)
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("PostgreSQL logout delete failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("failed PostgreSQL logout emitted cookie invalidation headers")
+    }
+    for i, hash := range hashes {
+        var count int
+        if err := s.pg.QueryRow(context.Background(), "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", hash).Scan(&count); err != nil { t.Fatal(err) }
+        if count != 1 { t.Fatalf("failed logout deleted durable session %d: count=%d, want 1", i, count) }
+        auth.mu.Lock()
+        _, cached := auth.sessions[ids[i]]
+        auth.mu.Unlock()
+        if !cached { t.Fatalf("failed logout evicted cached session %d", i) }
+    }
+}
