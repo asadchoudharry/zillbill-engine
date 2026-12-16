@@ -1472,3 +1472,39 @@ func TestPostgresConcurrentDuplicateSessionCreateHasExactlyOneWinner(t *testing.
 	if count != 1 { t.Fatalf("PostgreSQL duplicate create left %d records, want one", count) }
 	if _, err := s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID)); err != nil { t.Fatal(err) }
 }
+
+
+func TestPostgresConcurrentSessionCreateAndBulkRevokeSerializePerAccount(t *testing.T) {
+	s, _ := billingTestStores(t)
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	ctx := context.Background()
+	const email = "session-create-revoke-race@example.test"
+	for i := 0; i < 20; i++ {
+		currentID := "current-" + strconv.Itoa(i) + "-" + newID()
+		newIDValue := "new-" + strconv.Itoa(i) + "-" + newID()
+		if err := a.persistSession(currentID, &session{Email:email, SessionID:"current-"+strconv.Itoa(i), ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		var createErr, revokeErr error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			createErr = a.persistSession(newIDValue, &session{Email:email, SessionID:"new-"+strconv.Itoa(i), ExpiresAt:time.Now().Add(time.Hour)})
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, revokeErr = s.revokeOtherManagedSessions(ctx, email, sessionIDHash(currentID))
+		}()
+		close(start)
+		wg.Wait()
+		if createErr != nil { t.Fatalf("iteration %d concurrent create: %v", i, createErr) }
+		if revokeErr != nil { t.Fatalf("iteration %d concurrent bulk revoke: %v", i, revokeErr) }
+		var remaining int
+		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE email=$1 AND id_hash<>$2", email, sessionIDHash(currentID)).Scan(&remaining); err != nil { t.Fatal(err) }
+		if remaining < 0 || remaining > 1 { t.Fatalf("iteration %d left %d non-current sessions; expected serialized outcome 0 or 1", i, remaining) }
+		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_sessions WHERE email=$1", email); err != nil { t.Fatal(err) }
+	}
+}
