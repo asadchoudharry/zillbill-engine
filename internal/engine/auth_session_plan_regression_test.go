@@ -3988,3 +3988,53 @@ func TestPostgresHTTPPasswordResetConsumeFailureReturns503AndPreservesTokenPassw
             passwordHash != oldHash, attempts, verified, tokens, sessions)
     }
 }
+
+
+func TestPostgresHTTPAuthMeLastSeenPersistenceFailureReturns503WithoutCookieClear(t *testing.T) {
+    s, _ := billingTestStores(t)
+    auth := newAuthService(OIDCConfig{}, nil)
+    auth.store = s
+    h := handlerWithAuth(s, OIDCConfig{}, auth)
+    cookieID := "pg-http-touch-failure-" + newID()
+    lastSeen := time.Now().UTC().Add(-sessionLastSeenInterval - time.Minute).Truncate(time.Microsecond)
+    sess := &session{
+        Email:"pg-http-touch@example.test",
+        SessionID:"pg-http-touch-device",
+        ExpiresAt:time.Now().Add(time.Hour),
+        CreatedAt:lastSeen,
+        LastSeenAt:lastSeen,
+        Durable:true,
+    }
+    if err := auth.persistSession(cookieID, sess); err != nil { t.Fatal(err) }
+    targetHash := sessionIDHash(cookieID)
+    triggerName := "zillbill_http_touch_fail_" + newID()
+    functionName := triggerName + "_fn"
+    if _, err := s.pg.Exec(context.Background(), "CREATE FUNCTION " + functionName + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id_hash = '" + targetHash + "' THEN RAISE EXCEPTION 'synthetic HTTP last-seen persistence failure'; END IF; RETURN NEW; END $$"); err != nil {
+        t.Fatal(err)
+    }
+    if _, err := s.pg.Exec(context.Background(), "CREATE TRIGGER " + triggerName + " BEFORE UPDATE OF last_seen_at ON auth_sessions FOR EACH ROW EXECUTE FUNCTION " + functionName + "()"); err != nil {
+        t.Fatal(err)
+    }
+    t.Cleanup(func() {
+        _, _ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS " + triggerName + " ON auth_sessions")
+        _, _ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS " + functionName + "()")
+        _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_sessions WHERE id_hash=$1", targetHash)
+    })
+    req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+    req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    rec := httptest.NewRecorder()
+    h.ServeHTTP(rec, req)
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("PostgreSQL HTTP auth/me touch failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("failed PostgreSQL last-seen persistence emitted cookie invalidation")
+    }
+    var storedLastSeen time.Time
+    if err := s.pg.QueryRow(context.Background(), "SELECT last_seen_at FROM auth_sessions WHERE id_hash=$1", targetHash).Scan(&storedLastSeen); err != nil {
+        t.Fatal(err)
+    }
+    if !storedLastSeen.Equal(lastSeen) {
+        t.Fatalf("failed PostgreSQL HTTP last-seen write changed timestamp to %s, want %s", storedLastSeen, lastSeen)
+    }
+}
