@@ -3102,3 +3102,13 @@ Branch: `chatgpt/auth-session-durability-20261215`
 3. Continue deterministic concurrent login/individual-revoke/bulk-revoke/logout interleavings and failure injection; tie each gate to exact HEAD.
 4. Review all JSON/PostgreSQL password-change, registration and ambiguous identity failure paths for transaction/snapshot parity.
 5. Execute the 12 browser acceptance scenarios only after owner supplies disposable HTTPS environment. Until then, browser acceptance remains NOT RUN and production remains NOT READY.
+
+
+### Completion of run 164 and browser-plan commit gate — 2026-12-16
+
+- Run `49793924884`, exact source HEAD `2bc0ce3ceb1f96b6d4a70d940be8afe3129099a1`: COMPLETED / SUCCESS. Go 1.24, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS. This verifies the cross-account multi-cookie logout failure-injection tests: JSON snapshot rollback and PostgreSQL transaction rollback preserve both sessions, return HTTP 503 and do not emit cookie invalidation.
+- Run `49794326317`, exact HEAD `db3e3b168215b5f2b24e39831087d046e167e15f`: COMPLETED / SUCCESS. Go 1.24, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS. This run includes the browser acceptance plan document; it does not execute browser scenarios.
+- The prior report note that these two runs were IN PROGRESS is superseded by the completed results above.
+- Latest branch HEAD is report-only commit `56c1b6644bcc864482afa4431e40e75af28f605e`; the exact tested source/document commit `db3e3b16` is its parent. No production source code changed after the passing run 49793924884; the subsequent change added the browser acceptance plan and report evidence.
+- Browser/real-app login/logout/cookie-scope/current-session revocation: NOT RUN. Owner disposable HTTPS environment still unavailable.
+- Production remains NOT READY; Muse retains merge/deploy authority. No merge/deployment performed, no production customer data/secrets accessed, and no Restaurant project touched.
