@@ -2933,3 +2933,43 @@ Branch: `chatgpt/auth-session-durability-20261215`.
 - Latest source SHA tested PASS: `fc23e98f2fc5c915c2115a3d3beccc6cf0949af8`. The branch HEAD is now the report-only append commit; no source changes were made after the tested source SHA.
 - Browser workflow: NOT RUN. Real application login/logout, current-session revocation and actual browser cookie-scope acceptance: NOT RUN; owner isolated HTTPS environment remains unavailable.
 - Production readiness remains NOT READY; Muse retains merge/deploy authority.
+
+
+---
+
+## PostgreSQL/JSON password-change and revocation parity continuation — 2026-12-16
+
+Repository: `asadchoudharry/zillbill-engine`
+Branch: `chatgpt/auth-session-durability-20261215`
+
+### Exact CI evidence
+
+- Run `49745196417`, exact HEAD `e3d7e62b5e2814ac123a158e3f186ae0218806e7`: COMPLETED / SUCCESS. Go 1.24, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup PASS. Verifies normalized email identity parity for newly created JSON and PostgreSQL sessions.
+- Run `49745406250`, exact HEAD `0ef172d4b7d5304958a5fd7c9e03cced64fc1646`: COMPLETED / SUCCESS. Same Go gates PASS. Verifies JSON and PostgreSQL bulk-revocation rollback on synthetic persistence/DELETE failures.
+- Run `49746481768`, exact HEAD `e087b23242382c03338e0b817e45b0f43dbf6c12`: IN PROGRESS at report update. Format/diff, vet and unit/PostgreSQL integration PASS; race/PostgreSQL integration IN PROGRESS. No overall PASS claimed yet.
+- Run `49746806210`, exact HEAD `9d01b5ebeb93679df1dc55c91f439e7ab4b9fed7`: IN PROGRESS at report update; workflow still initializing PostgreSQL. Exact-HEAD gates NOT COMPLETE.
+- Latest source HEAD: `9d01b5ebeb93679df1dc55c91f439e7ab4b9fed7`.
+
+### Source changes
+
+- Commit `3c1e842da3e1ff988948429fb4f75c30e20575b7` — normalize session email before durable persistence, aligning JSON and PostgreSQL new writes.
+- Commit `49d5f0fe561b63979ecbd1d32b5494e75ecaa805` — normalize legacy JSON session email comparisons for list, individual revoke, bulk revoke and password change.
+- Commit `e087b23242382c03338e0b817e45b0f43dbf6c12` — normalize legacy stored email when loading durable session snapshots.
+- Commit `e3d7e62b5e2814ac123a158e3f186ae0218806e7` — tests normalized identity parity for JSON and PostgreSQL new sessions.
+- Commit `0ef172d4b7d5304958a5fd7c9e03cced64fc1646` — tests JSON save-failure and PostgreSQL trigger-failure bulk revocation rollback; current session and all other sessions must be restored/retained on failure.
+- Commit `ea5e39fd7aebb1e75bc8cc74b2027e7a3f5e2628` — PostgreSQL managed-session listing, individual revoke, bulk revoke and password change use `lower(btrim(email))` predicates to support legacy padded/mixed-case rows, matching JSON's normalized comparisons.
+- Commit `9d01b5ebeb93679df1dc55c91f439e7ab4b9fed7` — regression tests for legacy mixed-case/padded email rows in both backends, including list, individual revoke, bulk revoke and password change.
+
+### Next exact-HEAD verification and queue
+
+1. Finish run `49746481768` at `e087b232`; it verifies the legacy-session read normalization change, but not the later SQL predicate or mixed-case fixture commits.
+2. Finish run `49746806210` at `9d01b5eb`, including unit/PostgreSQL integration, race and cleanup.
+3. Continue testing JSON/PostgreSQL parity for legacy email identities in session list/revoke/password change and bulk-revoke failure rollback.
+4. Audit account-level advisory-lock serialization against every session mutation path, including logout and expiry cleanup, then add race/failure tests where missing.
+
+### Acceptance and governance
+
+- Browser workflow: NOT RUN.
+- Real application login/logout, current-session revocation and browser cookie-scope acceptance: NOT RUN; owner disposable HTTPS environment remains unavailable.
+- Production readiness: NOT READY. Muse retains merge/deploy authority.
+- Tests use synthetic identities and disposable test PostgreSQL only; no production customer data or secret values accessed.
