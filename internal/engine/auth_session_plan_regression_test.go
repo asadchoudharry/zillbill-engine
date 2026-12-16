@@ -1527,7 +1527,10 @@ func TestPostgresSessionTouchesNeverMoveLastSeenBackward(t *testing.T) {
 	if err := a.touchStoredSession(cookieID, older); err != nil { t.Fatal(err) }
 	var got time.Time
 	if err := s.pg.QueryRow(context.Background(), "SELECT last_seen_at FROM auth_sessions WHERE id_hash=$1", sessionIDHash(cookieID)).Scan(&got); err != nil { t.Fatal(err) }
-	if !got.Equal(newer) { t.Fatalf("PostgreSQL last_seen_at=%s after older touch, want %s", got, newer) }
+	// PostgreSQL TIMESTAMPTZ stores microsecond precision; compare at the
+	// database's precision rather than Go's nanosecond clock resolution.
+	want := newer.Truncate(time.Microsecond)
+	if !got.Equal(want) { t.Fatalf("PostgreSQL last_seen_at=%s after older touch, want %s", got, want) }
 }
 
 
