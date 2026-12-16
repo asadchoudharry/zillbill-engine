@@ -1342,3 +1342,35 @@ func TestExpiredSessionCleanupStorageFailureReturns503(t *testing.T) {
 		t.Fatal("failed expired-session cleanup removed the persisted JSON record")
 	}
 }
+
+
+func TestJSONSessionCreateRejectsExistingRecordWithoutOverwriting(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	a := newAuthService(OIDCConfig{}, nil)
+	a.store = s
+	cookieID := "same-cookie-id"
+	key := sessionIDHash(cookieID)
+	original := &StoredSession{Email:"first@example.test", Name:"Original", SessionID:"original", ExpiresAt:time.Now().Add(time.Hour)}
+	s.Sessions[key] = original
+	if err := a.persistSession(cookieID, &session{Email:"second@example.test", Name:"Replacement", ExpiresAt:time.Now().Add(time.Hour)}); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("duplicate JSON create=%v, want errAuthStoreUnavailable", err)
+	}
+	if s.Sessions[key] != original || s.Sessions[key].Email != "first@example.test" {
+		t.Fatal("duplicate JSON create replaced the existing session")
+	}
+}
+
+func TestJSONBulkRevokeDistinguishesCorruptCurrentFromMissing(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	s.Sessions["corrupt-current"] = nil
+	s.Sessions["other"] = &StoredSession{Email:"owner@example.test", SessionID:"other", ExpiresAt:time.Now().Add(time.Hour)}
+	if count, err := s.revokeOtherManagedSessions(context.Background(), "owner@example.test", "absent-current"); count != 0 || !errors.Is(err, errCurrentSessionUnavailable) {
+		t.Fatalf("missing current session=(%d,%v), want current-session-unavailable", count, err)
+	}
+	if count, err := s.revokeOtherManagedSessions(context.Background(), "owner@example.test", "corrupt-current"); count != 0 || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("corrupt current session=(%d,%v), want storage unavailable", count, err)
+	}
+	if s.Sessions["other"] == nil { t.Fatal("failed bulk revoke mutated other session") }
+}
