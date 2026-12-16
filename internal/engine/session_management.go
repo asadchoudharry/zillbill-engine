@@ -590,11 +590,21 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 		if err != nil {
 			return 0, errAuthStoreUnavailable
 		}
-		var existing string
-		err = tx.QueryRow(ctx, `SELECT password_hash FROM auth_users WHERE lower(btrim(email))=$1 FOR UPDATE`, email).Scan(&existing)
-		if errors.Is(err, pgx.ErrNoRows) {
+		var identityCount int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM auth_users WHERE lower(btrim(email))=$1`, email).Scan(&identityCount); err != nil {
+			return 0, errAuthStoreUnavailable
+		}
+		if identityCount == 0 {
 			return 0, errPasswordNotSet
 		}
+		// JSON storage rejects ambiguous normalized identities. Apply the same
+		// fail-closed rule to legacy PostgreSQL rows whose raw UNIQUE email
+		// values differ only by case or surrounding whitespace.
+		if identityCount != 1 {
+			return 0, errAuthStoreUnavailable
+		}
+		var existing string
+		err = tx.QueryRow(ctx, `SELECT password_hash FROM auth_users WHERE lower(btrim(email))=$1 FOR UPDATE`, email).Scan(&existing)
 		if err != nil {
 			return 0, errAuthStoreUnavailable
 		}
