@@ -3580,3 +3580,33 @@ func TestJSONHTTPRegistrationPersistenceFailureReturns503WithoutCookie(t *testin
         t.Fatalf("failed JSON registration left %d durable sessions, want 0", len(s.Sessions))
     }
 }
+
+
+func TestAuthTokenConfirmationStorageOutageReturns503WithoutCookieMutation(t *testing.T) {
+    cases := []struct{name, path, body string}{
+        {"password reset", "/api/v1/auth/reset/confirm", "{\"token\":\"synthetic-reset-token\",\"password\":\"NewStrongPass123\"}"},
+        {"email verification", "/api/v1/auth/verify/confirm", "{\"token\":\"synthetic-verify-token\"}"},
+    }
+    for _, tc := range cases {
+        t.Run(tc.name, func(t *testing.T) {
+            pool, err := pgxpool.New(context.Background(), "postgres://test:test@127.0.0.1:1/zillbill?sslmode=disable&connect_timeout=1")
+            if err != nil { t.Fatal(err) }
+            pool.Close()
+            s, err := NewStore("")
+            if err != nil { t.Fatal(err) }
+            auth := newAuthService(OIDCConfig{AuthMode:"own"}, nil)
+            h := handlerWithAuth(s, OIDCConfig{AuthMode:"own"}, auth)
+            auth.store = &Store{pg:pool}
+            req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+            req.AddCookie(&http.Cookie{Name:sessionCookieName, Value:"existing-session-cookie"})
+            rec := httptest.NewRecorder()
+            h.ServeHTTP(rec, req)
+            if rec.Code != http.StatusServiceUnavailable {
+                t.Fatalf("%s storage outage HTTP=%d body=%s, want 503", tc.name, rec.Code, rec.Body.String())
+            }
+            if len(rec.Result().Cookies()) != 0 {
+                t.Fatalf("%s storage outage mutated authentication cookies", tc.name)
+            }
+        })
+    }
+}
