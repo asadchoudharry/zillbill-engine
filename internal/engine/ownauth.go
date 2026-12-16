@@ -647,11 +647,23 @@ func (a *authService) persistSession(id string, sess *session, requests ...*http
 	if s.pg != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, err := s.pg.Exec(ctx, `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label)
+		tx, err := s.pg.Begin(ctx)
+		if err != nil {
+			return errAuthStoreUnavailable
+		}
+		defer func() { _ = tx.Rollback(context.Background()) }()
+		// Serialize session creation with per-account bulk revocation. JSON
+		// storage already serializes these operations under Store.mu.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, normalizeEmail(stored.Email)); err != nil {
+			return errAuthStoreUnavailable
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO auth_sessions(id_hash,email,name,master_admin,expires_at,subject,session_id,created_at,last_seen_at,device_label)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 			sess.IDHash, stored.Email, stored.Name, stored.MasterAdmin, stored.ExpiresAt, stored.Subject,
-			stored.SessionID, stored.CreatedAt, stored.LastSeenAt, stored.DeviceLabel)
-		if err != nil {
+			stored.SessionID, stored.CreatedAt, stored.LastSeenAt, stored.DeviceLabel); err != nil {
+			return errAuthStoreUnavailable
+		}
+		if err := tx.Commit(ctx); err != nil {
 			return errAuthStoreUnavailable
 		}
 		return nil

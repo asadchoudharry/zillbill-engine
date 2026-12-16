@@ -486,6 +486,11 @@ func (s *Store) revokeOtherManagedSessions(ctx context.Context, email, currentHa
 			return 0, errAuthStoreUnavailable
 		}
 		defer func() { _ = tx.Rollback(context.Background()) }()
+		// Match persistSession's account-scoped lock so a concurrent login
+		// cannot race the bulk-revoke DELETE and escape its serialization order.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, email); err != nil {
+			return 0, errAuthStoreUnavailable
+		}
 		var exists int
 		err = tx.QueryRow(ctx, `SELECT 1 FROM auth_sessions WHERE email=$1 AND id_hash=$2 FOR UPDATE`, email, currentHash).Scan(&exists)
 		if errors.Is(err, pgx.ErrNoRows) {
