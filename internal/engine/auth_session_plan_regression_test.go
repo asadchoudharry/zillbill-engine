@@ -3766,3 +3766,69 @@ func TestPostgresConcurrentResetTokenConsumptionHasSingleWinner(t *testing.T) {
     }
     _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE email=$1", email)
 }
+
+
+func TestJSONConcurrentVerificationTokenConsumptionHasSingleWinner(t *testing.T) {
+    s, err := NewStore("")
+    if err != nil { t.Fatal(err) }
+    now := time.Now().UTC()
+    email := "json-verify-race-" + newID() + "@example.test"
+    user := &AuthUser{ID:"json-verify-race-user-" + newID(), Email:email, Name:"Owner", PasswordHash:regressionLegacyPasswordHash("OldStrongPass123")}
+    s.AuthUsers[user.ID] = user
+    if err := s.save(); err != nil { t.Fatal(err) }
+    token, err := s.issueAuthToken(email, "verify", now)
+    if err != nil { t.Fatal(err) }
+    start := make(chan struct{})
+    results := make(chan error, 2)
+    for i:=0;i<2;i++ {
+        go func() {
+            <-start
+            _, err := s.consumeAuthToken(context.Background(), token, "verify", "", now)
+            results <- err
+        }()
+    }
+    close(start)
+    first, second := <-results, <-results
+    successes, invalid := 0, 0
+    for _, err := range []error{first, second} {
+        if err == nil { successes++ } else if errors.Is(err, errInvalidAuthToken) { invalid++ } else { t.Fatalf("unexpected JSON verification consume error: %v", err) }
+    }
+    if successes != 1 || invalid != 1 { t.Fatalf("JSON verification token results successes=%d invalid=%d, want 1/1", successes, invalid) }
+    if !user.EmailVerified { t.Fatal("successful JSON verification did not mark identity verified") }
+    if _, exists := s.AuthTokens["verify:"+email]; exists { t.Fatal("successful JSON verification did not consume one-time token") }
+}
+
+func TestPostgresConcurrentVerificationTokenConsumptionHasSingleWinner(t *testing.T) {
+    s, _ := billingTestStores(t)
+    ctx := context.Background()
+    fixture := seedBillingFixture(t, s, "pg-verify-token-race", time.Now().UTC())
+    email := fixture.slug + "@example.test"
+    if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at,email_verified) VALUES($1,$2,'Owner','111',$3,now(),FALSE)", newID(), email, regressionLegacyPasswordHash("OldStrongPass123")); err != nil {
+        t.Fatal(err)
+    }
+    now := time.Now().UTC()
+    token, err := s.issueAuthToken(email, "verify", now)
+    if err != nil { t.Fatal(err) }
+    start := make(chan struct{})
+    results := make(chan error, 2)
+    for i:=0;i<2;i++ {
+        go func() {
+            <-start
+            _, err := s.consumeAuthToken(ctx, token, "verify", "", now)
+            results <- err
+        }()
+    }
+    close(start)
+    first, second := <-results, <-results
+    successes, invalid := 0, 0
+    for _, err := range []error{first, second} {
+        if err == nil { successes++ } else if errors.Is(err, errInvalidAuthToken) { invalid++ } else { t.Fatalf("unexpected PostgreSQL verification consume error: %v", err) }
+    }
+    if successes != 1 || invalid != 1 { t.Fatalf("PostgreSQL verification token results successes=%d invalid=%d, want 1/1", successes, invalid) }
+    var verified bool
+    var tokens int
+    if err := s.pg.QueryRow(ctx, "SELECT email_verified FROM auth_users WHERE email=$1", email).Scan(&verified); err != nil { t.Fatal(err) }
+    if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_tokens WHERE email=$1 AND purpose='verify'", email).Scan(&tokens); err != nil { t.Fatal(err) }
+    if !verified || tokens != 0 { t.Fatalf("PostgreSQL verification state verified=%v tokens=%d, want true/0", verified, tokens) }
+    _, _ = s.pg.Exec(context.Background(), "DELETE FROM auth_users WHERE email=$1", email)
+}
