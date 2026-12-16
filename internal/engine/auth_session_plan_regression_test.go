@@ -1593,11 +1593,11 @@ func TestPostgresConcurrentPasswordChangeAndCreateSerializePerAccount(t *testing
 	a := newAuthService(OIDCConfig{}, nil)
 	a.store = s
 	ctx := context.Background()
-	const email = "session-password-change-race@example.test"
 	oldPassword := "OldPass123"
 	newPassword := "NewStrongPass123"
-	if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())", newID(), email, regressionLegacyPasswordHash(oldPassword)); err != nil { t.Fatal(err) }
 	for i := 0; i < 12; i++ {
+		email := "session-password-change-race-" + strconv.Itoa(i) + "@example.test"
+		if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())", newID(), email, regressionLegacyPasswordHash(oldPassword)); err != nil { t.Fatal(err) }
 		currentCookie := "password-current-" + strconv.Itoa(i) + "-" + newID()
 		newCookie := "password-concurrent-new-" + strconv.Itoa(i) + "-" + newID()
 		if err := a.persistSession(currentCookie, &session{Email:email, SessionID:"current-public-" + strconv.Itoa(i), ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
@@ -1625,9 +1625,9 @@ func TestPostgresConcurrentPasswordChangeAndCreateSerializePerAccount(t *testing
 		if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE id_hash=$1", sessionIDHash(newCookie)).Scan(&newCount); err != nil { t.Fatal(err) }
 		if currentCount != 1 || newCount < 0 || newCount > 1 { t.Fatalf("iteration %d current/new remaining=%d/%d, want current=1 and new=0-or-1", i, currentCount, newCount) }
 		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_sessions WHERE email=$1", email); err != nil { t.Fatal(err) }
+		var storedHash string
+		if err := s.pg.QueryRow(ctx, "SELECT password_hash FROM auth_users WHERE email=$1", email).Scan(&storedHash); err != nil { t.Fatal(err) }
+		if ok, _ := verifyPassword(storedHash, newPassword); !ok { t.Fatalf("iteration %d concurrent password change did not persist new password", i) }
+		if _, err := s.pg.Exec(ctx, "DELETE FROM auth_users WHERE email=$1", email); err != nil { t.Fatal(err) }
 	}
-	var storedHash string
-	if err := s.pg.QueryRow(ctx, "SELECT password_hash FROM auth_users WHERE email=$1", email).Scan(&storedHash); err != nil { t.Fatal(err) }
-	if ok, _ := verifyPassword(storedHash, newPassword); !ok { t.Fatal("concurrent password change did not persist new password") }
-	if _, err := s.pg.Exec(ctx, "DELETE FROM auth_users WHERE email=$1", email); err != nil { t.Fatal(err) }
 }
