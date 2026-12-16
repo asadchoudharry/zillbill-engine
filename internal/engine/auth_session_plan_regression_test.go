@@ -1017,3 +1017,62 @@ func TestManagedSessionListAndRevocationRejectCanceledContext(t *testing.T) {
 		t.Fatal("canceled revocation mutated the stored session")
 	}
 }
+
+
+func TestJSONPasswordChangeRejectsCorruptSessionRecords(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil { t.Fatal(err) }
+	const email = "password-corrupt@example.test"
+	s.Sessions["current-hash"] = &StoredSession{Email: email, SessionID: "current", ExpiresAt: time.Now().Add(time.Hour)}
+	s.Sessions["corrupt"] = nil
+	s.AuthUsers["owner"] = &AuthUser{ID: "owner", Email: email, PasswordHash: regressionLegacyPasswordHash("OldPass123")}
+	if count, err := s.changeCustomerPassword(context.Background(), email, "OldPass123", "NewStrongPass123", "current-hash", time.Now()); count != 0 || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("password change with corrupt session=(%d,%v), want storage unavailable", count, err)
+	}
+	if ok, _ := verifyPassword(s.AuthUsers["owner"].PasswordHash, "OldPass123"); !ok {
+		t.Fatal("corrupt session changed password before failing")
+	}
+}
+
+func TestPostgresManagedSessionListAndRevokeMapStorageErrors(t *testing.T) {
+	s, other := billingTestStores(t)
+	ctx := context.Background()
+	f := seedBillingFixture(t, s, "managed-session-storage-errors", time.Now().UTC())
+	email := f.slug + "@example.test"
+	cookieID := "managed-session-storage-cookie-" + newID()
+	if err := (&authService{store:s}).persistSession(cookieID, &session{Email:email, SessionID:"managed-session-public", ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+	if _, err := s.pg.Exec(ctx, "ALTER TABLE auth_sessions RENAME TO auth_sessions_unavailable"); err != nil { t.Fatal(err) }
+	if _, err := other.listManagedSessions(ctx, email, "", time.Now()); !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("PostgreSQL session list error=%v, want errAuthStoreUnavailable", err)
+	}
+	if revoked, err := other.revokeManagedSession(ctx, email, "managed-session-public"); revoked || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("PostgreSQL individual revoke=(%v,%v), want storage unavailable", revoked, err)
+	}
+	if count, err := other.revokeOtherManagedSessions(ctx, email, sessionIDHash(cookieID)); count != 0 || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("PostgreSQL bulk revoke=(%d,%v), want storage unavailable", count, err)
+	}
+}
+
+func TestPostgresPasswordChangeMapsStorageFailuresAndRollsBack(t *testing.T) {
+	s, other := billingTestStores(t)
+	ctx := context.Background()
+	f := seedBillingFixture(t, s, "password-change-storage-failure", time.Now().UTC())
+	email := f.slug + "@example.test"
+	oldPassword := "OldPass123"
+	newPassword := "NewStrongPass123"
+	if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'Owner','111',$3,now())", newID(), email, regressionLegacyPasswordHash(oldPassword)); err != nil { t.Fatal(err) }
+	cookieID := "password-change-session-" + newID()
+	if err := (&authService{store:s}).persistSession(cookieID, &session{Email:email, ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+	if _, err := s.pg.Exec(ctx, "CREATE FUNCTION fail_password_change_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic password update failure'; END $$"); err != nil { t.Fatal(err) }
+	if _, err := s.pg.Exec(ctx, "CREATE TRIGGER fail_password_change_update BEFORE UPDATE OF password_hash ON auth_users FOR EACH ROW EXECUTE FUNCTION fail_password_change_update()"); err != nil { t.Fatal(err) }
+	t.Cleanup(func(){ _,_ = s.pg.Exec(context.Background(), "DROP TRIGGER IF EXISTS fail_password_change_update ON auth_users"); _,_ = s.pg.Exec(context.Background(), "DROP FUNCTION IF EXISTS fail_password_change_update()") })
+	if count, err := other.changeCustomerPassword(ctx, email, oldPassword, newPassword, sessionIDHash(cookieID), time.Now()); count != 0 || !errors.Is(err, errAuthStoreUnavailable) {
+		t.Fatalf("password change failure=(%d,%v), want errAuthStoreUnavailable", count, err)
+	}
+	var storedHash string
+	if err := s.pg.QueryRow(ctx, "SELECT password_hash FROM auth_users WHERE email=$1", email).Scan(&storedHash); err != nil { t.Fatal(err) }
+	if ok, _ := verifyPassword(storedHash, oldPassword); !ok { t.Fatal("password update was not rolled back") }
+	var sessions int
+	if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_sessions WHERE email=$1", email).Scan(&sessions); err != nil { t.Fatal(err) }
+	if sessions != 1 { t.Fatalf("failed password change removed %d sessions; want current session retained", 1-sessions) }
+}
