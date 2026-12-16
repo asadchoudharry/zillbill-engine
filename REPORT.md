@@ -2921,3 +2921,15 @@ Branch: `chatgpt/auth-session-durability-20261215`.
 1. Complete run `49741776220` at exact HEAD `fc23e98f2fc5c915c2115a3d3beccc6cf0949af8`, including race and cleanup.
 2. Continue password-change and session-revocation parity with HTTP 503/no-cookie-clear failure injection for both JSON and PostgreSQL.
 3. Continue to keep all browser and real-app acceptance NOT RUN until the owner isolated HTTPS environment is provisioned.
+
+
+### Exact final gate closure — run 49741776220 — 2026-12-16
+
+- Run `49741776220`, exact source HEAD `fc23e98f2fc5c915c2115a3d3beccc6cf0949af8`: COMPLETED / SUCCESS.
+- Go 1.24 setup, formatting/diff check, `go vet ./...`, `go test -count=1 ./...`, `go test -race -count=1 ./...`, PostgreSQL integration and cleanup: PASS.
+- This verifies the JSON password-change current-session distinction regression added in `fc23e98f`, as well as all tests present at that exact source SHA.
+- The earlier statement in this report that run `49741776220` was IN PROGRESS is superseded by this completed exact-HEAD result.
+- Run `49739595353` remains FAIL at vet for the unused test variable; run `49740444846` PASS at `c7645b68`; run `49741776220` PASS at `fc23e98f`.
+- Latest source SHA tested PASS: `fc23e98f2fc5c915c2115a3d3beccc6cf0949af8`. The branch HEAD is now the report-only append commit; no source changes were made after the tested source SHA.
+- Browser workflow: NOT RUN. Real application login/logout, current-session revocation and actual browser cookie-scope acceptance: NOT RUN; owner isolated HTTPS environment remains unavailable.
+- Production readiness remains NOT READY; Muse retains merge/deploy authority.
