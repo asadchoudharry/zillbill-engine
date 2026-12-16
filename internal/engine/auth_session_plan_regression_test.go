@@ -2263,3 +2263,33 @@ func TestPostgresConcurrentMultiAccountLogoutUsesStableAdvisoryLockOrder(t *test
 	if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE id_hash IN ($1,$2)",firstHash,secondHash).Scan(&count); err!=nil { t.Fatal(err) }
 	if count!=0 { t.Fatalf("multi-account logout left %d durable rows, want 0",count) }
 }
+
+
+func TestPostgresPasswordChangeRejectsAmbiguousNormalizedAuthIdentities(t *testing.T) {
+	s, _ := billingTestStores(t)
+	ctx := context.Background()
+	const canonical = "ambiguous-password-identity@example.test"
+	firstID, secondID := newID(), newID()
+	oldPassword := "OldPass123"
+	if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at) VALUES($1,$2,'First','111',$3,now()),($4,$5,'Second','222',$6,now())",
+		firstID, canonical, regressionLegacyPasswordHash(oldPassword),
+		secondID, " "+strings.ToUpper(canonical)+" ", regressionLegacyPasswordHash(oldPassword)); err != nil { t.Fatal(err) }
+	cookieID := "ambiguous-identity-current-" + newID()
+	if err := (&authService{store:s}).persistSession(cookieID,&session{Email:canonical,SessionID:"ambiguous-current",ExpiresAt:time.Now().Add(time.Hour)}); err != nil { t.Fatal(err) }
+	defer func(){
+		_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_sessions WHERE id_hash=$1",sessionIDHash(cookieID))
+		_,_=s.pg.Exec(context.Background(),"DELETE FROM auth_users WHERE id IN ($1,$2)",firstID,secondID)
+	}()
+	count, err := s.changeCustomerPassword(ctx,canonical,oldPassword,"NewStrongPass123",sessionIDHash(cookieID),time.Now())
+	if count!=0 || !errors.Is(err,errAuthStoreUnavailable) {
+		t.Fatalf("password change with ambiguous normalized identities=(%d,%v), want storage unavailable",count,err)
+	}
+	var firstHash,secondHash string
+	if err:=s.pg.QueryRow(ctx,"SELECT password_hash FROM auth_users WHERE id=$1",firstID).Scan(&firstHash);err!=nil{t.Fatal(err)}
+	if err:=s.pg.QueryRow(ctx,"SELECT password_hash FROM auth_users WHERE id=$1",secondID).Scan(&secondHash);err!=nil{t.Fatal(err)}
+	if ok,_:=verifyPassword(firstHash,oldPassword);!ok{t.Fatal("ambiguous identity changed first password hash")}
+	if ok,_:=verifyPassword(secondHash,oldPassword);!ok{t.Fatal("ambiguous identity changed second password hash")}
+	var sessions int
+	if err:=s.pg.QueryRow(ctx,"SELECT count(*) FROM auth_sessions WHERE id_hash=$1",sessionIDHash(cookieID)).Scan(&sessions);err!=nil{t.Fatal(err)}
+	if sessions!=1{t.Fatalf("ambiguous identity changed current session row count to %d, want 1",sessions)}
+}
