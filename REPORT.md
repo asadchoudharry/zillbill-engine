@@ -2682,3 +2682,39 @@ Branch: `chatgpt/auth-session-durability-20261215`.
 2. Correct only evidenced failures and rerun exact HEAD.
 3. Continue auditing expired-session cleanup, last-seen touch concurrency, cookie duplicate ordering, and HTTP status/cookie behavior for storage failure versus genuine absence.
 4. Keep Muse as the only merge/deploy gate. Production readiness remains NOT READY until all required exact-HEAD and owner-enabled real-app acceptance evidence exists.
+
+
+---
+
+## Durable session touch failure and exact CI closure — 2026-12-16
+
+### Exact-head gates now completed
+
+- Run `49713103563`, exact HEAD `0562d9ef9d17f871359893af48d2e0ea5a6f581e`: COMPLETED / SUCCESS. Go 1.24, formatting, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup: PASS.
+- Run `49713502281`, exact HEAD `6fd0bb3f07e4a051c04dad37ae6a327aa01680f7`: COMPLETED / SUCCESS. Go 1.24, formatting, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup: PASS. This verifies the PostgreSQL closed-pool create/lookup/delete regression tests.
+- These are exact-HEAD results for their respective commits; they do not validate subsequent source changes.
+
+### Last-seen touch audit and correction
+
+- Commit `ade51ff399fb5e9f274e411d5508ca2ee262fe06` — `internal/engine/ownauth.go`:
+  - Previously, `loadStoredSessionResult` ignored `touchStoredSession` errors and returned the previously loaded durable session.
+  - It now returns `errSessionNotFound` when the touch proves the durable row has disappeared, and `errAuthStoreUnavailable` on persistence/query failure. It no longer authenticates a stale snapshot after a failed last-seen write.
+- Commit `ca6dbf3bdff42cba314cc9438ac31e40a2c3e61d` — `internal/engine/auth_session_plan_regression_test.go`:
+  - JSON save failure while touching last-seen returns storage unavailable and preserves the old in-memory timestamp.
+  - A genuinely absent JSON session remains errManagedSessionNotFound.
+  - Closed PostgreSQL pool touch failure maps to errAuthStoreUnavailable.
+- The tests use synthetic IDs and local test stores only.
+
+### Current verification
+
+- Run `49714427410`, exact tested HEAD `ca6dbf3bdff42cba314cc9438ac31e40a2c3e61d`: IN PROGRESS at report update. Its final unit/PostgreSQL and race/cleanup results are NOT RUN to completion; no PASS is claimed for this latest test/source HEAD.
+- Prior runs `49713103563` and `49713502281`: PASS for their exact HEADs only.
+- Browser workflow for Go-only session lifecycle changes: NOT RUN.
+- Real application login/logout/current-session revocation and cookie-scope acceptance: NOT RUN; isolated disposable HTTPS owner environment remains unavailable/disabled.
+- Production readiness: NOT READY. Muse retains merge/deploy authority.
+
+### Next queue
+
+1. Complete run `49714427410` at exact HEAD `ca6dbf3bdff42cba314cc9438ac31e40a2c3e61d`; inspect unit/PostgreSQL, race and cleanup.
+2. Continue source audit of cookie duplicate ordering and expired-session cleanup under concurrent lookups; add regression coverage before further changes.
+3. Keep all runtime and real-app claims tied to the exact commit actually tested.
