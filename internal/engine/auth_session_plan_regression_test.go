@@ -3559,3 +3559,24 @@ func TestSetPasswordSessionLookupOutageReturns503WithoutCookieInvalidation(t *te
         t.Fatal("set-password session lookup outage emitted cookie invalidation")
     }
 }
+
+
+func TestJSONHTTPRegistrationPersistenceFailureReturns503WithoutCookie(t *testing.T) {
+    s := newJSONSaveFailureStore(t)
+    email := "json-register-persist-failure-" + newID() + "@example.test"
+    h := HandlerWithConfig(s, OIDCConfig{AuthMode:"own", LoginRateLimit:-1, SignupRateLimit:-1})
+    body := "{\"name\":\"Synthetic Owner\",\"email\":\"" + email + "\",\"phone\":\"111\",\"password\":\"CorrectPass123\"}"
+    rec := ownAuthCall(t, h, http.MethodPost, "/api/v1/auth/register", body, "")
+    if rec.Code != http.StatusServiceUnavailable {
+        t.Fatalf("JSON registration persistence failure HTTP=%d body=%s, want 503", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("failed JSON registration persistence emitted authentication cookie")
+    }
+    if len(s.AuthUsers) != 0 {
+        t.Fatalf("failed JSON registration left %d in-memory auth users, want rollback", len(s.AuthUsers))
+    }
+    if len(s.Sessions) != 0 {
+        t.Fatalf("failed JSON registration left %d durable sessions, want 0", len(s.Sessions))
+    }
+}
