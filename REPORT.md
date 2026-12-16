@@ -2398,3 +2398,16 @@ After this commit triggers CI, verify the mechanics test still passes and Go wor
 - Static review of the just-pushed app integration test found the optional `turnstileToken` was referenced inside `page.evaluate` but not included in the serialized argument object. Browser evaluation runs in the page context and cannot close over Node variables.
 - Corrected `login()` to destructure `turnstileToken` from the evaluate argument and pass it explicitly with `email` and `password`. Token remains optional and its value is never logged.
 - Previous commit `141994bc4cdcdf0767583be442185c575b4c441e` is a source delivery only; no workflow result is claimed for it here. This fix is committed in the next descendant.
+
+
+### Follow-up verification for owner-readiness hardening — 2026-12-16
+
+- Implementation/test correction commit: `e8fa2c03b15df8b41c49e18112e9f51ccf000238`; parent `141994bc4cdcdf0767583be442185c575b4c441e`.
+- Files changed in implementation commit: `browser-tests/session-cookie.spec.mjs`, `REPORT.md`.
+- Correction: optional Turnstile test token is now passed explicitly into the page evaluation argument; browser page context no longer attempts to close over a Node-side variable.
+- Branch HEAD at this check: `e8fa2c03b15df8b41c49e18112e9f51ccf000238`.
+- Go run `49694437824`, exact HEAD `e8fa2c03b15df8b41c49e18112e9f51ccf000238`: IN PROGRESS at PostgreSQL container initialization; formatting, vet, unit/PostgreSQL and race stages NOT RUN yet.
+- Browser run `49694437867`, exact HEAD `e8fa2c03b15df8b41c49e18112e9f51ccf000238`: IN PROGRESS at Playwright Chromium installation; npm install and owner-disabled preflight PASS; Playwright tests and artifact upload NOT RUN yet.
+- Owner opt-in remains disabled/unconfigured: the browser integration test suite is expected to skip its two real-app tests while the credential-free mechanics test runs. Real application login/logout/current-session revocation and both-scope cookie deletion remain NOT RUN.
+- No secret values requested, read, printed, or added to the repository.
+- Do not mark either current workflow PASS until its final conclusion is available.
