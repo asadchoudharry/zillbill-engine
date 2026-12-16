@@ -59,3 +59,41 @@ A scenario is PASS only when executed against the identified deployed exact-HEAD
 - Any NOT RUN leaves the browser acceptance gate incomplete.
 - Do not mark production READY until all required scenarios pass on the exact deployed candidate and Muse completes its independent release gate.
 - This document does not authorize production deployment or customer-data testing.
+
+
+## Execution preflight contract (preparation only)
+
+The following are proposed environment-variable NAMES for the owner/CI operator to configure. They are not evidence that values exist, and no values are included in this repository. The owner may map existing secret names to these names in the CI environment; never commit secret values.
+
+Required non-secret identifiers/configuration:
+- `ZILLBILL_E2E_APP_URL` — owner-provided deployed application origin.
+- `ZILLBILL_E2E_AUTH_URL` — owner-provided authentication/API origin.
+- `ZILLBILL_E2E_SOURCE_SHA` — exact source commit deployed.
+- `ZILLBILL_E2E_BUILD_ID` — immutable deployed build/image identifier.
+- `ZILLBILL_E2E_SCHEMA_VERSION` — deployed database migration/schema identifier.
+- `ZILLBILL_E2E_COOKIE_DOMAIN` — expected cookie domain policy identifier/value, if a Domain attribute is configured.
+- `ZILLBILL_E2E_COOKIE_POLICY` — documented expected Path/Secure/HttpOnly/SameSite and host-only/domain policy.
+- `ZILLBILL_E2E_BROWSER` — browser family/version identifier.
+- `ZILLBILL_E2E_PLAYWRIGHT_VERSION` — Playwright version identifier.
+
+Owner-managed secret inputs (names only; values must be injected through CI secret storage):
+- `ZILLBILL_E2E_PRIMARY_EMAIL`
+- `ZILLBILL_E2E_PRIMARY_PASSWORD`
+- `ZILLBILL_E2E_SECONDARY_EMAIL`
+- `ZILLBILL_E2E_SECONDARY_PASSWORD`
+- `ZILLBILL_E2E_DATABASE_URL` — only if the evidence collector needs direct read-only access to the disposable test database; never use a production database URL.
+
+Preflight must fail closed and mark all scenarios NOT RUN unless both origins are valid HTTPS origins, the deployed source SHA exactly matches the candidate SHA, build and schema identifiers are present, owner-approved cookie policy is supplied, both synthetic accounts are confirmed, and the disposable database reset/cleanup process is available. This document intentionally does not define application route paths, selectors, tenant IDs, endpoints or credentials; those must be discovered/confirmed from the actual owner-provided deployment and application build rather than guessed.
+
+Before running any scenario:
+1. Verify DNS/TLS for each owner-supplied hostname and confirm the certificate hostname matches.
+2. Verify the app and auth/API origins belong to the same approved disposable environment.
+3. Verify deployed source SHA and build identifier against the intended candidate.
+4. Verify the schema/migration version and reset procedure.
+5. Verify the two accounts are synthetic and isolated; test credentials are injected only as CI secrets.
+6. Verify cookie policy and record expected host-only/domain behavior without recording cookie values.
+7. Verify Playwright/browser versions and screenshot/trace redaction.
+8. Run scenarios 1–12 from this plan; record per-scenario status, exact build SHA, sanitized result, and redacted evidence.
+9. Reset the disposable database and revoke all test sessions after execution; confirm cleanup.
+
+A missing variable, invalid HTTPS origin, SHA/build mismatch, schema mismatch, missing test identity, or unavailable cleanup is a preflight blocker, not a scenario failure and not a browser PASS. Keep browser acceptance NOT RUN until a real deployed browser session has executed each scenario.
