@@ -3336,3 +3336,12 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Prior exact-HEAD PASS: run `49856080129` at `c640e6e2b0c8967a125eb7f28fd9a40b3d1d0ada` (Go 1.24, format/diff, vet, unit/PostgreSQL integration, race/PostgreSQL integration and cleanup all PASS). This does not validate the new stale-cache regressions.
 - Run `49852372803` at `8f66a170f7b377f2bce9d178b408e8b153250179`: COMPLETED / SUCCESS for all Go gates, closing durable-login HTTP failure handling CI.
 - Browser B01–B12, real browser login/logout, cookie-scope and real current-session revocation: NOT RUN; owner disposable HTTPS environment remains unavailable. Production remains NOT READY. Muse retains merge/deploy authority; no merge/deployment performed. Zill Bill only; no Restaurant/POS changes.
+
+
+## 2026-12-17 — Auth issuance rollback and session lifecycle
+
+- PostgreSQL statement rollback: `b32e6820039326231d50cbb32e86abad9f6d0f33`.
+- JSON rollback parity: `62af3a09d999d92f86c5f72f5bf19a62242f5bc3`; exact-commit CI run 49959381752, job 153990572455, successful formatting, vet, unit/integration and race steps. Logs use non-verbose go test; individual trigger test execution not independently confirmed.
+- Session logout isolation across handlers: `2e40a690fb6dc54d63ba46843532ca97d89631fb`; CI run 49960810356 in progress at observation. JSON and PostgreSQL test code pushed; runtime acceptance pending.
+- Local execution, browser B01–B12, real HTTPS and cookie scope: NOT RUN. Trigger isolation/cleanup runtime evidence: not independently verified.
+- IN PROGRESS / NOT READY. Muse owns merge and deployment.
