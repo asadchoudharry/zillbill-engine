@@ -3345,3 +3345,13 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Session logout isolation across handlers: `2e40a690fb6dc54d63ba46843532ca97d89631fb`; CI run 49960810356 in progress at observation. JSON and PostgreSQL test code pushed; runtime acceptance pending.
 - Local execution, browser B01–B12, real HTTPS and cookie scope: NOT RUN. Trigger isolation/cleanup runtime evidence: not independently verified.
 - IN PROGRESS / NOT READY. Muse owns merge and deployment.
+
+
+## 2026-12-17 — Exact-commit CI and token trigger isolation
+
+- Code `2e40a690fb6dc54d63ba46843532ca97d89631fb`: run 49960810356, job 153995325046, completed SUCCESS.
+- Report `8ea783bf36ec516d6e911a78744146e6a6f658e6`: run 49960849731, job 153995459364, completed SUCCESS.
+- Fixture-scoped trigger `9881ca3dc3c2752bc0c3992314283db66965f80e`: run 49961116204, job 153996354738, completed SUCCESS.
+- All three populated jobs passed setup, formatting, vet, aggregate unit/PostgreSQL and race/PostgreSQL steps and container cleanup. Logs retrieved; non-verbose commands do not independently identify individual test PASS or SKIP.
+- New code `60828a5cf6cfd37d602c7978664c247a4c5f2725` extends internal/engine/auth_recovery_test.go with unrelated-account token replacement persistence and pg_trigger removal assertions for reset and verify. Run 49962592686 in progress at observation; targeted test evidence NOT RUN independently.
+- Local tests, B01–B12, real HTTPS, cookie scope: NOT RUN. Owner disposable HTTPS environment remains required. IN PROGRESS / NOT READY. Muse owns merge and deployment; no Restaurant/POS changes.
