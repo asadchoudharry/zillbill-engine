@@ -521,3 +521,60 @@ func TestAuthTokenIssueJSONRollbackParity(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthSessionLogoutIsolationAcrossHandlers(t *testing.T) {
+	t.Run("json", func(t *testing.T) {
+		s, err := NewStore(filepath.Join(t.TempDir(), "sessions.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		runAuthSessionLogoutIsolation(t, s, s)
+	})
+	t.Run("postgres", func(t *testing.T) {
+		s, other := billingTestStores(t)
+		runAuthSessionLogoutIsolation(t, s, other)
+	})
+}
+
+func runAuthSessionLogoutIsolation(t *testing.T, s, other *Store) {
+	t.Helper()
+	mailer := authTestMailer{make(chan string, 8)}
+	cfg := OIDCConfig{AuthMode: "both", AuthMailer: mailer, LoginRateLimit: -1, SignupRateLimit: -1}
+	h := HandlerWithConfig(s, cfg)
+	h2 := HandlerWithConfig(other, cfg)
+	email := "session-isolation-" + newID() + "@test.example"
+	defer s.DeleteAuthUser(email)
+	call := func(handler http.Handler, method, path, body, cookie string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := ownAuthCall(t, handler, method, "/api/v1/auth/"+path, body, cookie)
+		if rec.Code != want {
+			t.Fatalf("%s %s: got %d, want %d", method, path, rec.Code, want)
+		}
+		return rec
+	}
+	password := "OldStr0ngPassword"
+	register, _ := json.Marshal(map[string]string{"name": "Owner", "email": email, "password": password})
+	login, _ := json.Marshal(map[string]string{"email": email, "password": password})
+	first := sessionCookieValue(t, call(h, "POST", "register", string(register), "", 201))
+	second := sessionCookieValue(t, call(h2, "POST", "login", string(login), "", 200))
+	if first == second {
+		t.Fatal("independent logins returned identical sessions")
+	}
+	call(h2, "GET", "me", "", first, 200)
+	call(h, "GET", "me", "", second, 200)
+	call(h2, "POST", "logout", "", first, 200)
+	call(h, "GET", "me", "", first, 401)
+	call(h2, "GET", "me", "", first, 401)
+	call(h, "GET", "me", "", second, 200)
+	third := sessionCookieValue(t, call(h, "POST", "login", string(login), "", 200))
+	if third == first || third == second {
+		t.Fatal("new login reused an existing or revoked session")
+	}
+	call(h2, "GET", "me", "", third, 200)
+	call(h2, "GET", "me", "", first, 401)
+	call(h, "POST", "logout", "", second, 200)
+	call(h2, "GET", "me", "", second, 401)
+	call(h2, "GET", "me", "", third, 200)
+	call(h2, "POST", "logout", "", third, 200)
+	call(h, "GET", "me", "", third, 401)
+}
