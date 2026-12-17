@@ -3355,3 +3355,11 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - All three populated jobs passed setup, formatting, vet, aggregate unit/PostgreSQL and race/PostgreSQL steps and container cleanup. Logs retrieved; non-verbose commands do not independently identify individual test PASS or SKIP.
 - New code `60828a5cf6cfd37d602c7978664c247a4c5f2725` extends internal/engine/auth_recovery_test.go with unrelated-account token replacement persistence and pg_trigger removal assertions for reset and verify. Run 49962592686 in progress at observation; targeted test evidence NOT RUN independently.
 - Local tests, B01–B12, real HTTPS, cookie scope: NOT RUN. Owner disposable HTTPS environment remains required. IN PROGRESS / NOT READY. Muse owns merge and deployment; no Restaurant/POS changes.
+
+
+## 2026-12-17 — Targeted auth CI integration and interim execution
+
+- Prior exact commits 60828a5cf6cfd37d602c7978664c247a4c5f2725 (run 49962592686) and fb057cf772d7617740af82fa3a5fd7af4a7bdfa2 (run 49962958502): completed SUCCESS, aggregate only.
+- Workflow commit c977bd57c530adf9d1ce6ec4bdfc6592dc94b5af, .github/workflows/zillbill-engine-regression.yml: added mandatory verbose standard/race evidence for three parent tests and six subtests (reset/verify, reset/verify, json/postgres), plus artifact upload. Existing gates retained.
+- Exact run 49971176189, job 154029535200: setup, PostgreSQL initialization, checkout, Go setup, formatting, vet, aggregate unit/PostgreSQL PASS. Aggregate race IN PROGRESS; targeted standard/race and artifact upload pending, NOT RUN at observation. Job log retrieval attempted twice: HTTP 404 BlobNotFound. No individual PASS claimed.
+- B01–B12, real HTTPS, cookie scope NOT RUN; owner-authorized disposable HTTPS environment required. IN PROGRESS / NOT READY. Muse owns merge/deploy.
