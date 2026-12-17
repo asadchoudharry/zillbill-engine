@@ -4038,3 +4038,28 @@ func TestPostgresHTTPAuthMeLastSeenPersistenceFailureReturns503WithoutCookieClea
         t.Fatalf("failed PostgreSQL HTTP last-seen write changed timestamp to %s, want %s", storedLastSeen, lastSeen)
     }
 }
+
+
+func TestJSONHTTPPasswordResetRequestPersistenceFailureKeepsGenericResponse(t *testing.T) {
+    s := newJSONSaveFailureStore(t)
+    email := "json-reset-request-failure-" + newID() + "@example.test"
+    user := &AuthUser{
+        ID:"json-reset-request-user-" + newID(),
+        Email:email,
+        Name:"Owner",
+        PasswordHash:regressionLegacyPasswordHash("OldStrongPass123"),
+    }
+    s.AuthUsers[user.ID] = user
+    h := HandlerWithConfig(s, OIDCConfig{AuthMode:"own", LoginRateLimit:-1, SignupRateLimit:-1})
+    body := `{"email":"` + email + `"}`
+    rec := ownAuthCall(t, h, http.MethodPost, "/api/v1/auth/reset/request", body, "")
+    if rec.Code != http.StatusOK {
+        t.Fatalf("JSON reset request persistence failure HTTP=%d body=%s, want generic 200", rec.Code, rec.Body.String())
+    }
+    if len(rec.Result().Cookies()) != 0 {
+        t.Fatal("JSON reset request persistence failure emitted cookie mutation")
+    }
+    if len(s.AuthTokens) != 0 {
+        t.Fatalf("failed JSON reset-token issuance left %d in-memory tokens, want rollback", len(s.AuthTokens))
+    }
+}
