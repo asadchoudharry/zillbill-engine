@@ -22,6 +22,9 @@ jobs:
       ZILLBILL_E2E_PASSWORD: ${{ secrets.ZILLBILL_E2E_PASSWORD }}
       ZILLBILL_E2E_TURNSTILE_TOKEN: ${{ secrets.ZILLBILL_E2E_TURNSTILE_TOKEN }}
       ZILLBILL_E2E_ENABLED: ${{ vars.ZILLBILL_E2E_ENABLED }}
+      ZILLBILL_E2E_B10_ENABLED: ${{ vars.ZILLBILL_E2E_B10_ENABLED }}
+      ZILLBILL_E2E_SECONDARY_URL: ${{ secrets.ZILLBILL_E2E_SECONDARY_URL }}
+      ZILLBILL_E2E_COOKIE_DOMAIN: ${{ vars.ZILLBILL_E2E_COOKIE_DOMAIN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
