@@ -412,6 +412,10 @@ func TestPostgresAuthTokenIssueStatementRollback(t *testing.T) {
 	if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at,email_verified) VALUES($1,$2,'Owner','111',$3,now(),FALSE)", newID(), email, regressionLegacyPasswordHash("OldStrongPass123")); err != nil {
 		t.Fatal(err)
 	}
+	unrelated := "issue-unrelated-" + newID() + "@example.test"
+	if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at,email_verified) VALUES($1,$2,'Owner','111',$3,now(),FALSE)", newID(), unrelated, regressionLegacyPasswordHash("OldStrongPass123")); err != nil {
+		t.Fatal(err)
+	}
 	for _, purpose := range []string{"reset", "verify"} {
 		t.Run(purpose, func(t *testing.T) {
 			now := time.Now().UTC().Truncate(time.Microsecond)
@@ -432,6 +436,9 @@ func TestPostgresAuthTokenIssueStatementRollback(t *testing.T) {
 				return hash, expiry, count
 			}
 			beforeHash, beforeExpiry, beforeCount := read()
+			if _, err := other.issueAuthToken(unrelated, purpose, now); err != nil {
+				t.Fatal(err)
+			}
 			// Reject the replacement after the UPDATE has executed, inside
 			// PostgreSQL's implicit statement transaction.
 			if _, err := s.pg.Exec(ctx, "CREATE FUNCTION reject_test_token_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected token write failure'; END; $$"); err != nil {
@@ -448,12 +455,24 @@ func TestPostgresAuthTokenIssueStatementRollback(t *testing.T) {
 			if token, err := other.issueAuthToken(email, purpose, now.Add(time.Minute)); token != "" || !errors.Is(err, errAuthStoreUnavailable) {
 				t.Fatal("failed issuance must return no token and storage unavailable")
 			}
+			unrelatedToken, err := other.issueAuthToken(unrelated, purpose, now.Add(time.Minute))
+			if err != nil || unrelatedToken == "" {
+				t.Fatal("fixture trigger blocked unrelated account")
+			}
+			var unrelatedHash string
+			if err := s.pg.QueryRow(ctx, "SELECT token_hash FROM auth_tokens WHERE email=$1 AND purpose=$2", unrelated, purpose).Scan(&unrelatedHash); err != nil || unrelatedHash != sessionIDHash(unrelatedToken) {
+				t.Fatal("unrelated account replacement was not persisted")
+			}
 			hash, expiry, count := read()
 			if hash != beforeHash || !expiry.Equal(beforeExpiry) || count != beforeCount || count != 1 {
 				t.Fatal("failed statement changed committed token state")
 			}
 			if _, err := s.pg.Exec(ctx, "DROP TRIGGER reject_test_token_update ON auth_tokens"); err != nil {
 				t.Fatal(err)
+			}
+			var triggerExists bool
+			if err := s.pg.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='auth_tokens'::regclass AND tgname='reject_test_token_update')").Scan(&triggerExists); err != nil || triggerExists {
+				t.Fatal("injected trigger remains after cleanup")
 			}
 			token, err := other.issueAuthToken(email, purpose, now.Add(time.Minute))
 			if err != nil || token == "" {
