@@ -444,11 +444,17 @@ func TestPostgresAuthTokenIssueStatementRollback(t *testing.T) {
 			if _, err := s.pg.Exec(ctx, "CREATE FUNCTION reject_test_token_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected token write failure'; END; $$"); err != nil {
 				t.Fatal(err)
 			}
-			defer func() {
-				if _, err := s.pg.Exec(ctx, "DROP FUNCTION reject_test_token_update() CASCADE"); err != nil {
+			t.Cleanup(func() {
+				if _, err := s.pg.Exec(ctx, "DROP FUNCTION IF EXISTS reject_test_token_update() CASCADE"); err != nil {
 					t.Error(err)
 				}
-			}()
+				var triggerExists, functionExists bool
+				if err := s.pg.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='auth_tokens'::regclass AND tgname='reject_test_token_update'), to_regprocedure('reject_test_token_update()') IS NOT NULL").Scan(&triggerExists, &functionExists); err != nil {
+					t.Errorf("inspect failure fixture cleanup: %v", err)
+				} else if triggerExists || functionExists {
+					t.Errorf("failure fixture remains: trigger=%t function=%t", triggerExists, functionExists)
+				}
+			})
 			if _, err := s.pg.Exec(ctx, "CREATE TRIGGER reject_test_token_update AFTER UPDATE ON auth_tokens FOR EACH ROW WHEN (NEW.email = '" + email + "') EXECUTE FUNCTION reject_test_token_update()"); err != nil {
 				t.Fatal(err)
 			}
