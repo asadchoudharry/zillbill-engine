@@ -404,3 +404,65 @@ func TestPostgresAuthTokenIssueFailurePreservesPreviousRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresAuthTokenIssueStatementRollback(t *testing.T) {
+	s, other := billingTestStores(t)
+	ctx := context.Background()
+	email := "issue-statement-" + newID() + "@example.test"
+	if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at,email_verified) VALUES($1,$2,'Owner','111',$3,now(),FALSE)", newID(), email, regressionLegacyPasswordHash("OldStrongPass123")); err != nil {
+		t.Fatal(err)
+	}
+	for _, purpose := range []string{"reset", "verify"} {
+		t.Run(purpose, func(t *testing.T) {
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			if _, err := other.issueAuthToken(email, purpose, now); err != nil {
+				t.Fatal(err)
+			}
+			read := func() (string, time.Time, int) {
+				t.Helper()
+				var hash string
+				var expiry time.Time
+				var count int
+				if err := s.pg.QueryRow(ctx, "SELECT token_hash,expires_at FROM auth_tokens WHERE email=$1 AND purpose=$2", email, purpose).Scan(&hash, &expiry); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.pg.QueryRow(ctx, "SELECT count(*) FROM auth_tokens WHERE email=$1 AND purpose=$2", email, purpose).Scan(&count); err != nil {
+					t.Fatal(err)
+				}
+				return hash, expiry, count
+			}
+			beforeHash, beforeExpiry, beforeCount := read()
+			// Reject the replacement after the UPDATE has executed, inside
+			// PostgreSQL's implicit statement transaction.
+			if _, err := s.pg.Exec(ctx, "CREATE FUNCTION reject_test_token_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected token write failure'; END; $$"); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if _, err := s.pg.Exec(ctx, "DROP FUNCTION reject_test_token_update() CASCADE"); err != nil {
+					t.Error(err)
+				}
+			}()
+			if _, err := s.pg.Exec(ctx, "CREATE TRIGGER reject_test_token_update AFTER UPDATE ON auth_tokens FOR EACH ROW EXECUTE FUNCTION reject_test_token_update()"); err != nil {
+				t.Fatal(err)
+			}
+			if token, err := other.issueAuthToken(email, purpose, now.Add(time.Minute)); token != "" || !errors.Is(err, errAuthStoreUnavailable) {
+				t.Fatal("failed issuance must return no token and storage unavailable")
+			}
+			hash, expiry, count := read()
+			if hash != beforeHash || !expiry.Equal(beforeExpiry) || count != beforeCount || count != 1 {
+				t.Fatal("failed statement changed committed token state")
+			}
+			if _, err := s.pg.Exec(ctx, "DROP TRIGGER reject_test_token_update ON auth_tokens"); err != nil {
+				t.Fatal(err)
+			}
+			token, err := other.issueAuthToken(email, purpose, now.Add(time.Minute))
+			if err != nil || token == "" {
+				t.Fatal("issuance did not recover after removing injected failure")
+			}
+			hash, expiry, count = read()
+			if hash != sessionIDHash(token) || hash == beforeHash || !expiry.Equal(beforeExpiry.Add(time.Minute)) || count != 1 {
+				t.Fatal("successful retry did not replace exactly one token")
+			}
+		})
+	}
+}
