@@ -361,3 +361,46 @@ func TestPostgresAuthAuditReadSortsAndCapsEvents(t *testing.T) {
 			payload.Events[0].ID, payload.Events[1].ID, payload.Events[99].ID)
 	}
 }
+
+
+func TestPostgresAuthTokenIssueFailurePreservesPreviousRecord(t *testing.T) {
+	s, _ := billingTestStores(t)
+	ctx := context.Background()
+	email := "issue-rollback-" + newID() + "@example.test"
+	if _, err := s.pg.Exec(ctx, "INSERT INTO auth_users(id,email,name,phone,password_hash,created_at,email_verified) VALUES($1,$2,'Owner','111',$3,now(),FALSE)", newID(), email, regressionLegacyPasswordHash("OldStrongPass123")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = s.pg.Exec(ctx, "DELETE FROM auth_tokens WHERE email=$1", email)
+		_, _ = s.pg.Exec(ctx, "DELETE FROM auth_users WHERE email=$1", email)
+	})
+	for _, purpose := range []string{"reset", "verify"} {
+		t.Run(purpose, func(t *testing.T) {
+			now := time.Now().UTC()
+			if _, err := s.issueAuthToken(email, purpose, now); err != nil {
+				t.Fatal(err)
+			}
+			var beforeHash, afterHash string
+			var beforeExpiry, afterExpiry time.Time
+			if err := s.pg.QueryRow(ctx, "SELECT token_hash,expires_at FROM auth_tokens WHERE email=$1 AND purpose=$2", email, purpose).Scan(&beforeHash, &beforeExpiry); err != nil {
+				t.Fatal(err)
+			}
+			// A closed independent connection pool simulates storage unavailability
+			// without altering the healthy fixture or other test records.
+			other, err := NewPostgresStore(ctx, os.Getenv("ZILLBILL_TEST_DATABASE_URL"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			other.pg.Close()
+			if issued, err := other.issueAuthToken(email, purpose, now.Add(time.Minute)); issued != "" || !errors.Is(err, errAuthStoreUnavailable) {
+				t.Fatal("failed issuance must return storage unavailable and no token")
+			}
+			if err := s.pg.QueryRow(ctx, "SELECT token_hash,expires_at FROM auth_tokens WHERE email=$1 AND purpose=$2", email, purpose).Scan(&afterHash, &afterExpiry); err != nil {
+				t.Fatal(err)
+			}
+			if beforeHash != afterHash || !beforeExpiry.Equal(afterExpiry) {
+				t.Fatal("failed issuance changed the existing token record")
+			}
+		})
+	}
+}
