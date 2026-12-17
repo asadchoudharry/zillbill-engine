@@ -466,3 +466,58 @@ func TestPostgresAuthTokenIssueStatementRollback(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthTokenIssueJSONRollbackParity(t *testing.T) {
+	for _, purpose := range []string{"reset", "verify"} {
+		t.Run(purpose, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "state.json")
+			s, err := NewStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			email := "rollback@example.test"
+			s.AuthUsers["auth"] = &AuthUser{ID: "auth", Email: email, Name: "Owner"}
+			now := time.Now().UTC()
+			if _, err := s.issueAuthToken(email, purpose, now); err != nil {
+				t.Fatal(err)
+			}
+			key := purpose + ":" + email
+			old := *s.AuthTokens[key]
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.path = filepath.Join(t.TempDir(), "blocked-state")
+			if err := os.Mkdir(s.path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if token, err := s.issueAuthToken(email, purpose, now.Add(time.Minute)); token != "" || !errors.Is(err, errAuthStoreUnavailable) {
+				t.Fatal("failed issuance must return no token and storage unavailable")
+			}
+			current := s.AuthTokens[key]
+			if current == nil || current.Hash != old.Hash || !current.ExpiresAt.Equal(old.ExpiresAt) || len(s.AuthTokens) != 1 {
+				t.Fatal("failed issuance changed in-memory token state")
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Fatal("failed issuance changed committed snapshot")
+			}
+			s.path = path
+			token, err := s.issueAuthToken(email, purpose, now.Add(time.Minute))
+			if err != nil || token == "" {
+				t.Fatal("issuance did not recover")
+			}
+			reopened, err := NewStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current = reopened.AuthTokens[key]
+			if current == nil || current.Hash != sessionIDHash(token) || current.Hash == old.Hash || !current.ExpiresAt.Equal(old.ExpiresAt.Add(time.Minute)) || len(reopened.AuthTokens) != 1 {
+				t.Fatal("successful retry did not persist exactly one replacement")
+			}
+		})
+	}
+}
