@@ -442,7 +442,7 @@ func TestPostgresAuthTokenIssueStatementRollback(t *testing.T) {
 					t.Error(err)
 				}
 			}()
-			if _, err := s.pg.Exec(ctx, "CREATE TRIGGER reject_test_token_update AFTER UPDATE ON auth_tokens FOR EACH ROW EXECUTE FUNCTION reject_test_token_update()"); err != nil {
+			if _, err := s.pg.Exec(ctx, "CREATE TRIGGER reject_test_token_update AFTER UPDATE ON auth_tokens FOR EACH ROW WHEN (NEW.email = '" + email + "') EXECUTE FUNCTION reject_test_token_update()"); err != nil {
 				t.Fatal(err)
 			}
 			if token, err := other.issueAuthToken(email, purpose, now.Add(time.Minute)); token != "" || !errors.Is(err, errAuthStoreUnavailable) {
