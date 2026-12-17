@@ -52,3 +52,61 @@ jobs:
         run: go test -count=1 ./...
       - name: Race and PostgreSQL integration tests
         run: go test -race -count=1 ./...
+      - name: Targeted authentication regression evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p test-evidence/auth
+          required=(
+            TestPostgresAuthTokenIssueStatementRollback
+            TestPostgresAuthTokenIssueStatementRollback/reset
+            TestPostgresAuthTokenIssueStatementRollback/verify
+            TestAuthTokenIssueJSONRollbackParity
+            TestAuthTokenIssueJSONRollbackParity/reset
+            TestAuthTokenIssueJSONRollbackParity/verify
+            TestAuthSessionLogoutIsolationAcrossHandlers
+            TestAuthSessionLogoutIsolationAcrossHandlers/json
+            TestAuthSessionLogoutIsolationAcrossHandlers/postgres
+          )
+          pattern='^(TestPostgresAuthTokenIssueStatementRollback|TestAuthTokenIssueJSONRollbackParity|TestAuthSessionLogoutIsolationAcrossHandlers)$'
+          overall=0
+          for mode in standard race; do
+            log="test-evidence/auth/$mode.log"
+            summary="test-evidence/auth/$mode-summary.txt"
+            flags=(-v -count=1)
+            if [[ "$mode" == race ]]; then
+              flags+=(-race)
+            fi
+            result=0
+            go test "${flags[@]}" -run "$pattern" ./internal/engine 2>&1 | tee "$log" || result=1
+            printf 'Mode: %s\n' "$mode" > "$summary"
+            for test in "${required[@]}"; do
+              if grep -Fq -- "--- FAIL: $test (" "$log"; then
+                echo "FAIL: $test" | tee -a "$summary"
+                result=1
+              elif grep -Fq -- "--- SKIP: $test (" "$log"; then
+                echo "SKIP: $test" | tee -a "$summary"
+                result=1
+              elif grep -Fq -- "--- PASS: $test (" "$log"; then
+                echo "PASS: $test" | tee -a "$summary"
+              else
+                echo "NOT RUN: $test" | tee -a "$summary"
+                result=1
+              fi
+            done
+            if grep -Fq -- '--- SKIP:' "$log"; then
+              result=1
+            fi
+            if [[ "$result" -ne 0 ]]; then
+              overall=1
+            fi
+          done
+          exit "$overall"
+      - name: Upload authentication regression evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: targeted-auth-regression-${{ github.sha }}
+          path: test-evidence/auth/
+          if-no-files-found: error
+          retention-days: 14
