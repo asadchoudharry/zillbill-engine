@@ -22,7 +22,7 @@ Use a dedicated disposable HTTPS Zill Bill tenant host in the form `e2e-<isolate
 
 ## Skip-to-run conditions
 
-- If `ZILLBILL_E2E_ENABLED` is not exactly `true`, all four application tests are skipped intentionally. The credential-free Chromium cookie mechanics test still runs.
+- If `ZILLBILL_E2E_ENABLED` is not exactly `true`, all four application tests are skipped intentionally. All four credential-free Chromium mechanics fixtures still run.
 - If the variable is `true`, all three secrets and disposable-account confirmation must be present or the workflow fails during preflight before launching Chromium against the app.
 - The base URL must be HTTPS and its hostname must begin `e2e-` and end in `.zillbill.com` (for example, a dedicated `e2e-...` tenant). This is required because the engine's auth cookie is scoped to `.zillbill.com`; unrelated host domains cannot exercise the real cookie scope. The hostname must route to an isolated disposable backend, not production. Use the origin URL only (no embedded credentials, nonstandard port, path, query or fragment).
 - After configuration, push a change under `.github/workflows/zillbill-browser-auth.yml` or `browser-tests/**`, or manually dispatch the workflow. No secret values are required in chat.
@@ -53,7 +53,17 @@ Before either operation, the list must contain exactly the sessions created by t
 - The Playwright application tests skip only when `ZILLBILL_E2E_ENABLED` is not exactly `true`.
 - When enabled, missing base URL/email/password, missing disposable-account confirmation or a URL outside the isolated HTTPS `e2e-*.zillbill.com` namespace fails in both workflow preflight and Playwright `beforeAll`; missing config cannot turn enabled tests into skipped tests.
 - `npm run test:ci` validates the JSON result after Playwright exits:
-  - Disabled mode: exactly 5 tests discovered, 1 passed mechanics test, 4 intentional app skips.
-  - Enabled mode: exactly 5 tests discovered, all 5 passed, zero skipped.
+  - Disabled mode: exactly 8 tests discovered, 4 passed synthetic mechanics fixtures, 4 intentional app skips.
+  - Enabled mode: exactly 8 tests discovered, all 8 passed, zero skipped (not full B01–B12 acceptance).
 - A failed assertion, unexpected skip, missing/duplicate scenario title, or test-count drift fails the workflow. The artifact upload still runs through `if: always()`.
 - No secrets or test values are emitted by the assertion script.
+
+## B10–B12 hermetic supporting fixtures
+
+These checks always run; all requests are fulfilled or aborted by Playwright on reserved synthetic origins, without network access or application secrets.
+
+- B10 fixture: host-only isolation, sibling-domain scope, unrelated-origin exclusion, cookie attributes and domain-cookie clearing.
+- B11 fixture: browser wall-clock cookie expiry and independent fresh-context retention. It does not establish backend expiry/cleanup behavior.
+- B12 fixture: simultaneous synthetic clearing responses across two tabs and independent-context retention after reload. It does not establish backend concurrency or transactional behavior.
+
+These are browser-mechanics regressions, not deployed application acceptance. B10 requires both owner-confirmed HTTPS origins on the same isolated backend and verified cookie policy. B11 requires an isolated server expiry/refresh control; B12 requires the exact disposable build and verified synthetic session cleanup. The real scenarios remain NOT RUN until their separately required evidence is obtained. Existing B10 workflow configuration names are reserved for that later acceptance. Keep `ZILLBILL_E2E_B10_ENABLED` unset/false: preflight and the result assertion deliberately reject `true` until the real isolated acceptance runner is implemented. No real B10 request is made by the fixtures.

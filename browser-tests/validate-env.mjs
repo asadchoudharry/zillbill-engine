@@ -1,6 +1,9 @@
 const required = ['ZILLBILL_E2E_BASE_URL', 'ZILLBILL_E2E_EMAIL', 'ZILLBILL_E2E_PASSWORD'];
 
 export function validateEnvironment(env = process.env) {
+  if (env.ZILLBILL_E2E_B10_ENABLED === 'true') {
+    throw new Error('Deployed B10 acceptance is not implemented by the hermetic fixtures; do not enable ZILLBILL_E2E_B10_ENABLED until the isolated acceptance runner is verified.');
+  }
   if (env.ZILLBILL_E2E_ENABLED !== 'true') return { enabled: false };
   for (const name of required) {
     if (!env[name]?.trim()) throw new Error('Missing required browser-test configuration: ' + name);
@@ -21,7 +24,7 @@ export function validateEnvironment(env = process.env) {
 if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
   try {
     const result = validateEnvironment();
-    process.stdout.write(result.enabled ? 'Application browser-test configuration: enabled and valid.\n' : 'Application browser tests disabled; mechanics test remains enabled.\n');
+    process.stdout.write(result.enabled ? 'Application browser-test configuration: enabled and valid.\n' : 'Application browser tests disabled; mechanics fixtures remain enabled.\n');
   } catch (error) {
     process.stderr.write(error.message + '\n');
     process.exitCode = 1;

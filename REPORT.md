@@ -3378,3 +3378,12 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Commit 8ebd87e98fc35a546ff659c97f81afd0bf472677 pushed and verified. Exact-HEAD browser CI run 50545573863: FAIL. All 11 Node guards passed, but Playwright rejected the describe-scoped trace setting before executing browser scenarios. B01–B12 remain NOT RUN.
 - Move trace/strict HTTPS configuration to the application spec file scope, as required by Playwright; retain synthetic mechanics tracing. README synchronized. Local Node syntax and guards rechecked before push; new exact-HEAD CI pending at entry creation.
 - No merge/deploy; Muse retains release gate. Restu server/apex/www unchanged.
+
+## 2026-12-20 — B10–B12 hermetic browser fixture synchronization
+
+- Verified baseline branch HEAD 6aa303cecfdac6ec7e6b12bab69bd89be647e929. Exact-baseline Go workflow 50545698524 completed SUCCESS; browser workflow 50545698403 completed SUCCESS with 11 Node guards, one Chromium mechanics pass and four owner-gated application skips.
+- Contract: internal/engine/auth.go blob 02bf1c6947331baa69c487ee528b6a6e8a76bd44 lines 235–261 sets a Secure/HttpOnly/SameSite=Lax root-path domain cookie and clears host-only/domain scopes. Existing deployed acceptance runbook requires exact build, isolated HTTPS hosts and synthetic data.
+- Added hermetic B10 scope and clearing, B11 browser cookie expiry and independent-context retention, and B12 parallel synthetic clearing and context isolation fixtures. Reserved synthetic origins only; every request fulfilled or aborted in Playwright. No live target, credentials, database mutation, deployment or Restu access.
+- Guard fixture and exact-title result assertion synchronized atomically: 8 tests discovered; default mode requires 4 synthetic PASS and 4 app skips; app-enabled mode requires all 8 PASS. Existing B10 opt-in is rejected until the real isolated scenario is implemented; fixture success cannot satisfy deployed B10 acceptance.
+- Local Node syntax PASS; guard tests PASS (13/13); Chromium and new exact-HEAD CI NOT RUN at entry creation. B10–B12 deployed acceptance and full B01–B12 remain NOT RUN. B11 server cleanup and B12 backend scheduling are not established by these fixtures.
+- REPORT full history preserved by append only. Muse owns gate/merge/deploy; old Zill Bill surfaces and Restu apex/www untouched. IN PROGRESS / NOT READY.

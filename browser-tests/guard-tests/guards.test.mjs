@@ -41,6 +41,9 @@ test('enabled requires explicit disposable-account confirmation', () => {
 });
 const expectedTitles = [
   'Chromium sends both host-only and parent-domain same-name cookies',
+  'B10 fixture isolates host-only cookies and shares parent-domain scope',
+  'B11 fixture expires a short-lived cookie without touching a fresh context',
+  'B12 fixture concurrent browser cookie clearing preserves an independent context',
   'logout sends duplicate cookies and clears host-only plus parent-domain entries',
   'revoking the current managed session clears both cookie scopes',
   'B06 individual revocation invalidates only the selected browser session',
@@ -54,36 +57,61 @@ function withReport(statuses, fn, titles = expectedTitles) {
     fn(cwd);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }
-test('enabled accepts 5 PASS and zero skips', () => withReport(['passed','passed','passed','passed','passed'], cwd => {
+test('enabled accepts 8 PASS and zero skips', () => withReport(Array(8).fill('passed'), cwd => {
   const r = run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd);
   assert.equal(r.status, 0, r.stderr);
 }));
-test('enabled rejects unexpected skip', () => withReport(['passed','passed','passed','passed','skipped'], cwd => {
+test('enabled rejects unexpected skip', () => withReport([...Array(7).fill('passed'), 'skipped'], cwd => {
   const r = run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd);
   assert.notEqual(r.status, 0);
 }));
 test('enabled rejects missing and extra test counts', () => {
-  for (const statuses of [Array(4).fill('passed'), Array(6).fill('passed')]) withReport(statuses, cwd => {
+  for (const statuses of [Array(7).fill('passed'), Array(9).fill('passed')]) withReport(statuses, cwd => {
     const r = run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd);
     assert.notEqual(r.status, 0);
   });
 });
-test('disabled accepts 1 PASS and 4 intentional skips', () => withReport(['passed','skipped','skipped','skipped','skipped'], cwd => {
+test('disabled accepts 4 fixture PASS and 4 intentional skips', () => withReport([...Array(4).fill('passed'), ...Array(4).fill('skipped')], cwd => {
   const r = run(assertion, { ZILLBILL_E2E_ENABLED: 'false' }, cwd);
   assert.equal(r.status, 0, r.stderr);
 }));
 
 test('enabled rejects duplicate or substituted scenario titles', () => {
   for (const titles of [
-    [...expectedTitles.slice(0, 4), expectedTitles[3]],
-    [...expectedTitles.slice(0, 4), 'unrelated passing test']
-  ]) withReport(Array(5).fill('passed'), cwd => {
+    [...expectedTitles.slice(0, 7), expectedTitles[6]],
+    [...expectedTitles.slice(0, 7), 'unrelated passing test']
+  ]) withReport(Array(8).fill('passed'), cwd => {
     const r = run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd);
     assert.notEqual(r.status, 0);
   }, titles);
 });
 test('disabled rejects a mechanics skip substituted for an application pass', () =>
-  withReport(['skipped','passed','skipped','skipped','skipped'], cwd => {
+  withReport(['skipped','passed','passed','passed','passed','skipped','skipped','skipped'], cwd => {
     const r = run(assertion, { ZILLBILL_E2E_ENABLED: 'false' }, cwd);
     assert.notEqual(r.status, 0);
   }));
+
+test('disabled rejects failed or skipped B10/B11/B12 fixtures', () => {
+  for (const index of [1, 2, 3]) {
+    for (const status of ['failed', 'skipped']) {
+      const statuses = [...Array(4).fill('passed'), ...Array(4).fill('skipped')];
+      statuses[index] = status;
+      withReport(statuses, cwd => {
+        const r = run(assertion, { ZILLBILL_E2E_ENABLED: 'false' }, cwd);
+        assert.notEqual(r.status, 0);
+      });
+    }
+  }
+});
+
+test('B10 opt-in cannot be mistaken for deployed acceptance', () => {
+  const env = { ZILLBILL_E2E_ENABLED: 'false', ZILLBILL_E2E_B10_ENABLED: 'true' };
+  const preflight = run(validator, env, process.cwd());
+  assert.notEqual(preflight.status, 0);
+  assert.match(preflight.stderr, /Deployed B10 acceptance/);
+  withReport([...Array(4).fill('passed'), ...Array(4).fill('skipped')], cwd => {
+    const r = run(assertion, env, cwd);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /Deployed B10 acceptance/);
+  });
+});
