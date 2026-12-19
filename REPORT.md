@@ -3372,3 +3372,9 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Browser suite/result assertion/guard fixtures, environment preflight, workflow variable and README synchronized: 5 exact scenario titles; enabled requires 5 PASS/0 skips; disabled requires mechanics PASS/4 app skips. Explicit disposable-account confirmation is required, strict HTTPS for new contexts, traces off for B06/B07.
 - Local Node syntax: PASS (four changed .mjs files). Result/preflight guard tests: PASS (11/11). Browser/Chromium acceptance, B01–B12, new exact-HEAD CI: NOT RUN at entry creation; no readiness claim. B10–B12 not modified in this slice.
 - REPORT history preserved append-only; Muse owns gate/merge/deploy. Restu apex/www and server unchanged. Release remains IN PROGRESS / NOT READY until Muse verifies runtime evidence.
+
+### B06/B07 CI correction — 2026-12-20
+
+- Commit 8ebd87e98fc35a546ff659c97f81afd0bf472677 pushed and verified. Exact-HEAD browser CI run 50545573863: FAIL. All 11 Node guards passed, but Playwright rejected the describe-scoped trace setting before executing browser scenarios. B01–B12 remain NOT RUN.
+- Move trace/strict HTTPS configuration to the application spec file scope, as required by Playwright; retain synthetic mechanics tracing. README synchronized. Local Node syntax and guards rechecked before push; new exact-HEAD CI pending at entry creation.
+- No merge/deploy; Muse retains release gate. Restu server/apex/www unchanged.

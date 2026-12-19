@@ -8,6 +8,9 @@ const password = process.env.ZILLBILL_E2E_PASSWORD;
 const turnstileToken = process.env.ZILLBILL_E2E_TURNSTILE_TOKEN ?? '';
 const appIntegrationEnabled = process.env.ZILLBILL_E2E_ENABLED === 'true';
 
+// Application credentials must not be captured in traces; mechanics remains traced.
+test.use({ trace: 'off', ignoreHTTPSErrors: false });
+
 test.describe('real Chromium session cookie lifecycle', () => {
   test.skip(!appIntegrationEnabled,
     'application integration disabled by ZILLBILL_E2E_ENABLED');
@@ -120,7 +123,6 @@ test.describe('real Chromium session cookie lifecycle', () => {
 // account. Never use these checks on production data or a live customer.
 test.describe('independent managed-session lifecycle', () => {
   test.skip(!appIntegrationEnabled, 'application integration disabled by ZILLBILL_E2E_ENABLED');
-  test.use({ trace: 'off', ignoreHTTPSErrors: false });
 
   test.beforeAll(() => {
     validateEnvironment();

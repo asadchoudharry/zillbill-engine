@@ -42,7 +42,7 @@ Before either operation, the list must contain exactly the sessions created by t
 
 ## Evidence retention
 
-- Playwright tracing is enabled for existing cookie mechanics/lifecycle tests; disabled for B06/B07 to avoid recording credentials or session identifiers.
+- Playwright tracing is enabled for synthetic cookie mechanics only; disabled at the application-test file scope to avoid recording credentials or session identifiers. Application tests require valid HTTPS certificates.
 - HTML report and `test-results/` (including trace ZIPs) are uploaded as a GitHub Actions artifact even when tests fail.
 - Artifact retention: 14 days.
 - A skipped application test is NOT RUN, never PASS.
