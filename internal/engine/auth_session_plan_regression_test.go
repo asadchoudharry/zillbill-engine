@@ -4037,6 +4037,23 @@ func TestPostgresHTTPAuthMeLastSeenPersistenceFailureReturns503WithoutCookieClea
     if !storedLastSeen.Equal(lastSeen) {
         t.Fatalf("failed PostgreSQL HTTP last-seen write changed timestamp to %s, want %s", storedLastSeen, lastSeen)
     }
+    if _, err := s.pg.Exec(context.Background(), "DROP TRIGGER " + triggerName + " ON auth_sessions"); err != nil {
+        t.Fatal(err)
+    }
+    retry := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+    retry.AddCookie(&http.Cookie{Name:sessionCookieName, Value:cookieID})
+    recovered := httptest.NewRecorder()
+    h.ServeHTTP(recovered, retry)
+    if recovered.Code != http.StatusOK {
+        t.Fatalf("HTTP recovery status=%d, want 200", recovered.Code)
+    }
+    var recoveredLastSeen time.Time
+    if err := s.pg.QueryRow(context.Background(), "SELECT last_seen_at FROM auth_sessions WHERE id_hash=$1", targetHash).Scan(&recoveredLastSeen); err != nil {
+        t.Fatal(err)
+    }
+    if !recoveredLastSeen.After(lastSeen) {
+        t.Fatal("successful retry did not advance last-seen timestamp")
+    }
 }
 
 
