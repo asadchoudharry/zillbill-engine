@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "candidateSha": null,
+  "deployment": {
+    "deployedSha": null,
+    "buildDigest": null,
+    "schemaVersion": null,
+    "environmentLabel": null,
+    "browserVersion": null,
+    "playwrightVersion": null,
+    "originLabels": [],
+    "ownerApprovalDigest": null,
+    "isolatedNonRestuEnvironment": false,
+    "syntheticAccountsOnly": false,
+    "httpsVerified": false,
+    "sameDisposableBackend": false,
+    "cleanupPlanVerified": false,
+    "redactionVerified": false,
+    "expiryControlApproved": false,
+    "concurrencyScopeApproved": false,
+    "cookiePolicy": null
+  },
+  "scenarios": {
+    "B10": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "approvedOriginsCovered": null,
+        "cookiePolicyMatched": null,
+        "unrelatedOriginExcluded": null,
+        "expectedLogoutScopesCleared": null
+      },
+      "cleanupComplete": null,
+      "evidence": [],
+      "originResults": []
+    },
+    "B11": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "expiredSessionRejected": null,
+        "freshSessionPreserved": null,
+        "expiredCleanupVerified": null,
+        "browserNoLongerAuthenticated": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    },
+    "B12": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "independentContextsIsolated": null,
+        "parallelLifecycleCompleted": null,
+        "noStaleAuthorization": null,
+        "noResurrection": null,
+        "noDeadlock": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    }
+  }
+}

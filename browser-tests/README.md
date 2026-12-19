@@ -67,3 +67,13 @@ These checks always run; all requests are fulfilled or aborted by Playwright on 
 - B12 fixture: simultaneous synthetic clearing responses across two tabs and independent-context retention after reload. It does not establish backend concurrency or transactional behavior.
 
 These are browser-mechanics regressions, not deployed application acceptance. B10 requires both owner-confirmed HTTPS origins on the same isolated backend and verified cookie policy. B11 requires an isolated server expiry/refresh control; B12 requires the exact disposable build and verified synthetic session cleanup. The real scenarios remain NOT RUN until their separately required evidence is obtained. Existing B10 workflow configuration names are reserved for that later acceptance. Keep `ZILLBILL_E2E_B10_ENABLED` unset/false: preflight and the result assertion deliberately reject `true` until the real isolated acceptance runner is implemented. No real B10 request is made by the fixtures.
+
+## Owner-gated deployed evidence handoff (B10–B12)
+
+The offline validator in `validate-deployed-evidence.mjs` and blank template in `../docs/testing/B10_B12_EVIDENCE_TEMPLATE.json` prepare a separate Muse review record. Copy the template into a private local evidence directory (never commit a filled record). Supply the candidate SHA independently, then validate the sanitized record:
+
+```sh
+npm run validate:deployed-evidence -- /path/to/private/record.json EXPECTED_FULL_COMMIT_SHA
+```
+
+The validator reads only local JSON, checks exact candidate/deployment identity, owner/environment attestations, expected cookie policy, distinct B10 origin aliases, B11/B12 outcome checks, UTC times, cleanup, and separate redacted evidence SHA-256 digests. It does not contact hosts, run a test, read credentials or attest that an artifact exists. A structurally complete PASS claim package is only ready for independent Muse review. Exit 2 means incomplete/NOT RUN, 1 means invalid or recorded FAIL, 0 means review-ready claims; none of these is release approval. Keep raw URLs, credentials, cookies, headers, account IDs and raw traces out of the record. All real B01–B12 outcomes still require independent deployed evidence.

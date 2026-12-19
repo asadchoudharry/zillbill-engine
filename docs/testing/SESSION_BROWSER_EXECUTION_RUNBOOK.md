@@ -91,3 +91,14 @@ Create one sanitized record per scenario with:
 ## 6. Release decision
 
 Browser acceptance remains NOT RUN until all 12 scenarios execute against the exact deployed candidate and have recorded evidence. Production remains NOT READY until browser acceptance passes and Muse completes its independent release gate. This runbook does not authorize merge, deployment, production access, or customer-data testing.
+
+## 7. B10–B12 structured evidence handoff (offline)
+
+1. Copy [B10_B12_EVIDENCE_TEMPLATE.json](B10_B12_EVIDENCE_TEMPLATE.json) into a private local directory; its initial scenario statuses are all NOT RUN.
+2. Only Muse/owner fills the record after confirming the exact candidate deployment and the isolation requirements above. No deployment or host probing is performed by the validator. Keep all origins as opaque aliases `origin-01`, `origin-02`, etc.; keep the actual mapping and owner approval privately. Use a digest of the immutable build and a digest of the owner approval record. Record the expected parent-domain/root-path/Secure/HttpOnly/SameSite=Lax policy.
+3. For B10 record the result for every approved origin; B11 requires evidence of server expiry rejection, fresh-session preservation and cleanup; B12 requires isolated independent contexts and evidence of correct lifecycle completion and absence of stale authorization, resurrection and deadlock. These are review criteria, not an executable remote runner.
+4. For each executed scenario, record UTC timestamps (ISO format with milliseconds), check outcomes, cleanup result and the SHA-256 digests of the separately retained redacted browser, backend and cleanup evidence. An incomplete scenario stays NOT RUN; a documented failure stays FAIL. Do not include raw evidence, secrets or production/customer data in the JSON.
+5. From `browser-tests`, run `npm run validate:deployed-evidence -- /path/to/private/record.json EXPECTED_FULL_COMMIT_SHA`. The expected SHA must come from Muse independently, not copied from an untrusted record. Exit 0 means all claims are structurally review-ready, 1 means invalid/FAIL, 2 means incomplete/NOT RUN.
+6. Muse independently verifies the artifacts and digests, source/build identity, isolation and recorded claims. This tool cannot validate authenticity or grant deployment authority. A successful validation never changes independent acceptance from NOT RUN; the full B01–B12 gate is still separate.
+
+Never install, migrate, test against, or deploy Zill Bill onto the Restu server or apex/www. Do not modify public DNS, production hosts or existing Zill Bill surfaces as part of this handoff.
