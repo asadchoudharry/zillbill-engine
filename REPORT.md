@@ -3363,3 +3363,12 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Workflow commit c977bd57c530adf9d1ce6ec4bdfc6592dc94b5af, .github/workflows/zillbill-engine-regression.yml: added mandatory verbose standard/race evidence for three parent tests and six subtests (reset/verify, reset/verify, json/postgres), plus artifact upload. Existing gates retained.
 - Exact run 49971176189, job 154029535200: setup, PostgreSQL initialization, checkout, Go setup, formatting, vet, aggregate unit/PostgreSQL PASS. Aggregate race IN PROGRESS; targeted standard/race and artifact upload pending, NOT RUN at observation. Job log retrieval attempted twice: HTTP 404 BlobNotFound. No individual PASS claimed.
 - B01–B12, real HTTPS, cookie scope NOT RUN; owner-authorized disposable HTTPS environment required. IN PROGRESS / NOT READY. Muse owns merge/deploy.
+
+## 2026-12-20 — B06/B07 independent browser-context revocation preparation
+
+- Baseline HEAD: 4f8d71d7fdb589f2c5bd40a2bb01fbcfd1408ecd. Exact-baseline Go regression workflow 50514192879: completed / success, verified via GitHub.
+- Source contract verified in internal/engine/session_management.go (blob eaca7629a11c67b45412635a4ef1f89e1f55038e), lines 812–850: managed-session list, individual revocation and bulk revoke-other-sessions; current session preserved during bulk revocation.
+- B06/B07 browser scenarios use independently created contexts and the real same-origin API of an owner-confirmed isolated disposable backend/account. Tests reject unexpected sessions before revocation; check only sessions created by the test; close contexts and log out remaining authenticated test sessions. No production customer account, server or owner credentials are used here.
+- Browser suite/result assertion/guard fixtures, environment preflight, workflow variable and README synchronized: 5 exact scenario titles; enabled requires 5 PASS/0 skips; disabled requires mechanics PASS/4 app skips. Explicit disposable-account confirmation is required, strict HTTPS for new contexts, traces off for B06/B07.
+- Local Node syntax: PASS (four changed .mjs files). Result/preflight guard tests: PASS (11/11). Browser/Chromium acceptance, B01–B12, new exact-HEAD CI: NOT RUN at entry creation; no readiness claim. B10–B12 not modified in this slice.
+- REPORT history preserved append-only; Muse owns gate/merge/deploy. Restu apex/www and server unchanged. Release remains IN PROGRESS / NOT READY until Muse verifies runtime evidence.

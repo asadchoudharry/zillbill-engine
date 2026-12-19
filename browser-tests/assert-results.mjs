@@ -23,7 +23,19 @@ function collect(suites, output = []) {
 const tests = collect(report.suites);
 const passed = tests.filter(test => test.status === 'passed').length;
 const skipped = tests.filter(test => test.status === 'skipped').length;
-const expectedTotal = 3;
+const mechanicsTitle = 'Chromium sends both host-only and parent-domain same-name cookies';
+const appTitles = [
+  'logout sends duplicate cookies and clears host-only plus parent-domain entries',
+  'revoking the current managed session clears both cookie scopes',
+  'B06 individual revocation invalidates only the selected browser session',
+  'B07 bulk revocation preserves the current browser and invalidates both other sessions'
+];
+const expectedTitles = [mechanicsTitle, ...appTitles];
+const expectedTotal = expectedTitles.length;
+const distinctTitles = new Set(tests.map(test => test.title));
+if (distinctTitles.size !== expectedTotal || expectedTitles.some(title => !distinctTitles.has(title))) {
+  throw new Error('Browser acceptance result titles are missing, duplicated or unexpected.');
+}
 
 if (tests.length !== expectedTotal) {
   throw new Error(`Expected exactly ${expectedTotal} browser tests; discovered ${tests.length}.`);
@@ -31,9 +43,10 @@ if (tests.length !== expectedTotal) {
 if (enabled && (passed !== expectedTotal || skipped !== 0)) {
   throw new Error(`E2E enabled requires all ${expectedTotal} tests passed with zero skips; passed=${passed}, skipped=${skipped}.`);
 }
-if (!enabled && (passed !== 1 || skipped !== 2)) {
-  throw new Error(`E2E disabled requires mechanics PASS and exactly two app skips; passed=${passed}, skipped=${skipped}.`);
+if (!enabled && (passed !== 1 || skipped !== appTitles.length ||
+    tests.some(test => test.status !== (test.title === mechanicsTitle ? 'passed' : 'skipped')))) {
+  throw new Error(`E2E disabled requires mechanics PASS and exactly ${appTitles.length} app skips; passed=${passed}, skipped=${skipped}.`);
 }
 process.stdout.write(enabled
-  ? 'Browser acceptance summary: 3 passed, 0 skipped.\n'
-  : 'Browser mechanics summary: 1 passed, 2 owner-gated application tests skipped.\n');
+  ? 'Browser acceptance summary: 5 passed, 0 skipped.\n'
+  : 'Browser mechanics summary: 1 passed, 4 owner-gated application tests skipped.\n');

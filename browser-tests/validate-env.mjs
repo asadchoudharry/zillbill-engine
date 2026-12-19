@@ -5,11 +5,14 @@ export function validateEnvironment(env = process.env) {
   for (const name of required) {
     if (!env[name]?.trim()) throw new Error('Missing required browser-test configuration: ' + name);
   }
+  if (env.ZILLBILL_E2E_DISPOSABLE_ACCOUNT !== 'true') {
+    throw new Error('Enabled browser tests require ZILLBILL_E2E_DISPOSABLE_ACCOUNT=true for an isolated disposable account.');
+  }
   let target;
   try { target = new URL(env.ZILLBILL_E2E_BASE_URL); }
   catch { throw new Error('ZILLBILL_E2E_BASE_URL must be a valid HTTPS e2e-*.zillbill.com URL.'); }
   const host = target.hostname.toLowerCase();
-  if (target.protocol !== 'https:' || !host.startsWith('e2e-') || !host.endsWith('.zillbill.com') || host === 'zillbill.com') {
+  if (target.protocol !== 'https:' || !/^e2e-[a-z0-9-]+\.zillbill\.com$/.test(host) || target.username || target.password || target.port || target.pathname !== '/' || target.search || target.hash) {
     throw new Error('ZILLBILL_E2E_BASE_URL must use an isolated HTTPS e2e-*.zillbill.com hostname.');
   }
   return { enabled: true };
