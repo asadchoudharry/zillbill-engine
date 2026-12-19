@@ -602,4 +602,39 @@ func runAuthSessionLogoutIsolation(t *testing.T, s, other *Store) {
 	call(h2, "GET", "me", "", third, 200)
 	call(h2, "POST", "logout", "", third, 200)
 	call(h, "GET", "me", "", third, 401)
+	handlers := []http.Handler{h, h2}
+	results := make([]*httptest.ResponseRecorder, len(handlers))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, handler := range handlers {
+		wg.Add(1)
+		go func(i int, handler http.Handler) {
+			defer wg.Done()
+			<-start
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(string(login)))
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			results[i] = rec
+		}(i, handler)
+	}
+	close(start)
+	wg.Wait()
+	cookies := make([]string, len(results))
+	for i, rec := range results {
+		if rec.Code != http.StatusOK {
+			t.Fatalf("concurrent login %d: HTTP %d", i, rec.Code)
+		}
+		cookies[i] = sessionCookieValue(t, rec)
+		call(h, "GET", "me", "", cookies[i], 200)
+		call(h2, "GET", "me", "", cookies[i], 200)
+	}
+	if cookies[0] == cookies[1] {
+		t.Fatal("concurrent logins returned identical sessions")
+	}
+	call(h, "POST", "logout", "", cookies[0], 200)
+	call(h2, "GET", "me", "", cookies[0], 401)
+	call(h2, "GET", "me", "", cookies[1], 200)
+	call(h2, "POST", "logout", "", cookies[1], 200)
+	call(h, "GET", "me", "", cookies[1], 401)
 }
