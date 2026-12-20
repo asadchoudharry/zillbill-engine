@@ -79,3 +79,20 @@ test('legacy blank subset remains explicitly incomplete and is not full-scope ev
   assert.throws(() => validateDeployedEvidence(record, fixtureCandidate, { requireFull: true }),
     /requiredFullScope/);
 });
+
+test('evidence traceability covers every manifest check without inventing a new result state', () => {
+  const record = manifest('SESSION_BROWSER_EVIDENCE_TEMPLATE.json');
+  const reference = text('SESSION_BROWSER_EVIDENCE_TRACEABILITY.md');
+  const rows = scenarioRows(reference);
+  assert.deepEqual(rows.map(row => row[0]), ids);
+  for (const [id, area, outcome, checks, evidenceKinds, ...extra] of rows) {
+    assert.equal(extra.length, 0);
+    assert.ok(area && outcome);
+    const names = checks.split(', ').map(name => name.replace(/^`|`$/g, ''));
+    assert.deepEqual(names, Object.keys(record.scenarios[id].checks));
+    assert.equal(evidenceKinds, 'browser, backend, cleanup');
+  }
+  assert.match(reference, /Independent deployed acceptance: \*\*NOT RUN\*\*/);
+  assert.match(reference, /Release readiness: \*\*NOT READY\*\*/);
+  assert.match(text('SESSION_BROWSER_MUSE_REVIEW_CHECKLIST.md'), /\]\(SESSION_BROWSER_EVIDENCE_TRACEABILITY\.md\)/);
+});

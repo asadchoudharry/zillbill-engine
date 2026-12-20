@@ -17,7 +17,7 @@ Confirm Go and browser CI are final and successful on the selected SHA. Record a
 
 ## B. Independent evidence review
 
-Use the [version-2 blank manifest](SESSION_BROWSER_EVIDENCE_TEMPLATE.json), [execution runbook](SESSION_BROWSER_EXECUTION_RUNBOOK.md) and [offline validation instructions](../../browser-tests/README.md). Require full scope in both offline commands. A zero exit code is necessary for a complete review-ready claim package but not sufficient for acceptance.
+Use the [version-2 blank manifest](SESSION_BROWSER_EVIDENCE_TEMPLATE.json), [execution runbook](SESSION_BROWSER_EXECUTION_RUNBOOK.md) and [offline validation instructions](../../browser-tests/README.md). Use the [evidence traceability checklist](SESSION_BROWSER_EVIDENCE_TRACEABILITY.md) to align each scenario with the exact manifest checks. Require full scope in both offline commands. A zero exit code is necessary for a complete review-ready claim package but not sufficient for acceptance.
 
 | Review gate | Result |
 |---|---|
