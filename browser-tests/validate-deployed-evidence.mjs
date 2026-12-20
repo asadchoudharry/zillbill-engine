@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readEvidenceRecord } from './read-local-evidence.mjs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
@@ -173,9 +173,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (process.argv.length !== 4 && !requireFull) throw new Error('Usage: node validate-deployed-evidence.mjs <local-json-file> <expected-commit-sha> [--require-full]');
     let record;
     try {
-      const raw = readFileSync(process.argv[2]);
-      if (raw.length > 65536) reject('record.size');
-      record = JSON.parse(raw.toString('utf8'));
+      record = readEvidenceRecord(process.argv[2]);
     } catch {
       reject('record.readOrParse');
     }
