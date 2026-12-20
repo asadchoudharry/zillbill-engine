@@ -1,0 +1,28 @@
+name: Zill Bill offline evidence document consistency
+
+on:
+  push:
+    paths:
+      - '.github/workflows/zillbill-evidence-documents.yml'
+      - 'docs/testing/**'
+      - 'browser-tests/guard-tests/evidence-documents.test.mjs'
+      - 'browser-tests/validate-deployed-evidence.mjs'
+      - 'browser-tests/read-local-evidence.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-evidence-documents:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check committed blank templates and review document consistency
+        run: node --test browser-tests/guard-tests/evidence-documents.test.mjs

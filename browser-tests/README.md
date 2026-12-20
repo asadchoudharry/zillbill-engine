@@ -106,3 +106,5 @@ Both offline CLI commands require a nonempty, regular UTF-8 JSON file, independe
 The [Muse independent review record](../docs/testing/SESSION_BROWSER_MUSE_REVIEW_CHECKLIST.md) is the final private handoff checklist. It distinguishes successful source CI and offline validation from independently verified deployed scenario outcomes; its blank state is NOT READY.
 
 Both offline CLI JSON outputs include `recordSha256`, computed from the exact bounded record bytes parsed in that invocation. Retain the results privately and require an exact digest match between the two outputs and the reviewed manifest. If the record changes, rerun both checks and review the new snapshot. A digest match establishes byte identity only, not authenticity, execution or acceptance.
+
+The offline evidence-document consistency workflow checks committed blank manifests, runbook and review checklist together. It runs on relevant document changes without running browser scenarios or contacting any deployed target. The same consistency tests are included in `npm run test:guards`. REPORT-only changes do not trigger this workflow.
