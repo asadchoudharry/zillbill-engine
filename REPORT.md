@@ -3403,3 +3403,10 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Integrity matches do not establish execution, authenticity, redaction, deployment identity or acceptance. Partial/failed claims remain not ready; blank template stays NOT RUN. Muse independently verifies actual private evidence. No deployed target, credential, filled manifest or runtime artifact was supplied or accessed.
 - New artifact verifier regressions PASS (12/12); combined local Node guards PASS (39/39); changed JavaScript syntax PASS. New exact-HEAD CI pending at entry creation. All B01–B12 deployed acceptance remains NOT RUN; no readiness claim.
 - REPORT append only; no live access, deployment, migration, Restu change or merge. Muse retains gate/merge/deploy authority. IN PROGRESS / NOT READY.
+
+## 2026-12-20 — Full B01–B12 offline evidence scope
+
+- Baseline: `62e58f48c247a7c1c4d93c43af777a815355e8a0`. Exact-HEAD Go run 50575405205: `completed` / `success` (PASS). Browser workflow 50575405304: completed / success (PASS for CI, not deployed acceptance).
+- Extended the offline evidence validator and artifact integrity verifier to support full B01–B12 scope; retained existing B10–B12 format for backward compatibility. The full-scope flag prevents accepting a subset as a full handoff. Added blank full-scope template, documentation and nine synthetic regression cases.
+- Local syntax checks: PASS. Local evidence guard suite: 48 passed, 0 failed, 0 skipped. New exact-HEAD CI: NOT RUN at report preparation; consult the workflow runs for the resulting commit.
+- Deployed B01–B12: NOT RUN. Evidence tooling does not independently establish acceptance. Release: NOT READY. Muse/owner must supply authorized isolated-environment evidence and independently review it. No deployments, migrations, merges or server changes; Restu apex/www and all existing Zill Bill surfaces remain untouched.

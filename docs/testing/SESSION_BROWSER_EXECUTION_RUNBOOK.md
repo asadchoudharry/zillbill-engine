@@ -108,3 +108,9 @@ Never install, migrate, test against, or deploy Zill Bill onto the Restu server 
 Before granting any independent acceptance, Muse can run the offline integrity verifier described in [browser-tests/README.md](../../browser-tests/README.md). Keep the approval record and each scenario's browser/backend/cleanup evidence separately redacted in a private, stable local directory. The fixed filenames and independently supplied candidate SHA prevent manifest-supplied paths and candidate substitution. The verifier compares only declared SHA-256 digests; never share or commit filled manifests or artifacts.
 
 For an incomplete record, verify any declared files but leave missing scenarios NOT RUN. A failed integrity check blocks review; a matching digest does not establish authenticity or acceptance. Muse separately reviews the contents, build identity, isolation, observed results, cleanup and complete B01–B12 gate. No live access or deployment is needed for this step.
+
+## 9. Complete B01–B12 review package
+
+For the complete gate, start from [SESSION_BROWSER_EVIDENCE_TEMPLATE.json](SESSION_BROWSER_EVIDENCE_TEMPLATE.json), schema version 2. All twelve scenarios initially remain NOT RUN. The first nine capture the outcome criteria from the acceptance matrix; B10–B12 retain their existing evidence contract. The full record also requires explicit owner confirmations for two synthetic accounts, password-change scope and isolated storage-failure control.
+
+Run the two offline commands in the [browser test README](../../browser-tests/README.md) with `--require-full`. This rejects a smaller version-1 record rather than treating a subset as complete. No filled example, live endpoint, credential, failure-injection mechanism or deployment operation is included. Only Muse can independently assess actual redacted evidence and authorize the release; every missing scenario remains NOT RUN.

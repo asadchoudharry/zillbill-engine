@@ -8,18 +8,29 @@ const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const VERSION = /^[0-9]+(?:\.[0-9]+){1,4}$/;
 const statuses = new Set(['PASS', 'FAIL', 'NOT RUN']);
 const evidenceKinds = ['browser', 'backend', 'cleanup'];
-const checks = Object.freeze({
+const subsetChecks = Object.freeze({
   B10: ['approvedOriginsCovered', 'cookiePolicyMatched', 'unrelatedOriginExcluded', 'expectedLogoutScopesCleared'],
   B11: ['expiredSessionRejected', 'freshSessionPreserved', 'expiredCleanupVerified', 'browserNoLongerAuthenticated'],
   B12: ['independentContextsIsolated', 'parallelLifecycleCompleted', 'noStaleAuthorization', 'noResurrection', 'noDeadlock']
 });
-const scope = Object.keys(checks);
-const deploymentKeys = ['deployedSha', 'buildDigest', 'schemaVersion', 'environmentLabel',
+const fullChecks = Object.freeze({
+  B01: ['authenticatedLanding','cookiePolicyMatched','oneEffectiveSession'],
+  B02: ['genericRejection','noAuthenticatedUi','noNewSession','noIdentityLeak'],
+  B03: ['reloadAuthenticated','secondTabAuthenticated','sessionConsistent'],
+  B04: ['serverSessionRemoved','expectedCookieScopesCleared','revisitUnauthenticated'],
+  B05: ['deterministicLookup','bothScopesCleared','noStaleAuthorization'],
+  B06: ['selectedSessionRejected','currentSessionPreserved'],
+  B07: ['otherSessionsRejected','currentSessionPreserved'],
+  B08: ['currentSessionPreserved','otherSessionsRejected','oldPasswordRejected','newPasswordAccepted'],
+  B09: ['http503Observed','noPartialSuccess','noPrematureCookieClear'],
+  ...subsetChecks
+});
+const baseDeploymentKeys = ['deployedSha', 'buildDigest', 'schemaVersion', 'environmentLabel',
   'browserVersion', 'playwrightVersion', 'originLabels', 'ownerApprovalDigest', 'cookiePolicy',
   'isolatedNonRestuEnvironment', 'syntheticAccountsOnly', 'httpsVerified',
   'sameDisposableBackend', 'cleanupPlanVerified', 'redactionVerified',
   'expiryControlApproved', 'concurrencyScopeApproved'];
-const approvals = deploymentKeys.slice(9);
+const fullOnlyApprovals = ['twoSyntheticAccountsConfirmed', 'passwordChangeScopeApproved', 'storageFailureControlApproved'];
 
 function reject(field) {
   // Deliberately log only fixed schema labels, never untrusted values.
@@ -45,10 +56,16 @@ function utc(value, field) {
 
 // Offline structural validation only. No network, credentials, database access,
 // deployment operations, browser automation, or independent evidence attestation.
-export function validateDeployedEvidence(record, expectedSha) {
+export function validateDeployedEvidence(record, expectedSha, { requireFull = false } = {}) {
   if (typeof expectedSha !== 'string' || !SHA.test(expectedSha)) reject('expectedSha');
   exactObject(record, ['schemaVersion', 'candidateSha', 'deployment', 'scenarios'], 'record');
-  if (record.schemaVersion !== 1) reject('schemaVersion');
+  if (record.schemaVersion !== 1 && record.schemaVersion !== 2) reject('schemaVersion');
+  const full = record.schemaVersion === 2;
+  if (requireFull && !full) reject('requiredFullScope');
+  const checks = full ? fullChecks : subsetChecks;
+  const scope = Object.keys(checks);
+  const deploymentKeys = full ? [...baseDeploymentKeys, ...fullOnlyApprovals] : baseDeploymentKeys;
+  const approvals = deploymentKeys.slice(9);
   optionalString(record.candidateSha, SHA, 'candidateSha');
   if (record.candidateSha !== null && record.candidateSha !== expectedSha) reject('candidateSha');
 
@@ -139,6 +156,8 @@ export function validateDeployedEvidence(record, expectedSha) {
   return {
     candidateSha: expectedSha,
     packageValidation: 'PASS',
+    reviewScope: full ? 'B01-B12' : 'B10-B12',
+    fullScopeClaimsReady: full && claimStatus === 'PASS',
     recordedClaims,
     claimStatus,
     reviewHandoffReady: claimStatus === 'PASS',
@@ -150,7 +169,8 @@ export function validateDeployedEvidence(record, expectedSha) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    if (process.argv.length !== 4) throw new Error('Usage: node validate-deployed-evidence.mjs <local-json-file> <expected-commit-sha>');
+    const requireFull = process.argv.length === 5 && process.argv[4] === '--require-full';
+    if (process.argv.length !== 4 && !requireFull) throw new Error('Usage: node validate-deployed-evidence.mjs <local-json-file> <expected-commit-sha> [--require-full]');
     let record;
     try {
       const raw = readFileSync(process.argv[2]);
@@ -159,7 +179,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     } catch {
       reject('record.readOrParse');
     }
-    const result = validateDeployedEvidence(record, process.argv[3]);
+    const result = validateDeployedEvidence(record, process.argv[3], { requireFull });
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     process.exitCode = result.claimStatus === 'PASS' ? 0 : result.claimStatus === 'FAIL' ? 1 : 2;
   } catch (error) {

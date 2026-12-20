@@ -87,3 +87,16 @@ npm run verify:deployed-evidence-artifacts -- /path/to/private/record.json EXPEC
 ```
 
 Use a private stable directory with no concurrent writers. File names are fixed: `owner-approval.redacted` and `B10-browser.redacted`, `B10-backend.redacted`, `B10-cleanup.redacted` (equivalently for B11 and B12). Supply only the declared, separately redacted evidence; do not use raw traces, credentials, cookies or production data. The verifier checks SHA-256 of each declared file and owner approval, rejects missing, changed, empty, oversized or linked files, and does not enumerate unrelated files. The record limit is 64 KiB and artifact limit is 16 MiB per file. It does not establish authenticity, whether the files were correctly redacted, or whether execution occurred. Exit 0 means structural and byte-integrity checks pass for review-ready claims; 1 means invalid, integrity failure or recorded FAIL; 2 means incomplete/NOT RUN. An integrity PASS is never a deployed acceptance PASS.
+
+### Full B01–B12 private review scope
+
+Use the blank version-2 template at `../docs/testing/SESSION_BROWSER_EVIDENCE_TEMPLATE.json` for the entire acceptance evidence package. It adds B01–B09 outcome checks and explicit confirmations for the second synthetic account, password-change scope and isolated storage-failure control. The version-1 B10–B12 template remains valid for subset review only.
+
+Run both commands with the independently supplied candidate SHA and `--require-full` for the full gate:
+
+```sh
+npm run validate:deployed-evidence -- /path/to/private/record.json EXPECTED_FULL_COMMIT_SHA --require-full
+npm run verify:deployed-evidence-artifacts -- /path/to/private/record.json EXPECTED_FULL_COMMIT_SHA /path/to/private/artifacts --require-full
+```
+
+The full mode requires exactly B01 through B12 and rejects a version-1 subset. Fixed evidence filenames follow the same convention for every scenario, e.g. `B01-browser.redacted`. The structural result marks `fullScopeClaimsReady`; the byte-integrity result marks `fullReviewHandoffReady`. A true value means only that all twelve recorded PASS claims meet the applicable offline checks; it is not independent acceptance. The existing exit code convention is unchanged. Do not run any deployed scenario or fill the template until Muse confirms the isolated exact build, scope, approvals and cleanup.

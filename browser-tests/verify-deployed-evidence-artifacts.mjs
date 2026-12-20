@@ -6,7 +6,6 @@ import { validateDeployedEvidence } from './validate-deployed-evidence.mjs';
 
 const MAX_RECORD_BYTES = 65536;
 const MAX_ARTIFACT_BYTES = 16 * 1024 * 1024;
-const scenarioIds = ['B10', 'B11', 'B12'];
 
 function integrityError(label) {
   // Only fixed labels are emitted. Never print paths, file contents or digests.
@@ -63,8 +62,10 @@ function verifyFile(root, name, digest, label) {
 // No network, deployment, browser, credentials or recursive file discovery.
 // The schema defines the only allowed file names; the record supplies no paths.
 // Integrity means byte-for-byte match, not authenticity, redaction or acceptance.
-export function verifyDeployedEvidenceArtifacts(record, expectedSha, artifactDirectory) {
-  const structural = validateDeployedEvidence(record, expectedSha);
+export function verifyDeployedEvidenceArtifacts(record, expectedSha, artifactDirectory, options = {}) {
+  const structural = validateDeployedEvidence(record, expectedSha, options);
+  // IDs are from the validator's exact versioned scenario allowlist, not arbitrary file paths.
+  const scenarioIds = Object.keys(structural.recordedClaims);
   const artifactChecks = Object.fromEntries(scenarioIds.map(id => [id, 'NOT RUN']));
   const executed = scenarioIds.filter(id => structural.recordedClaims[id] !== 'NOT RUN');
   let approvalIntegrity = 'NOT RUN';
@@ -89,6 +90,8 @@ export function verifyDeployedEvidenceArtifacts(record, expectedSha, artifactDir
   return {
     candidateSha: structural.candidateSha,
     packageValidation: structural.packageValidation,
+    reviewScope: structural.reviewScope,
+    fullReviewHandoffReady: structural.fullScopeClaimsReady && artifactIntegrity === 'PASS',
     recordedClaims: structural.recordedClaims,
     claimStatus: structural.claimStatus,
     ownerApprovalIntegrity: approvalIntegrity,
@@ -103,14 +106,15 @@ export function verifyDeployedEvidenceArtifacts(record, expectedSha, artifactDir
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    if (process.argv.length !== 5) throw new Error('Usage: node verify-deployed-evidence-artifacts.mjs <local-json-file> <expected-commit-sha> <local-artifact-directory>');
+    const requireFull = process.argv.length === 6 && process.argv[5] === '--require-full';
+    if (process.argv.length !== 5 && !requireFull) throw new Error('Usage: node verify-deployed-evidence-artifacts.mjs <local-json-file> <expected-commit-sha> <local-artifact-directory> [--require-full]');
     let record;
     try {
       record = JSON.parse(readBoundedRegularFile(process.argv[2], MAX_RECORD_BYTES, 'record').toString('utf8'));
     } catch {
       integrityError('record');
     }
-    const result = verifyDeployedEvidenceArtifacts(record, process.argv[3], process.argv[4]);
+    const result = verifyDeployedEvidenceArtifacts(record, process.argv[3], process.argv[4], { requireFull });
     process.stdout.write(JSON.stringify(result, null, 2) + '\n');
     process.exitCode = result.reviewHandoffReady ? 0 : result.claimStatus === 'FAIL' ? 1 : 2;
   } catch (error) {

@@ -1,0 +1,177 @@
+{
+  "schemaVersion": 2,
+  "candidateSha": null,
+  "deployment": {
+    "deployedSha": null,
+    "buildDigest": null,
+    "schemaVersion": null,
+    "environmentLabel": null,
+    "browserVersion": null,
+    "playwrightVersion": null,
+    "originLabels": [],
+    "ownerApprovalDigest": null,
+    "isolatedNonRestuEnvironment": false,
+    "syntheticAccountsOnly": false,
+    "httpsVerified": false,
+    "sameDisposableBackend": false,
+    "cleanupPlanVerified": false,
+    "redactionVerified": false,
+    "expiryControlApproved": false,
+    "concurrencyScopeApproved": false,
+    "cookiePolicy": null,
+    "twoSyntheticAccountsConfirmed": false,
+    "passwordChangeScopeApproved": false,
+    "storageFailureControlApproved": false
+  },
+  "scenarios": {
+    "B01": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "authenticatedLanding": null,
+        "cookiePolicyMatched": null,
+        "oneEffectiveSession": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    },
+    "B02": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "genericRejection": null,
+        "noAuthenticatedUi": null,
+        "noNewSession": null,
+        "noIdentityLeak": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    },
+    "B03": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "reloadAuthenticated": null,
+        "secondTabAuthenticated": null,
+        "sessionConsistent": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    },
+    "B04": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "serverSessionRemoved": null,
+        "expectedCookieScopesCleared": null,
+        "revisitUnauthenticated": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    },
+    "B05": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "deterministicLookup": null,
+        "bothScopesCleared": null,
+        "noStaleAuthorization": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    },
+    "B06": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "selectedSessionRejected": null,
+        "currentSessionPreserved": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    },
+    "B07": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "otherSessionsRejected": null,
+        "currentSessionPreserved": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    },
+    "B08": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "currentSessionPreserved": null,
+        "otherSessionsRejected": null,
+        "oldPasswordRejected": null,
+        "newPasswordAccepted": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    },
+    "B09": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "http503Observed": null,
+        "noPartialSuccess": null,
+        "noPrematureCookieClear": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    },
+    "B10": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "approvedOriginsCovered": null,
+        "cookiePolicyMatched": null,
+        "unrelatedOriginExcluded": null,
+        "expectedLogoutScopesCleared": null
+      },
+      "cleanupComplete": null,
+      "evidence": [],
+      "originResults": []
+    },
+    "B11": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "expiredSessionRejected": null,
+        "freshSessionPreserved": null,
+        "expiredCleanupVerified": null,
+        "browserNoLongerAuthenticated": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    },
+    "B12": {
+      "status": "NOT RUN",
+      "startedAt": null,
+      "endedAt": null,
+      "checks": {
+        "independentContextsIsolated": null,
+        "parallelLifecycleCompleted": null,
+        "noStaleAuthorization": null,
+        "noResurrection": null,
+        "noDeadlock": null
+      },
+      "cleanupComplete": null,
+      "evidence": []
+    }
+  }
+}
