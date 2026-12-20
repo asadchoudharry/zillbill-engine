@@ -1,0 +1,56 @@
+# Muse independent B01–B12 review record (blank)
+
+This is an offline handoff template, not evidence of execution or authorization to deploy. Copy it to a private location; never commit a filled checklist, private artifacts, credentials or deployment locators. All acceptance outcomes are initially NOT RUN.
+
+## A. Candidate and source gate
+
+- Repository / branch: ____________________
+- Independently selected full candidate commit SHA: ____________________
+- Immutable build digest and schema identity: ____________________
+- Exact-candidate Go workflow run ID and final conclusion: ____________________
+- Exact-candidate browser workflow run ID and final conclusion: ____________________
+- Reviewer's private approval-record reference: ____________________
+
+Confirm both required CI results are final and successful on the selected SHA. A successful fixture-only CI is not deployed acceptance. If the build or SHA changes, create a new independent review record instead of transferring previous outcomes.
+
+## B. Independent evidence review
+
+Use the [version-2 blank manifest](SESSION_BROWSER_EVIDENCE_TEMPLATE.json), [execution runbook](SESSION_BROWSER_EXECUTION_RUNBOOK.md) and [offline validation instructions](../../browser-tests/README.md). Require full scope in both offline commands. A zero exit code is necessary for a complete review-ready claim package but not sufficient for acceptance.
+
+| Review gate | Result |
+|---|---|
+| Candidate/build identity independently confirmed | NOT RUN |
+| Owner approval, environment isolation and synthetic-only scope independently confirmed | NOT RUN |
+| Exact-candidate Go and browser CI reviewed | NOT RUN |
+| Full-scope structural validation | NOT RUN |
+| Full-scope artifact byte integrity | NOT RUN |
+| Redaction and evidence authenticity independently reviewed | NOT RUN |
+| Cleanup evidence independently reviewed | NOT RUN |
+
+## C. Scenario review
+
+Use the [acceptance matrix](SESSION_BROWSER_ACCEPTANCE.md) and the runbook as the criteria. For each B01–B12 entry, inspect the privately retained evidence and independently record PASS, FAIL or NOT RUN. Missing, incomplete or uncertain evidence stays NOT RUN; observed failure stays FAIL until a new verified run resolves it. Do not infer a scenario result from the aggregate CI or the manifest alone.
+
+| Scenario | Independent result | Private evidence reference |
+|---|---|---|
+| B01 | NOT RUN | — |
+| B02 | NOT RUN | — |
+| B03 | NOT RUN | — |
+| B04 | NOT RUN | — |
+| B05 | NOT RUN | — |
+| B06 | NOT RUN | — |
+| B07 | NOT RUN | — |
+| B08 | NOT RUN | — |
+| B09 | NOT RUN | — |
+| B10 | NOT RUN | — |
+| B11 | NOT RUN | — |
+| B12 | NOT RUN | — |
+
+## D. Final disposition
+
+- Independent B01–B12 acceptance: **NOT RUN**
+- Release readiness: **NOT READY**
+- Reviewer and UTC review date: ____________________
+- Remaining blockers / remediation reference: ____________________
+
+Only Muse may change the disposition after independently verifying all prerequisites and all twelve outcomes against the exact candidate. Failed or incomplete gates block release; no tooling result substitutes for owner-environment evidence. This template does not authorize a merge, deployment, migration, access to a live host or any changes to existing surfaces. Never install, deploy or migrate Zill Bill onto the Restu server or overwrite Restu apex/www.

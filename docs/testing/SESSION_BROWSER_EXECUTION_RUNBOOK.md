@@ -116,3 +116,7 @@ For the complete gate, start from [SESSION_BROWSER_EVIDENCE_TEMPLATE.json](SESSI
 Run the two offline commands in the [browser test README](../../browser-tests/README.md) with `--require-full`. This rejects a smaller version-1 record rather than treating a subset as complete. No filled example, live endpoint, credential, failure-injection mechanism or deployment operation is included. Only Muse can independently assess actual redacted evidence and authorize the release; every missing scenario remains NOT RUN.
 
 Both offline CLI commands use the same bounded regular-file input reader for manifests (64 KiB maximum, strict UTF-8). Keep manifests private and unlinked; malformed or unreadable records block review. This is an input-integrity safeguard only and cannot establish actual acceptance.
+
+## 10. Independent Muse sign-off
+
+Use the [blank independent review record](SESSION_BROWSER_MUSE_REVIEW_CHECKLIST.md) in a private location. It keeps exact-candidate CI, offline structural and artifact integrity checks, individual B01–B12 outcomes and the independent release decision separate. Record a new review for a changed candidate; do not carry acceptance across different builds. The blank record is NOT READY and every scenario is NOT RUN.
