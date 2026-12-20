@@ -145,3 +145,16 @@ test('traceability inventories root, shared scenario and nested evidence object 
       [...expected[1][1], ...(id === 'B10' ? ['originResults'] : [])]);
   }
 });
+
+test('committed full and legacy blank manifests contain no deployment attestations or candidate identity', () => {
+  for (const name of ['SESSION_BROWSER_EVIDENCE_TEMPLATE.json', 'B10_B12_EVIDENCE_TEMPLATE.json']) {
+    const record = manifest(name);
+    assert.ok(record.candidateSha === null, name + ': candidate identity must remain blank');
+    for (const [key, value] of Object.entries(record.deployment)) {
+      const blank = key === 'originLabels'
+        ? Array.isArray(value) && value.length === 0
+        : value === null || value === false;
+      assert.ok(blank, name + ': deployment.' + key + ' must remain blank or unconfirmed');
+    }
+  }
+});
