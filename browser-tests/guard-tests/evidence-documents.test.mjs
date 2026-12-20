@@ -52,11 +52,20 @@ test('blank independent review explicitly records document consistency and leave
   const section = review.split('## B. Independent evidence review\n')[1]?.split('\n## ')[0];
   assert.ok(section, 'independent evidence review section is required');
   const rows = section.split('\n')
-    .filter(line => /^\|\s*[^|]+\s*\|\s*(?:PASS|FAIL|NOT RUN)\s*\|$/.test(line))
-    .map(line => line.split('|').slice(1, -1).map(cell => cell.trim()));
-  assert.equal(rows.length, 8);
-  assert.ok(rows.every(row => row[1] === 'NOT RUN'));
-  assert.ok(rows.some(row => row[0] === 'Exact-candidate offline document consistency reviewed'));
+    .filter(line => line.trimStart().startsWith('|'))
+    .map(line => line.trim().split('|').slice(1, -1).map(cell => cell.trim()));
+  const requiredGates = [
+    'Candidate/build identity independently confirmed',
+    'Owner approval, environment isolation and synthetic-only scope independently confirmed',
+    'Exact-candidate Go and browser CI reviewed',
+    'Exact-candidate offline document consistency reviewed',
+    'Full-scope structural validation',
+    'Full-scope artifact byte integrity',
+    'Redaction and evidence authenticity independently reviewed',
+    'Cleanup evidence independently reviewed',
+  ];
+  assert.deepEqual(rows.slice(0, 2), [['Review gate', 'Result'], ['---', '---']]);
+  assert.deepEqual(rows.slice(2), requiredGates.map(gate => [gate, 'NOT RUN']));
 });
 
 test('legacy blank subset remains explicitly incomplete and is not full-scope evidence', () => {
