@@ -77,3 +77,13 @@ npm run validate:deployed-evidence -- /path/to/private/record.json EXPECTED_FULL
 ```
 
 The validator reads only local JSON, checks exact candidate/deployment identity, owner/environment attestations, expected cookie policy, distinct B10 origin aliases, B11/B12 outcome checks, UTC times, cleanup, and separate redacted evidence SHA-256 digests. It does not contact hosts, run a test, read credentials or attest that an artifact exists. A structurally complete PASS claim package is only ready for independent Muse review. Exit 2 means incomplete/NOT RUN, 1 means invalid or recorded FAIL, 0 means review-ready claims; none of these is release approval. Keep raw URLs, credentials, cookies, headers, account IDs and raw traces out of the record. All real B01–B12 outcomes still require independent deployed evidence.
+
+### Independent local artifact-integrity check
+
+After structural validation, Muse may verify the privately retained, already-redacted files against the record, without contacting a deployment:
+
+```sh
+npm run verify:deployed-evidence-artifacts -- /path/to/private/record.json EXPECTED_FULL_COMMIT_SHA /path/to/private/artifacts
+```
+
+Use a private stable directory with no concurrent writers. File names are fixed: `owner-approval.redacted` and `B10-browser.redacted`, `B10-backend.redacted`, `B10-cleanup.redacted` (equivalently for B11 and B12). Supply only the declared, separately redacted evidence; do not use raw traces, credentials, cookies or production data. The verifier checks SHA-256 of each declared file and owner approval, rejects missing, changed, empty, oversized or linked files, and does not enumerate unrelated files. The record limit is 64 KiB and artifact limit is 16 MiB per file. It does not establish authenticity, whether the files were correctly redacted, or whether execution occurred. Exit 0 means structural and byte-integrity checks pass for review-ready claims; 1 means invalid, integrity failure or recorded FAIL; 2 means incomplete/NOT RUN. An integrity PASS is never a deployed acceptance PASS.

@@ -3395,3 +3395,11 @@ No credential, secret value, endpoint, or hostname is assumed or invented. Brows
 - Template and validation are review preparation, not an executable remote runner or verified deployment. Structural PASS claims cannot grant acceptance or readiness. Muse must independently verify artifact authenticity, exact build, isolated environment and all B01–B12 deployed evidence.
 - New validator/CLI guard regressions: PASS (14/14). Combined local Node guards: PASS (27/27); syntax PASS. Existing real-B10 opt-in remains fail-closed. No owner disposable deployment or private runtime evidence has been supplied; B01–B12 deployed acceptance remains NOT RUN. New exact-HEAD CI pending at entry creation.
 - REPORT append only; no live execution, server access, Restu modification, merge or deployment. Muse retains gate/merge/deploy; IN PROGRESS / NOT READY.
+
+## 2026-12-20 — B10–B12 private artifact-integrity review preparation
+
+- Verified branch baseline 2be6c6d9ab97d17b12b82b30c6a0a57c6778ea16. Exact-HEAD Go workflow 50547308973 returned status completed, conclusion success. Exact-HEAD browser workflow 50547308953 previously completed SUCCESS (27 Node guard passes, four synthetic browser passes, four owner-gated application skips).
+- Added offline artifact-integrity verifier, package command and operator instructions. It binds declared redacted local files and the owner approval record to the structurally validated evidence manifest and independently supplied exact SHA. Fixed filenames, bounded regular-file reads, link rejection and sanitized errors prevent manifest-directed reads and accidental output of private evidence.
+- Integrity matches do not establish execution, authenticity, redaction, deployment identity or acceptance. Partial/failed claims remain not ready; blank template stays NOT RUN. Muse independently verifies actual private evidence. No deployed target, credential, filled manifest or runtime artifact was supplied or accessed.
+- New artifact verifier regressions PASS (12/12); combined local Node guards PASS (39/39); changed JavaScript syntax PASS. New exact-HEAD CI pending at entry creation. All B01–B12 deployed acceptance remains NOT RUN; no readiness claim.
+- REPORT append only; no live access, deployment, migration, Restu change or merge. Muse retains gate/merge/deploy authority. IN PROGRESS / NOT READY.

@@ -102,3 +102,9 @@ Browser acceptance remains NOT RUN until all 12 scenarios execute against the ex
 6. Muse independently verifies the artifacts and digests, source/build identity, isolation and recorded claims. This tool cannot validate authenticity or grant deployment authority. A successful validation never changes independent acceptance from NOT RUN; the full B01–B12 gate is still separate.
 
 Never install, migrate, test against, or deploy Zill Bill onto the Restu server or apex/www. Do not modify public DNS, production hosts or existing Zill Bill surfaces as part of this handoff.
+
+## 8. Private artifact integrity review
+
+Before granting any independent acceptance, Muse can run the offline integrity verifier described in [browser-tests/README.md](../../browser-tests/README.md). Keep the approval record and each scenario's browser/backend/cleanup evidence separately redacted in a private, stable local directory. The fixed filenames and independently supplied candidate SHA prevent manifest-supplied paths and candidate substitution. The verifier compares only declared SHA-256 digests; never share or commit filled manifests or artifacts.
+
+For an incomplete record, verify any declared files but leave missing scenarios NOT RUN. A failed integrity check blocks review; a matching digest does not establish authenticity or acceptance. Muse separately reviews the contents, build identity, isolation, observed results, cleanup and complete B01–B12 gate. No live access or deployment is needed for this step.

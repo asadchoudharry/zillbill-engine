@@ -6,7 +6,8 @@
     "test": "playwright test",
     "test:ci": "npm run test:guards && playwright test && node assert-results.mjs",
     "test:guards": "node --test guard-tests/*.test.mjs",
-    "validate:deployed-evidence": "node validate-deployed-evidence.mjs"
+    "validate:deployed-evidence": "node validate-deployed-evidence.mjs",
+    "verify:deployed-evidence-artifacts": "node verify-deployed-evidence-artifacts.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.57.0"
