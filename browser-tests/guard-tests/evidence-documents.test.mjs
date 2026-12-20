@@ -16,7 +16,12 @@ function scenarioRows(markdown) {
     .map(line => line.split('|').slice(1, -1).map(cell => cell.trim()));
 }
 
-test('full manifest, runbook and independent checklist agree on the twelve scenario IDs', () => {
+test('acceptance plan, full manifest, runbook and independent checklist agree on twelve scenario IDs', () => {
+  const plan = text('SESSION_BROWSER_ACCEPTANCE.md').split('## Browser acceptance scenarios\n')[1]?.split('\n## ')[0];
+  assert.ok(plan, 'numbered browser acceptance scenario section is required');
+  const planIds = [...plan.matchAll(/^(\d+)\. \*\*/gm)]
+    .map(match => 'B' + match[1].padStart(2, '0'));
+  assert.deepEqual(planIds, ids);
   const record = manifest('SESSION_BROWSER_EVIDENCE_TEMPLATE.json');
   const runbook = scenarioRows(text('SESSION_BROWSER_EXECUTION_RUNBOOK.md'));
   const review = scenarioRows(text('SESSION_BROWSER_MUSE_REVIEW_CHECKLIST.md'));
@@ -39,6 +44,19 @@ test('committed blank evidence documents cannot establish acceptance or readines
   const review = text('SESSION_BROWSER_MUSE_REVIEW_CHECKLIST.md');
   assert.match(review, /^- Independent B01–B12 acceptance: \*\*NOT RUN\*\*$/m);
   assert.match(review, /^- Release readiness: \*\*NOT READY\*\*$/m);
+});
+
+test('blank independent review explicitly records document consistency and leaves every review gate NOT RUN', () => {
+  const review = text('SESSION_BROWSER_MUSE_REVIEW_CHECKLIST.md');
+  assert.match(review, /^- Exact-candidate offline document consistency evidence: ____________________$/m);
+  const section = review.split('## B. Independent evidence review\n')[1]?.split('\n## ')[0];
+  assert.ok(section, 'independent evidence review section is required');
+  const rows = section.split('\n')
+    .filter(line => /^\|\s*[^|]+\s*\|\s*(?:PASS|FAIL|NOT RUN)\s*\|$/.test(line))
+    .map(line => line.split('|').slice(1, -1).map(cell => cell.trim()));
+  assert.equal(rows.length, 8);
+  assert.ok(rows.every(row => row[1] === 'NOT RUN'));
+  assert.ok(rows.some(row => row[0] === 'Exact-candidate offline document consistency reviewed'));
 });
 
 test('legacy blank subset remains explicitly incomplete and is not full-scope evidence', () => {

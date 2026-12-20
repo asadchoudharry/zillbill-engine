@@ -9,10 +9,11 @@ This is an offline handoff template, not evidence of execution or authorization 
 - Immutable build digest and schema identity: ____________________
 - Exact-candidate Go workflow run ID and final conclusion: ____________________
 - Exact-candidate browser workflow run ID and final conclusion: ____________________
+- Exact-candidate offline document consistency evidence: ____________________
 - Reviewed manifest SHA-256 (must match both offline CLI `recordSha256` results): ____________________
 - Reviewer's private approval-record reference: ____________________
 
-Confirm both required CI results are final and successful on the selected SHA. A successful fixture-only CI is not deployed acceptance. If the build or SHA changes, create a new independent review record instead of transferring previous outcomes.
+Confirm Go and browser CI are final and successful on the selected SHA. Record a successful offline document-consistency check on that same SHA, using the workflow run ID and final conclusion or an independently reproduced local check with its exact commit and result if the path-filtered workflow did not run. A successful fixture-only CI or offline check is not deployed acceptance. If the build or SHA changes, create a new independent review record instead of transferring previous outcomes.
 
 ## B. Independent evidence review
 
@@ -23,6 +24,7 @@ Use the [version-2 blank manifest](SESSION_BROWSER_EVIDENCE_TEMPLATE.json), [exe
 | Candidate/build identity independently confirmed | NOT RUN |
 | Owner approval, environment isolation and synthetic-only scope independently confirmed | NOT RUN |
 | Exact-candidate Go and browser CI reviewed | NOT RUN |
+| Exact-candidate offline document consistency reviewed | NOT RUN |
 | Full-scope structural validation | NOT RUN |
 | Full-scope artifact byte integrity | NOT RUN |
 | Redaction and evidence authenticity independently reviewed | NOT RUN |
