@@ -160,3 +160,30 @@ test('both CLIs support require-full and reject subset downgrade', () => {
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('failed records cannot assert a positive summary that conflicts with detailed results', () => {
+  for (const source of [subset, full]) {
+    withFixture(record => {
+      const s = record.scenarios.B10;
+      s.status = 'FAIL';
+      s.cleanupComplete = false;
+      for (const [summary, detail] of [
+        ['cookiePolicyMatched', 'cookiePolicyMatched'],
+        ['expectedLogoutScopesCleared', 'logoutScopesCleared']
+      ]) {
+        const inconsistent = structuredClone(record);
+        inconsistent.scenarios.B10.originResults[0][detail] = false;
+        assert.throws(() => validateDeployedEvidence(inconsistent, expected), /originResults/);
+        inconsistent.scenarios.B10.checks[summary] = false;
+        assert.equal(validateDeployedEvidence(inconsistent, expected).claimStatus, 'FAIL');
+      }
+      const incomplete = structuredClone(record);
+      incomplete.scenarios.B10.originResults.pop();
+      assert.throws(() => validateDeployedEvidence(incomplete, expected), /originResults/);
+      incomplete.scenarios.B10.checks.approvedOriginsCovered = null;
+      incomplete.scenarios.B10.checks.cookiePolicyMatched = null;
+      incomplete.scenarios.B10.checks.expectedLogoutScopesCleared = null;
+      assert.equal(validateDeployedEvidence(incomplete, expected).claimStatus, 'FAIL');
+    }, source);
+  }
+});

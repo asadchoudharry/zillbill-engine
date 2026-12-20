@@ -140,6 +140,14 @@ export function validateDeployedEvidence(record, expectedSha, { requireFull = fa
       kinds.add(item.kind);
       seenDigests.add(item.sha256);
     }
+    // Positive summaries must agree with the supporting details even when
+    // another check or cleanup failed. Partial failed reports may use null.
+    if (id === 'B10') {
+      const completeOrigins = origins.size === d.originLabels.length;
+      if ((scenario.checks.approvedOriginsCovered === true && !completeOrigins) ||
+          (scenario.checks.cookiePolicyMatched === true && scenario.originResults.some(item => !item.cookiePolicyMatched)) ||
+          (scenario.checks.expectedLogoutScopesCleared === true && scenario.originResults.some(item => !item.logoutScopesCleared))) reject(field + '.originResults');
+    }
     if (scenario.status === 'PASS') {
       if (id === 'B10' && (origins.size !== d.originLabels.length ||
           scenario.originResults.some(item => !item.cookiePolicyMatched || !item.logoutScopesCleared))) reject(field + '.originResults');
