@@ -8,6 +8,11 @@ on:
       - 'browser-tests/guard-tests/evidence-documents.test.mjs'
       - 'browser-tests/validate-deployed-evidence.mjs'
       - 'browser-tests/read-local-evidence.mjs'
+      - 'browser-tests/verify-deployed-evidence-artifacts.mjs'
+      - 'browser-tests/guard-tests/deployed-evidence.test.mjs'
+      - 'browser-tests/guard-tests/full-deployed-evidence.test.mjs'
+      - 'browser-tests/guard-tests/deployed-evidence-artifacts.test.mjs'
+      - 'browser-tests/guard-tests/evidence-record-input.test.mjs'
   workflow_dispatch:
 
 permissions:
@@ -24,5 +29,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Check committed blank templates and review document consistency
-        run: node --test browser-tests/guard-tests/evidence-documents.test.mjs
+      - name: Run full offline evidence guard suite
+        run: >-
+          node --test
+          browser-tests/guard-tests/evidence-documents.test.mjs
+          browser-tests/guard-tests/deployed-evidence.test.mjs
+          browser-tests/guard-tests/full-deployed-evidence.test.mjs
+          browser-tests/guard-tests/deployed-evidence-artifacts.test.mjs
+          browser-tests/guard-tests/evidence-record-input.test.mjs
