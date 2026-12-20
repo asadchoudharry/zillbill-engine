@@ -37,10 +37,33 @@ export function readBoundedRegularFile(path, limit) {
   }
 }
 
+// JSON.parse accepts repeated object names. Evidence must have a single
+// unambiguous interpretation. Scan only already-valid JSON, tracking a set of
+// decoded names per object; arrays have their own stack entry. No record data
+// is included in an error, and scanning remains bounded by the record limit.
+function rejectDuplicateNames(source) {
+  const scopes = [];
+  const tokens = /"(?:[^"\\]|\\[\s\S])*"(\s*:)?|[{}\[\]]/g;
+  for (const token of source.matchAll(tokens)) {
+    const first = token[0][0];
+    if (first === '{') scopes.push(new Set());
+    else if (first === '[') scopes.push(null);
+    else if (first === '}' || first === ']') scopes.pop();
+    else if (token[1]) {
+      const name = JSON.parse(token[0].slice(0, -token[1].length));
+      const names = scopes.at(-1);
+      if (!(names instanceof Set) || names.has(name)) throw new Error('Local evidence record rejected');
+      names.add(name);
+    }
+  }
+}
+
 // Both CLI entry points use the same bounded parser. Reject malformed UTF-8
 // rather than silently replacing invalid bytes before applying the schema.
 export function readEvidenceRecordSnapshot(path) {
   const bytes = readBoundedRegularFile(path, MAX_RECORD_BYTES);
-  const record = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+  const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  const record = JSON.parse(source);
+  rejectDuplicateNames(source);
   return { record, recordSha256: createHash('sha256').update(bytes).digest('hex') };
 }

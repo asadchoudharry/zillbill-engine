@@ -122,3 +122,5 @@ Both offline CLI commands use the same bounded regular-file input reader for man
 Use the [blank independent review record](SESSION_BROWSER_MUSE_REVIEW_CHECKLIST.md) in a private location. It keeps exact-candidate CI, offline structural and artifact integrity checks, individual B01–B12 outcomes and the independent release decision separate. Record a new review for a changed candidate; do not carry acceptance across different builds. The blank record is NOT READY and every scenario is NOT RUN.
 
 Both offline CLI JSON outputs include `recordSha256`, computed from the exact bounded record bytes parsed in that invocation. Retain the results privately and require an exact digest match between the two outputs and the reviewed manifest. If the record changes, rerun both checks and review the new snapshot. A digest match establishes byte identity only, not authenticity, execution or acceptance.
+
+Offline manifest parsing rejects repeated JSON member names, including equivalent escaped spellings, before accepting any structured claim. A rejected manifest must be corrected by its owner and independently reviewed as a new snapshot; no acceptance result is inferred.

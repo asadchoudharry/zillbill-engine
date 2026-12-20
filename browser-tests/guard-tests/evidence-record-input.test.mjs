@@ -103,3 +103,22 @@ test('both CLIs bind output to the exact record snapshot without changing accept
   assert.equal(second[0], second[1]);
   assert.notEqual(first[0], second[0]);
 }));
+
+test('both offline CLIs reject repeated field names in a synthetic manifest', () => fixture((dir, file) => {
+  const json = template.toString('utf8');
+  assert.ok(json.includes('"schemaVersion": 2'));
+  assert.ok(json.includes('"status": "NOT RUN"'));
+  writeFileSync(file, json.replace('"schemaVersion": 2', '"schemaVersion": 2, "schemaVersion": 2'));
+  runBoth(dir, file, 1);
+  writeFileSync(file, json.replace('"status": "NOT RUN"', '"status": "NOT RUN", "status": "NOT RUN"'));
+  runBoth(dir, file, 1);
+}));
+
+test('both offline CLIs recognize equivalent escaped member names', () => fixture((dir, file) => {
+  const json = template.toString('utf8');
+  // Use the same literal field and value to isolate input-ambiguity behavior.
+  writeFileSync(file, json.replace('"schemaVersion": 2', '"schemaVersion": 2, "\\u0073chemaVersion": 2'));
+  runBoth(dir, file, 1);
+  writeFileSync(file, json.replace('"schemaVersion": 2', '"\\u0073chemaVersion": 2'));
+  runBoth(dir, file, 2);
+}));
