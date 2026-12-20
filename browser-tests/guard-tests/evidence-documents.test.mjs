@@ -158,3 +158,33 @@ test('committed full and legacy blank manifests contain no deployment attestatio
     }
   }
 });
+
+test('committed independent review record keeps candidate and disposition metadata blank', () => {
+  const review = text('SESSION_BROWSER_MUSE_REVIEW_CHECKLIST.md');
+  const expectedSections = [
+    ['A. Candidate and source gate', [
+      'Repository / branch',
+      'Independently selected full candidate commit SHA',
+      'Immutable build digest and schema identity',
+      'Exact-candidate Go workflow run ID and final conclusion',
+      'Exact-candidate browser workflow run ID and final conclusion',
+      'Exact-candidate offline document consistency evidence',
+      'Reviewed manifest SHA-256 (must match both offline CLI `recordSha256` results)',
+      "Reviewer's private approval-record reference",
+    ].map(label => '- ' + label + ': ____________________')],
+    ['D. Final disposition', [
+      '- Independent B01–B12 acceptance: **NOT RUN**',
+      '- Release readiness: **NOT READY**',
+      '- Reviewer and UTC review date: ____________________',
+      '- Remaining blockers / remediation reference: ____________________',
+    ]],
+  ];
+  for (const [heading, expected] of expectedSections) {
+    const section = review.split('## ' + heading + '\n')[1]?.split('\n## ')[0];
+    assert.ok(section, 'required blank review section missing: ' + heading);
+    const rows = section.split('\n').filter(line => line.trimStart().startsWith('- ')).map(line => line.trim());
+    assert.ok(rows.length === expected.length, 'blank review field count mismatch: ' + heading);
+    // Do not print populated private metadata in assertion output.
+    assert.ok(rows.every((row, index) => row === expected[index]), 'review fields must remain blank: ' + heading);
+  }
+});
