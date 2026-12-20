@@ -28,4 +28,18 @@ Use the [blank manifest](SESSION_BROWSER_EVIDENCE_TEMPLATE.json) and [independen
 - Keep the route-to-case identity reference with the private reviewer record, bound to the selected commit and build. Do not add URLs, request or response payloads, raw headers, cookie values, session identifiers, credentials or personal data to the committed manifest or checklist.
 - Reviewer independently validates artifact authenticity, redaction, candidate identity and cleanup. A local fixture or CI result is supporting evidence only and cannot establish deployed acceptance.
 
+## Deployment evidence metadata coverage
+
+These are exact field names relative to `deployment` in the v2 manifest. The table inventories metadata for review, not configuration instructions. The committed blank manifest does not establish any of these confirmations.
+
+| Manifest deployment keys | Reviewer evidence handling |
+|---|---|
+| `deployedSha`, `buildDigest`, `schemaVersion` | Candidate and schema identity: private reviewer confirms against the approved build. |
+| `environmentLabel`, `browserVersion`, `playwrightVersion`, `originLabels` | Use only symbolic environment/origin labels and recorded version metadata. |
+| `ownerApprovalDigest` | Digest of the privately held owner authorization record; not a substitute for authorization. |
+| `isolatedNonRestuEnvironment`, `syntheticAccountsOnly`, `httpsVerified`, `sameDisposableBackend` | Reviewer confirms isolation and approved synthetic-only scope. |
+| `cleanupPlanVerified`, `redactionVerified` | Reviewer confirms cleanup and redaction arrangements. |
+| `expiryControlApproved`, `concurrencyScopeApproved`, `cookiePolicy`, `twoSyntheticAccountsConfirmed`, `passwordChangeScopeApproved`, `storageFailureControlApproved` | Reviewer confirms applicable scope and policy attestations from the private approval record. |
+
+
 Independent deployed acceptance: **NOT RUN**. Release readiness: **NOT READY**.

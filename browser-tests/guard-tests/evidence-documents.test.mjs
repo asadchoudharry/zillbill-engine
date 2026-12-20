@@ -96,3 +96,22 @@ test('evidence traceability covers every manifest check without inventing a new 
   assert.match(reference, /Release readiness: \*\*NOT READY\*\*/);
   assert.match(text('SESSION_BROWSER_MUSE_REVIEW_CHECKLIST.md'), /\]\(SESSION_BROWSER_EVIDENCE_TRACEABILITY\.md\)/);
 });
+
+test('traceability inventories all deployment metadata fields exactly once', () => {
+  const record = manifest('SESSION_BROWSER_EVIDENCE_TEMPLATE.json');
+  const reference = text('SESSION_BROWSER_EVIDENCE_TRACEABILITY.md');
+  const section = reference.split('## Deployment evidence metadata coverage\n')[1]?.split('\n## ')[0];
+  assert.ok(section, 'deployment metadata coverage is required');
+  const rows = section.split('\n').filter(line => line.trimStart().startsWith('|'))
+    .map(line => line.trim().split('|').slice(1, -1).map(cell => cell.trim()));
+  assert.deepEqual(rows.slice(0, 2), [['Manifest deployment keys', 'Reviewer evidence handling'], ['---', '---']]);
+  const listed = rows.slice(2).flatMap(row => {
+    assert.equal(row.length, 2);
+    assert.ok(row[1]);
+    return row[0].split(', ').map(name => {
+      assert.match(name, /^`[A-Za-z][A-Za-z0-9]*`$/);
+      return name.slice(1, -1);
+    });
+  });
+  assert.deepEqual(listed.sort(), Object.keys(record.deployment).sort());
+});
