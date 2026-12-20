@@ -115,3 +115,33 @@ test('traceability inventories all deployment metadata fields exactly once', () 
   });
   assert.deepEqual(listed.sort(), Object.keys(record.deployment).sort());
 });
+
+test('traceability inventories root, shared scenario and nested evidence object members', () => {
+  const record = manifest('SESSION_BROWSER_EVIDENCE_TEMPLATE.json');
+  const reference = text('SESSION_BROWSER_EVIDENCE_TRACEABILITY.md');
+  const section = reference.split('## Nested evidence schema coverage\n')[1]?.split('\n## ')[0];
+  assert.ok(section);
+  const rows = section.split('\n').filter(line => line.trimStart().startsWith('|'))
+    .map(line => line.trim().split('|').slice(1, -1).map(cell => cell.trim()));
+  assert.deepEqual(rows.slice(0, 2), [['Manifest object', 'Exact member names', 'Review purpose'], ['---', '---', '---']]);
+  const expected = [
+    ['record', Object.keys(record)],
+    ['scenarios.<ID>', Object.keys(record.scenarios.B01)],
+    ['deployment.cookiePolicy', ['scope', 'rootPath', 'secure', 'httpOnly', 'sameSite']],
+    ['scenarios.<ID>.evidence[]', ['kind', 'sha256']],
+    ['scenarios.B10.originResults[]', ['label', 'cookiePolicyMatched', 'logoutScopesCleared']],
+  ];
+  const actual = rows.slice(2).map(row => {
+    assert.equal(row.length, 3);
+    assert.ok(row[2]);
+    return [row[0].replace(/^`|`$/g, ''), row[1].split(', ').map(name => {
+      assert.match(name, /^`[A-Za-z][A-Za-z0-9]*`$/);
+      return name.slice(1, -1);
+    })];
+  });
+  assert.deepEqual(actual, expected);
+  for (const id of ids) {
+    assert.deepEqual(Object.keys(record.scenarios[id]),
+      [...expected[1][1], ...(id === 'B10' ? ['originResults'] : [])]);
+  }
+});

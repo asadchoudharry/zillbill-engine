@@ -42,4 +42,17 @@ These are exact field names relative to `deployment` in the v2 manifest. The tab
 | `expiryControlApproved`, `concurrencyScopeApproved`, `cookiePolicy`, `twoSyntheticAccountsConfirmed`, `passwordChangeScopeApproved`, `storageFailureControlApproved` | Reviewer confirms applicable scope and policy attestations from the private approval record. |
 
 
+## Nested evidence schema coverage
+
+Exact object member names are listed here for offline review of the existing schema; this is not a deployment or test execution specification. The shared scenario object includes the additional `originResults` member only for B10.
+
+| Manifest object | Exact member names | Review purpose |
+|---|---|---|
+| `record` | `schemaVersion`, `candidateSha`, `deployment`, `scenarios` | Top-level schema and candidate identity. |
+| `scenarios.<ID>` | `status`, `startedAt`, `endedAt`, `checks`, `cleanupComplete`, `evidence` | Shared scenario result metadata, check claims and private artifact references. |
+| `deployment.cookiePolicy` | `scope`, `rootPath`, `secure`, `httpOnly`, `sameSite` | Summarized policy metadata; never retain raw cookies or credentials. |
+| `scenarios.<ID>.evidence[]` | `kind`, `sha256` | Category and digest of a privately retained, redacted artifact. |
+| `scenarios.B10.originResults[]` | `label`, `cookiePolicyMatched`, `logoutScopesCleared` | Symbolic result labels and boolean assertions only. |
+
+
 Independent deployed acceptance: **NOT RUN**. Release readiness: **NOT READY**.
