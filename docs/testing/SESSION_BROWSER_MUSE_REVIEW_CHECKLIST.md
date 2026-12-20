@@ -9,6 +9,7 @@ This is an offline handoff template, not evidence of execution or authorization 
 - Immutable build digest and schema identity: ____________________
 - Exact-candidate Go workflow run ID and final conclusion: ____________________
 - Exact-candidate browser workflow run ID and final conclusion: ____________________
+- Reviewed manifest SHA-256 (must match both offline CLI `recordSha256` results): ____________________
 - Reviewer's private approval-record reference: ____________________
 
 Confirm both required CI results are final and successful on the selected SHA. A successful fixture-only CI is not deployed acceptance. If the build or SHA changes, create a new independent review record instead of transferring previous outcomes.

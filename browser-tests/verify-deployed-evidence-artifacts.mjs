@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateDeployedEvidence } from './validate-deployed-evidence.mjs';
 
-import { readBoundedRegularFile, readEvidenceRecord } from './read-local-evidence.mjs';
+import { readBoundedRegularFile, readEvidenceRecordSnapshot } from './read-local-evidence.mjs';
 const MAX_ARTIFACT_BYTES = 16 * 1024 * 1024;
 
 function integrityError(label) {
@@ -80,14 +80,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const requireFull = process.argv.length === 6 && process.argv[5] === '--require-full';
     if (process.argv.length !== 5 && !requireFull) throw new Error('Usage: node verify-deployed-evidence-artifacts.mjs <local-json-file> <expected-commit-sha> <local-artifact-directory> [--require-full]');
-    let record;
+    let snapshot;
     try {
-      record = readEvidenceRecord(process.argv[2]);
+      snapshot = readEvidenceRecordSnapshot(process.argv[2]);
     } catch {
       integrityError('record');
     }
-    const result = verifyDeployedEvidenceArtifacts(record, process.argv[3], process.argv[4], { requireFull });
-    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    const result = verifyDeployedEvidenceArtifacts(snapshot.record, process.argv[3], process.argv[4], { requireFull });
+    process.stdout.write(JSON.stringify({ ...result, recordSha256: snapshot.recordSha256 }, null, 2) + '\n');
     process.exitCode = result.reviewHandoffReady ? 0 : result.claimStatus === 'FAIL' ? 1 : 2;
   } catch (error) {
     const message = /^Invalid evidence field: [A-Za-z0-9.]+$/.test(error.message) ||

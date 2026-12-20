@@ -104,3 +104,5 @@ The full mode requires exactly B01 through B12 and rejects a version-1 subset. F
 Both offline CLI commands require a nonempty, regular UTF-8 JSON file, independently bounded to 64 KiB. They reject linked files, malformed bytes and invalid JSON without echoing the local filename or evidence content. Use a stable private directory and ordinary unlinked files. Neither command performs live tests.
 
 The [Muse independent review record](../docs/testing/SESSION_BROWSER_MUSE_REVIEW_CHECKLIST.md) is the final private handoff checklist. It distinguishes successful source CI and offline validation from independently verified deployed scenario outcomes; its blank state is NOT READY.
+
+Both offline CLI JSON outputs include `recordSha256`, computed from the exact bounded record bytes parsed in that invocation. Retain the results privately and require an exact digest match between the two outputs and the reviewed manifest. If the record changes, rerun both checks and review the new snapshot. A digest match establishes byte identity only, not authenticity, execution or acceptance.

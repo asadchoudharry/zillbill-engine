@@ -1,4 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 
 const MAX_RECORD_BYTES = 65536;
@@ -38,7 +39,8 @@ export function readBoundedRegularFile(path, limit) {
 
 // Both CLI entry points use the same bounded parser. Reject malformed UTF-8
 // rather than silently replacing invalid bytes before applying the schema.
-export function readEvidenceRecord(path) {
+export function readEvidenceRecordSnapshot(path) {
   const bytes = readBoundedRegularFile(path, MAX_RECORD_BYTES);
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+  const record = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+  return { record, recordSha256: createHash('sha256').update(bytes).digest('hex') };
 }

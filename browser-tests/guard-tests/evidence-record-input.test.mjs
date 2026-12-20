@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +24,7 @@ function runBoth(directory, path, status) {
     ['validate-deployed-evidence.mjs', [path, expected, '--require-full']],
     ['verify-deployed-evidence-artifacts.mjs', [path, expected, directory, '--require-full']]
   ];
+  const digests = [];
   for (const [name, args] of commands) {
     const script = fileURLToPath(new URL('../' + name, import.meta.url));
     const result = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', timeout: 10000 });
@@ -37,8 +39,12 @@ function runBoth(directory, path, status) {
       assert.equal(parsed.reviewScope, 'B01-B12');
       assert.equal(parsed.independentAcceptance, 'NOT RUN');
       assert.equal(parsed.releaseReadiness, 'NOT READY');
+      assert.match(parsed.recordSha256, /^[0-9a-f]{64}$/);
+      assert.equal(parsed.recordSha256, createHash('sha256').update(readFileSync(path)).digest('hex'));
+      digests.push(parsed.recordSha256);
     }
   }
+  return digests;
 }
 
 test('both CLIs accept the blank full template as NOT RUN', () => fixture((dir, file) => {
@@ -84,4 +90,16 @@ test('both CLIs reject invalid JSON and malformed UTF-8 without echoing input', 
   const [prefix, suffix] = json.split('FIXTUREBYTE');
   writeFileSync(file, Buffer.concat([Buffer.from(prefix), Buffer.from([0xff]), Buffer.from(suffix)]));
   runBoth(dir, file, 1);
+}));
+
+test('both CLIs bind output to the exact record snapshot without changing acceptance', () => fixture((dir, file) => {
+  writeFileSync(file, template);
+  const first = runBoth(dir, file, 2);
+  assert.equal(first.length, 2);
+  assert.equal(first[0], first[1]);
+  // A harmless byte-only change still identifies a different reviewed snapshot.
+  writeFileSync(file, Buffer.concat([template, Buffer.from(' ')]));
+  const second = runBoth(dir, file, 2);
+  assert.equal(second[0], second[1]);
+  assert.notEqual(first[0], second[0]);
 }));

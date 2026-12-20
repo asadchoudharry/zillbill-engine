@@ -1,4 +1,4 @@
-import { readEvidenceRecord } from './read-local-evidence.mjs';
+import { readEvidenceRecordSnapshot } from './read-local-evidence.mjs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
@@ -171,14 +171,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const requireFull = process.argv.length === 5 && process.argv[4] === '--require-full';
     if (process.argv.length !== 4 && !requireFull) throw new Error('Usage: node validate-deployed-evidence.mjs <local-json-file> <expected-commit-sha> [--require-full]');
-    let record;
+    let snapshot;
     try {
-      record = readEvidenceRecord(process.argv[2]);
+      snapshot = readEvidenceRecordSnapshot(process.argv[2]);
     } catch {
       reject('record.readOrParse');
     }
-    const result = validateDeployedEvidence(record, process.argv[3], { requireFull });
-    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    const result = validateDeployedEvidence(snapshot.record, process.argv[3], { requireFull });
+    process.stdout.write(JSON.stringify({ ...result, recordSha256: snapshot.recordSha256 }, null, 2) + '\n');
     process.exitCode = result.claimStatus === 'PASS' ? 0 : result.claimStatus === 'FAIL' ? 1 : 2;
   } catch (error) {
     // Only errors emitted by the schema validator are allowed out.
