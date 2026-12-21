@@ -37,3 +37,35 @@ jobs:
           browser-tests/guard-tests/full-deployed-evidence.test.mjs
           browser-tests/guard-tests/deployed-evidence-artifacts.test.mjs
           browser-tests/guard-tests/evidence-record-input.test.mjs
+      - name: Record successful offline gate summary
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          const sha256 = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+          const summary = {
+            schemaVersion: 1,
+            scope: 'offline-synthetic-evidence-only',
+            repository: process.env.GITHUB_REPOSITORY,
+            candidateSha: process.env.GITHUB_SHA,
+            workflowRunId: process.env.GITHUB_RUN_ID,
+            workflowRunAttempt: process.env.GITHUB_RUN_ATTEMPT,
+            workflowSha256: sha256('.github/workflows/zillbill-evidence-documents.yml'),
+            blankManifestSha256: sha256('docs/testing/SESSION_BROWSER_EVIDENCE_TEMPLATE.json'),
+            offlineEvidenceGuards: 'PASS',
+            deployedAcceptance: 'NOT RUN',
+            releaseReadiness: 'NOT READY'
+          };
+          writeFileSync(join(process.env.RUNNER_TEMP, 'zillbill-offline-evidence-summary.json'),
+            JSON.stringify(summary, null, 2) + '\n', { flag: 'wx' });
+          NODE
+      - name: Retain redacted offline gate proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: zillbill-offline-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/zillbill-offline-evidence-summary.json
+          if-no-files-found: error
+          retention-days: 30
