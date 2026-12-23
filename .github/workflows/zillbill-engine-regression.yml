@@ -68,8 +68,10 @@ jobs:
             TestAuthSessionLogoutIsolationAcrossHandlers/json
             TestAuthSessionLogoutIsolationAcrossHandlers/postgres
             TestJSONPasswordChangeCorruptionPreservesAllSessions
+            TestJSONExpiredCleanupDoesNotDeleteRefreshedSessionSnapshot
+            TestPostgresExpiredCleanupDoesNotDeleteRefreshedSessionSnapshot
           )
-          pattern='^(TestPostgresAuthTokenIssueStatementRollback|TestAuthTokenIssueJSONRollbackParity|TestAuthSessionLogoutIsolationAcrossHandlers|TestJSONPasswordChangeCorruptionPreservesAllSessions)$'
+          pattern='^(TestPostgresAuthTokenIssueStatementRollback|TestAuthTokenIssueJSONRollbackParity|TestAuthSessionLogoutIsolationAcrossHandlers|TestJSONPasswordChangeCorruptionPreservesAllSessions|TestJSONExpiredCleanupDoesNotDeleteRefreshedSessionSnapshot|TestPostgresExpiredCleanupDoesNotDeleteRefreshedSessionSnapshot)$'
           overall=0
           for mode in standard race; do
             log="test-evidence/auth/$mode.log"
