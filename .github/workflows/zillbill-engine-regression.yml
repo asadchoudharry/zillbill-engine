@@ -70,8 +70,33 @@ jobs:
             TestJSONPasswordChangeCorruptionPreservesAllSessions
             TestJSONExpiredCleanupDoesNotDeleteRefreshedSessionSnapshot
             TestPostgresExpiredCleanupDoesNotDeleteRefreshedSessionSnapshot
+            # B11: expiry cleanup, failure handling, concurrent credential change and stale cache.
+            TestSessionCookieDuplicateOrderingFallsBackOnlyAfterGenuineAbsence
+            TestConcurrentExpiredSessionCleanupIsIdempotent
+            TestExpiredSessionCleanupStorageFailureReturns503
+            TestPostgresExpiredSessionCleanupFailureReturns503AndRetainsRow
+            TestJSONConcurrentExpiredCleanupAndPasswordChangePreserveCurrentSession
+            TestPostgresConcurrentExpiredCleanupAndPasswordChangeSerializePerAccount
+            TestJSONExpiredDurableSessionCannotAuthenticateFromStaleCache
+            TestPostgresExpiredDurableSessionCannotAuthenticateFromStaleCache
+            # B12: concurrent lifecycle ordering, cross-account logout and stale authorization.
+            TestJSONConcurrentMultiAccountLogoutUsesStableSerialization
+            TestPostgresConcurrentMultiAccountLogoutUsesStableAdvisoryLockOrder
+            TestJSONConcurrentIndividualAndBulkRevocationSerialize
+            TestPostgresConcurrentIndividualAndBulkRevocationSerialize
+            TestJSONConcurrentLoginAndBulkRevocationBothOrders
+            TestPostgresConcurrentLoginAndBulkRevocationBothOrders
+            TestJSONConcurrentLoginAndIndividualRevocationBothOrders
+            TestPostgresConcurrentLoginAndIndividualRevocationBothOrders
+            TestJSONConcurrentSessionCreateAndLogoutSerializeForSameCookie
+            TestPostgresConcurrentSessionCreateAndLogoutSerializeForSameCookie
+            TestJSONRevokedDurableSessionCannotAuthenticateFromStaleCache
+            TestPostgresRevokedDurableSessionCannotAuthenticateFromStaleCache
           )
-          pattern='^(TestPostgresAuthTokenIssueStatementRollback|TestAuthTokenIssueJSONRollbackParity|TestAuthSessionLogoutIsolationAcrossHandlers|TestJSONPasswordChangeCorruptionPreservesAllSessions|TestJSONExpiredCleanupDoesNotDeleteRefreshedSessionSnapshot|TestPostgresExpiredCleanupDoesNotDeleteRefreshedSessionSnapshot)$'
+          # The required outcomes are the single source for the top-level selector.
+          # Include each parent once; Go runs its required subtests as well.
+          pattern=$(printf '%s\n' "${required[@]}" | cut -d/ -f1 | sort -u | paste -sd '|' -)
+          pattern="^(${pattern})$"
           overall=0
           for mode in standard race; do
             log="test-evidence/auth/$mode.log"
