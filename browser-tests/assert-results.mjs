@@ -14,7 +14,7 @@ export const mockTitles = [
   'B02 mock rejected login creates no session or identity disclosure',
   'B03 mock reload and second tab retain the same session',
   'B08 mock password change preserves current and rejects old credentials',
-  'B09 mock storage failures preserve cookies and sessions until recovery',
+  'B09 mock storage failures roll back and each management retry commits',
   'B10 mock sibling origins share authenticated domain session and logout',
   'B11 mock expiry cleanup outage and stale snapshot preserve refreshed sessions',
   'B12 mock concurrent logout and revocation cannot resurrect sessions'

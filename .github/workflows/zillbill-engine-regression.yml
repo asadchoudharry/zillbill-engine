@@ -44,7 +44,7 @@ jobs:
           cache: true
       - name: Format changed Go files
         run: |
-          gofmt -w internal/engine/engine.go internal/engine/postgres.go internal/engine/auth_recovery.go internal/engine/ownauth.go internal/engine/postgres_test.go internal/engine/admin_demo_status_test.go internal/engine/customer_workspace_consistency_test.go internal/engine/admin_list_snapshot_test.go internal/engine/admin_overview_test.go internal/engine/tenant_host_resolution_test.go internal/engine/workspace_lookup_test.go internal/engine/session_management.go internal/engine/auth_session_plan_regression_test.go internal/engine/auth_recovery_test.go internal/engine/customer.go internal/engine/session_management.go internal/engine/password_change_atomicity_test.go
+          gofmt -w internal/engine/engine.go internal/engine/postgres.go internal/engine/auth_recovery.go internal/engine/ownauth.go internal/engine/postgres_test.go internal/engine/admin_demo_status_test.go internal/engine/customer_workspace_consistency_test.go internal/engine/admin_list_snapshot_test.go internal/engine/admin_overview_test.go internal/engine/tenant_host_resolution_test.go internal/engine/workspace_lookup_test.go internal/engine/session_management.go internal/engine/auth_session_plan_regression_test.go internal/engine/auth_recovery_test.go internal/engine/customer.go internal/engine/session_management.go internal/engine/password_change_atomicity_test.go internal/engine/auth_password_change_recovery_test.go
           git diff --check
       - name: Go vet
         run: go vet ./...
@@ -92,6 +92,36 @@ jobs:
             TestPostgresConcurrentSessionCreateAndLogoutSerializeForSameCookie
             TestJSONRevokedDurableSessionCannotAuthenticateFromStaleCache
             TestPostgresRevokedDurableSessionCannotAuthenticateFromStaleCache
+            # B08: password transition, rollback and durable recovery.
+            TestCustomerAccountManagement
+            TestCustomerAccountManagementPostgres
+            TestJSONPasswordChangeSaveFailureRestoresPasswordAndSessions
+            TestPostgresPasswordChangeDeleteFailureRollsBackPasswordAndSessions
+            TestPostgresHTTPPasswordChangeFailureReturns503AndKeepsCurrentCookieSession
+            TestJSONHTTPPasswordChangeSaveFailureReturns503AndRestoresSnapshot
+            TestJSONHTTPPasswordChangeAmbiguousIdentityReturns503WithoutCookieClear
+            TestPostgresHTTPPasswordChangeAmbiguousIdentityReturns503WithoutCookieClear
+            TestJSONConcurrentPasswordChangeAndCreateSerializePerAccount
+            TestPostgresConcurrentPasswordChangeAndCreateSerializePerAccount
+            TestHTTPPasswordChangeRecoveryCommitsOnlyIntendedSessions
+            TestHTTPPasswordChangeRecoveryCommitsOnlyIntendedSessions/json
+            TestHTTPPasswordChangeRecoveryCommitsOnlyIntendedSessions/postgres
+            # B09: HTTP storage failure and preservation of valid state.
+            TestAuthorizationHandlersReturn503OnSessionStoreOutage
+            TestPostgresHTTPLoginSessionPersistenceFailureReturns503WithoutCookie
+            TestPostgresHTTPLoginAttemptPersistenceFailureReturns503WithoutCookie
+            TestJSONHTTPLoginAttemptPersistenceFailureReturns503WithoutCookie
+            TestJSONHTTPAuthMeLastSeenPersistenceFailureReturns503WithoutCookieClear
+            TestPostgresHTTPAuthMeLastSeenPersistenceFailureReturns503WithoutCookieClear
+            TestJSONHTTPIndividualRevokeSaveFailureReturns503AndPreservesRecord
+            TestPostgresHTTPIndividualRevokeFailureReturns503WithoutClearingCookies
+            TestJSONHTTPBulkRevokeSaveFailureReturns503AndRestoresAllSessions
+            TestPostgresHTTPBulkRevokeFailureReturns503AndPreservesAllSessions
+            TestJSONHTTPCurrentSessionRevocationFailurePreservesCookieAndCache
+            TestPostgresHTTPCurrentSessionRevocationFailurePreservesCookieAndCache
+            TestJSONHTTPMultiAccountLogoutSaveFailureRollsBackAllAccounts
+            TestPostgresHTTPMultiAccountLogoutFailureRollsBackAllAccounts
+            TestLogoutSessionLookupStoreOutageReturns503WithoutClearingCookies
           )
           # The required outcomes are the single source for the top-level selector.
           # Include each parent once; Go runs its required subtests as well.

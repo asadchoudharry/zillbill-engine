@@ -127,6 +127,12 @@ test('mock-only rejects the superseded logout-only B09 title', () => {
     : [title, file]);
   assert.throws(() => assertBrowserReport(reportFor(Array(8).fill('passed'), staleCatalog), 'mock-only'));
 });
+test('mock-only rejects the superseded B09 title without individual retry coverage', () => {
+  const staleCatalog = mockTitles.map(([title, file]) => title.startsWith('B09 ')
+    ? ['B09 mock storage failures preserve cookies and sessions until recovery', file]
+    : [title, file]);
+  assert.throws(() => assertBrowserReport(reportFor(Array(8).fill('passed'), staleCatalog), 'mock-only'));
+});
 test('mock-only rejects the superseded expiry-only B11 title', () => {
   const staleCatalog = mockTitles.map(([title, file]) => title.startsWith('B11 ')
     ? ['B11 mock server expiry rejects old cookie and preserves fresh session', file]

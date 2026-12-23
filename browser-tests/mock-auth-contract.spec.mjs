@@ -283,7 +283,7 @@ async function assertUnavailableWithoutCookie(client, path, method, error, body)
   expect(await client.context.cookies(left)).toEqual(before);
 }
 
-test('B09 mock storage failures preserve cookies and sessions until recovery', async ({ browser }) => {
+test('B09 mock storage failures roll back and each management retry commits', async ({ browser }) => {
   // The real login handler distinguishes credential-store failure from
   // session issuance failure. Neither may issue or clear cookies.
   await withModel(browser, async m => {
@@ -359,6 +359,73 @@ test('B09 mock storage failures preserve cookies and sessions until recovery', a
     expect(await currentSession(foreign.page)).toBe(foreignId);
     expect(m.sessions.size).toBe(2);
   });
+
+  // Each failed non-self operation needs its own recovery proof. A 200 alone
+  // is insufficient: the exact requested mutation must commit after retry.
+  for (const operation of ['password', 'bulk', 'individual']) {
+    await withModel(browser, async m => {
+      const [current, first, second, foreign] = await Promise.all(
+        Array.from({ length: 4 }, () => m.client()));
+      const credentials = m.credentials(), foreignCredentials = m.credentials('independent');
+      for (const c of [current, first, second]) assertAuthenticatedView(await m.login(c), m.email);
+      assertAuthenticatedView(await m.login(foreign, foreignCredentials), foreignCredentials.email);
+      const [id, firstId, secondId, foreignId] = await Promise.all(
+        [current, first, second, foreign].map(c => currentSession(c.page)));
+      const cookiesBefore = await Promise.all([current, first, second, foreign].map(c => c.context.cookies(left)));
+      const storedBefore = structuredClone([...m.sessions.entries()]);
+      const next = 'Changed1-' + randomUUID();
+      const path = operation === 'password' ? changePath : operation === 'bulk' ? sessionsPath :
+        sessionsPath + '/' + encodeURIComponent(firstId);
+      const method = operation === 'password' ? 'POST' : 'DELETE';
+      const body = operation === 'password' ? { current_password: credentials.password, new_password: next } : undefined;
+      const expected = operation === 'password' ? { ok: true, other_sessions_revoked: 2 } :
+        operation === 'bulk' ? { revoked: 2, current_session_preserved: true } :
+          { revoked: true, current_session_revoked: false };
+      m.fail('manage-write');
+      await assertUnavailableWithoutCookie(current, path, method,
+        'Account management service unavailable. Please retry.', body);
+      expect([...m.sessions.entries()]).toEqual(storedBefore);
+      expect(m.credentials()).toEqual(credentials);
+      expect(m.credentials('independent')).toEqual(foreignCredentials);
+      for (const c of [current, first, second]) await assertAuthMe(c.page, m.email);
+      await assertAuthMe(foreign.page, foreignCredentials.email);
+      expect(await Promise.all([current, first, second, foreign].map(c => c.context.cookies(left)))).toEqual(cookiesBefore);
+
+      m.fail(false);
+      const response = current.page.waitForResponse(r =>
+        new URL(r.url()).pathname === path && r.request().method() === method);
+      const [result, observed] = await Promise.all([request(current.page, path, method, body), response]);
+      expect(result).toEqual({ status: 200, json: expected });
+      expect((await observed.headersArray()).some(h => h.name.toLowerCase() === 'set-cookie')).toBe(false);
+      const revokedIds = operation === 'individual' ? [firstId] : [firstId, secondId];
+      expect([...m.sessions.entries()]).toEqual(storedBefore.filter(([, row]) => !revokedIds.includes(row.id)));
+      expect(await Promise.all([current, first, second, foreign].map(c => c.context.cookies(left)))).toEqual(cookiesBefore);
+      await assertAuthMe(current.page, m.email);
+      expect(await currentSession(current.page)).toBe(id);
+      await first.page.reload();
+      await assertUnauthenticated(first.page);
+      await second.page.reload();
+      if (operation === 'individual') {
+        await assertAuthMe(second.page, m.email);
+        expect(await currentSession(second.page)).toBe(secondId);
+      } else {
+        await assertUnauthenticated(second.page);
+      }
+      await assertAuthMe(foreign.page, foreignCredentials.email);
+      expect(await currentSession(foreign.page)).toBe(foreignId);
+      expect(m.credentials('independent')).toEqual(foreignCredentials);
+      if (operation === 'password') {
+        const fresh = await m.client();
+        await assertRejectedLogin(fresh, left, await m.login(fresh, credentials));
+        assertAuthenticatedView(await m.login(fresh, { email: credentials.email, password: next }), m.email);
+        await assertAuthMe(fresh.page, m.email);
+      } else {
+        expect(m.credentials()).toEqual(credentials);
+      }
+      const foreignFresh = await m.client();
+      assertAuthenticatedView(await m.login(foreignFresh, foreignCredentials), foreignCredentials.email);
+    });
+  }
 
   await withModel(browser, async m => {
     const c = await m.client();
