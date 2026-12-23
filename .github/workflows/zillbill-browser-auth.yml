@@ -1,10 +1,7 @@
 name: Zill Bill real-browser auth cookie acceptance
 
 on:
-  push:
-    paths:
-      - '.github/workflows/zillbill-browser-auth.yml'
-      - 'browser-tests/**'
+  # Owner-dispatched only: a source push must not launch a credentialed run.
   workflow_dispatch:
 
 permissions:
@@ -12,6 +9,7 @@ permissions:
 
 jobs:
   chromium-session-cookie:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     defaults:
       run:

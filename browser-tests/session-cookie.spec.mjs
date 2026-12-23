@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { validateEnvironment } from './validate-env.mjs';
+import { request, authStatus, assertFreshSession, assertRejectedLogin, assertContinuity } from './auth-contract.mjs';
 
 const baseURL = process.env.ZILLBILL_E2E_BASE_URL;
 const email = process.env.ZILLBILL_E2E_EMAIL;
@@ -32,9 +33,9 @@ test.describe('real Chromium session cookie lifecycle', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password, ...(turnstileToken ? { turnstile_token: turnstileToken } : {}) })
       });
-      return { status: r.status, body: await r.text() };
+      return { status: r.status };
     }, { email, password, turnstileToken });
-    expect(response.status, response.body).toBe(200);
+    expect(response.status, 'login must succeed').toBe(200);
     const cookies = await context.cookies(baseURL);
     const requestHost = new URL(baseURL).hostname.toLowerCase();
     const session = cookies.find(cookie => {
@@ -42,7 +43,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
       const cookieDomain = cookie.domain.replace(/^[.]/, '').toLowerCase();
       return requestHost === cookieDomain || requestHost.endsWith('.' + cookieDomain);
     });
-    expect(session, 'login must establish the production domain session cookie').toBeTruthy();
+    expect(Boolean(session), 'login must establish the production domain session cookie').toBe(true);
     return session.value;
   }
 
@@ -73,14 +74,14 @@ test.describe('real Chromium session cookie lifecycle', () => {
       new URL(request.url()).pathname === '/api/v1/auth/logout');
     const logout = await page.evaluate(async () => {
       const r = await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
-      return { status: r.status, body: await r.text() };
+      return { status: r.status };
     });
     const logoutRequest = await logoutRequestPromise;
     const logoutCookieHeader = (await logoutRequest.allHeaders()).cookie ?? '';
-    expect(logout.status, logout.body).toBe(200);
-    expect(logoutCookieHeader).toContain(staleHostOnlyValue);
-    expect(logoutCookieHeader).toContain(value);
-    expect((await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session')).toHaveLength(0);
+    expect(logout.status, 'logout must succeed').toBe(200);
+    expect(logoutCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + staleHostOnlyValue), 'expected session cookie must be sent').toBe(true);
+    expect(logoutCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + value), 'expected session cookie must be sent').toBe(true);
+    expect((await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session').length).toBe(0);
     const me = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
     expect(me).toBe(401);
   });
@@ -95,7 +96,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
     expect(listed.status).toBe(200);
     const sessions = listed.body.sessions ?? listed.body;
     const current = sessions.find(s => s.current);
-    expect(current, 'session list must identify the current browser session').toBeTruthy();
+    expect(Boolean(current), 'session list must identify the current browser session').toBe(true);
     const staleHostOnlyValue = await addHostOnlyDuplicate(context);
     const beforeRevoke = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
     expect(beforeRevoke).toBe(200);
@@ -105,14 +106,14 @@ test.describe('real Chromium session cookie lifecycle', () => {
       const r = await fetch('/api/v1/customer/sessions/' + encodeURIComponent(id), {
         method: 'DELETE', credentials: 'include'
       });
-      return { status: r.status, body: await r.text() };
+      return { status: r.status };
     }, current.id);
     const revokeRequest = await revokeRequestPromise;
     const revokeCookieHeader = (await revokeRequest.allHeaders()).cookie ?? '';
-    expect(result.status, result.body).toBe(200);
-    expect(revokeCookieHeader).toContain(staleHostOnlyValue);
-    expect(revokeCookieHeader).toContain(value);
-    expect((await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session')).toHaveLength(0);
+    expect(result.status, 'revocation must succeed').toBe(200);
+    expect(revokeCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + staleHostOnlyValue), 'expected session cookie must be sent').toBe(true);
+    expect(revokeCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + value), 'expected session cookie must be sent').toBe(true);
+    expect((await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session').length).toBe(0);
     const me = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
     expect(me).toBe(401);
   });
@@ -127,27 +128,6 @@ test.describe('independent managed-session lifecycle', () => {
   test.beforeAll(() => {
     validateEnvironment();
   });
-
-  async function request(page, pathname, method = 'GET', body) {
-    return page.evaluate(async ({ pathname, method, body }) => {
-      const response = await fetch(pathname, {
-        method, credentials: 'include', redirect: 'error', cache: 'no-store',
-        ...(body === undefined ? {} : {
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        })
-      });
-      let json = null;
-      if (response.headers.get('content-type')?.includes('application/json')) {
-        json = await response.json();
-      }
-      return { status: response.status, json };
-    }, { pathname, method, body });
-  }
-
-  async function authStatus(page) {
-    return (await request(page, '/api/v1/auth/me')).status;
-  }
 
   async function listSessions(page) {
     const result = await request(page, '/api/v1/customer/sessions');
@@ -174,8 +154,26 @@ test.describe('independent managed-session lifecycle', () => {
     'disposable account must contain exactly the sessions created by this test').toBe(true);
   }
 
-  async function withFreshSessions(browser, count, exercise) {
+  async function openDisposablePage(context) {
     const origin = new URL(baseURL).origin;
+    const page = await context.newPage();
+    // The document is a minimal browser fixture; authentication and
+    // managed-session requests still go to the real disposable backend.
+    // No application scripts or third-party origins are loaded.
+    await context.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/' && route.request().isNavigationRequest()) {
+        return route.fulfill({ status: 200, contentType: 'text/html',
+          body: '<!doctype html><title>Disposable session acceptance fixture</title>' });
+      }
+      return route.continue();
+    });
+    await page.goto(origin + '/');
+    return page;
+  }
+
+  async function withFreshSessions(browser, count, exercise) {
     const clients = [];
     try {
       for (let i = 0; i < count; i++) {
@@ -184,21 +182,8 @@ test.describe('independent managed-session lifecycle', () => {
         });
         const client = { context, page: null };
         clients.push(client);
-        const page = await context.newPage();
+        const page = await openDisposablePage(context);
         client.page = page;
-        // The document is a minimal browser fixture; authentication and
-        // managed-session requests still go to the real disposable backend.
-        // No application scripts or third-party origins are loaded.
-        await context.route('**/*', async route => {
-          const url = new URL(route.request().url());
-          if (url.origin !== origin) return route.abort();
-          if (url.pathname === '/' && route.request().isNavigationRequest()) {
-            return route.fulfill({ status: 200, contentType: 'text/html',
-              body: '<!doctype html><title>Disposable session acceptance fixture</title>' });
-          }
-          return route.continue();
-        });
-        await page.goto(origin + '/');
         const loggedIn = await request(page, '/api/v1/auth/login', 'POST', {
           email, password, ...(turnstileToken ? { turnstile_token: turnstileToken } : {})
         });
@@ -229,6 +214,46 @@ test.describe('independent managed-session lifecycle', () => {
         'all disposable browser contexts must close and authenticated sessions must log out').toBe(true);
     }
   }
+
+  test('B01 fresh login creates exactly one correctly scoped session', async ({ browser }) => {
+    await withFreshSessions(browser, 1, async ([client]) => {
+      expect(await assertFreshSession(client, baseURL, '.zillbill.com') === client.id).toBe(true);
+    });
+  });
+
+  test('B02 invalid login rejects without creating a session', async ({ browser }) => {
+    await withFreshSessions(browser, 1, async ([observer]) => {
+      const context = await browser.newContext({ ignoreHTTPSErrors: false, serviceWorkers: 'block' });
+      let page;
+      try {
+        page = await openDisposablePage(context);
+        const result = await request(page, '/api/v1/auth/login', 'POST', {
+          email, password: 'Invalid-' + randomUUID(), ...(turnstileToken ? { turnstile_token: turnstileToken } : {})
+        });
+        await assertRejectedLogin({ page, context }, baseURL, result);
+        await assertOwnedSessions(observer.page, [observer.id]);
+      } finally {
+        try {
+          if (page) {
+            const status = await authStatus(page);
+            if (status === 200) {
+              const result = await request(page, '/api/v1/auth/logout', 'POST');
+              expect(result.status, 'unexpected session must be logged out').toBe(200);
+            } else {
+              expect(status, 'invalid-login context must be unauthenticated before cleanup').toBe(401);
+            }
+          }
+        } finally { await context.close(); }
+      }
+    });
+  });
+
+  test('B03 session survives reload and second tab', async ({ browser }) => {
+    await withFreshSessions(browser, 1, async ([client]) => {
+      await assertContinuity(client, client.id, new URL(baseURL).origin);
+      await assertOwnedSessions(client.page, [client.id]);
+    });
+  });
 
   test('B06 individual revocation invalidates only the selected browser session', async ({ browser }) => {
     await withFreshSessions(browser, 2, async ([current, other]) => {

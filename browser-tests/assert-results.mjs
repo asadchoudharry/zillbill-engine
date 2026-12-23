@@ -1,60 +1,87 @@
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
-if (process.env.ZILLBILL_E2E_B10_ENABLED === 'true') {
-  throw new Error('Deployed B10 acceptance cannot be inferred from hermetic fixture results.');
-}
-const enabled = process.env.ZILLBILL_E2E_ENABLED === 'true';
-const report = JSON.parse(readFileSync('test-results/results.json', 'utf8'));
-
-function collect(suites, output = []) {
-  for (const suite of suites ?? []) {
-    for (const spec of suite.specs ?? []) {
-      for (const test of spec.tests ?? []) {
-        const results = test.results ?? [];
-        const finalResult = results.at(-1);
-        output.push({
-          title: spec.title,
-          status: finalResult?.status ?? (test.status === 'skipped' ? 'skipped' : 'unknown')
-        });
-      }
-    }
-    collect(suite.suites, output);
-  }
-  return output;
-}
-
-const tests = collect(report.suites);
-const passed = tests.filter(test => test.status === 'passed').length;
-const skipped = tests.filter(test => test.status === 'skipped').length;
-const mechanicsTitles = [
-  'Chromium sends both host-only and parent-domain same-name cookies',
-  'B10 fixture isolates host-only cookies and shares parent-domain scope',
-  'B11 fixture expires a short-lived cookie without touching a fresh context',
-  'B12 fixture concurrent browser cookie clearing preserves an independent context'
+export const mechanicsTitles = [
+  ['Chromium sends both host-only and parent-domain same-name cookies', 'cookie-jar-mechanics.spec.mjs'],
+  ...[
+    'B10 fixture isolates host-only cookies and shares parent-domain scope',
+    'B11 fixture expires a short-lived cookie without touching a fresh context',
+    'B12 fixture concurrent browser cookie clearing preserves an independent context'
+  ].map(title => [title, 'cookie-lifecycle-fixtures.spec.mjs'])
 ];
-const appTitles = [
+export const mockTitles = [
+  'B01 mock fresh login establishes one effective session',
+  'B02 mock rejected login creates no session or identity disclosure',
+  'B03 mock reload and second tab retain the same session',
+  'B08 mock password change preserves current and rejects old credentials',
+  'B09 mock unavailable logout retains cookie and session until successful retry',
+  'B10 mock sibling origins share authenticated domain session and logout',
+  'B11 mock server expiry rejects old cookie and preserves fresh session',
+  'B12 mock concurrent logout and revocation cannot resurrect sessions'
+].map(title => [title, 'mock-auth-contract.spec.mjs']);
+export const appTitles = [
   'logout sends duplicate cookies and clears host-only plus parent-domain entries',
   'revoking the current managed session clears both cookie scopes',
+  'B01 fresh login creates exactly one correctly scoped session',
+  'B02 invalid login rejects without creating a session',
+  'B03 session survives reload and second tab',
   'B06 individual revocation invalidates only the selected browser session',
   'B07 bulk revocation preserves the current browser and invalidates both other sessions'
-];
-const expectedTitles = [...mechanicsTitles, ...appTitles];
-const expectedTotal = expectedTitles.length;
-const distinctTitles = new Set(tests.map(test => test.title));
-if (distinctTitles.size !== expectedTotal || expectedTitles.some(title => !distinctTitles.has(title))) {
-  throw new Error('Browser acceptance result titles are missing, duplicated or unexpected.');
+].map(title => [title, 'session-cookie.spec.mjs']);
+
+function reject() {
+  throw new Error('Browser acceptance results are incomplete or inconsistent with expected scope.');
 }
 
-if (tests.length !== expectedTotal) {
-  throw new Error(`Expected exactly ${expectedTotal} browser tests; discovered ${tests.length}.`);
+// Validate individual records, exact file/title identity and reporter totals.
+// A passing mocked result can never substitute for an application record.
+export function assertBrowserReport(report, mode) {
+  if (!['enabled', 'disabled', 'mock-only'].includes(mode)) reject();
+  const expected = new Map();
+  for (const [title, file] of mode === 'mock-only' ? mockTitles : [...mechanicsTitles, ...mockTitles]) {
+    expected.set(title, { file, skipped: false });
+  }
+  if (mode !== 'mock-only') {
+    for (const [title, file] of appTitles) expected.set(title, { file, skipped: mode === 'disabled' });
+  }
+  const skipped = [...expected.values()].filter(x => x.skipped).length;
+  const passed = expected.size - skipped;
+  const stats = report?.stats;
+  if (!stats || stats.expected !== passed || stats.skipped !== skipped ||
+      stats.flaky !== 0 || stats.unexpected !== 0 || !Array.isArray(report.errors) ||
+      report.errors.length !== 0 || !Array.isArray(report.suites)) reject();
+  const seen = new Set();
+  const pending = [...report.suites];
+  while (pending.length) {
+    const suite = pending.pop();
+    if (!suite || typeof suite !== 'object' || Array.isArray(suite) ||
+        (suite.specs !== undefined && !Array.isArray(suite.specs)) ||
+        (suite.suites !== undefined && !Array.isArray(suite.suites))) reject();
+    pending.push(...(suite.suites ?? []));
+    for (const spec of suite.specs ?? []) {
+      const target = expected.get(spec?.title);
+      if (!target || seen.has(spec.title) || spec.file !== target.file || spec.ok !== true ||
+          !Array.isArray(spec.tests) || spec.tests.length !== 1) reject();
+      const [test] = spec.tests;
+      if (test?.status !== (target.skipped ? 'skipped' : 'expected') ||
+          test.expectedStatus !== (target.skipped ? 'skipped' : 'passed') ||
+          !Array.isArray(test.results) || test.results.length !== 1 ||
+          test.results[0]?.status !== (target.skipped ? 'skipped' : 'passed')) reject();
+      seen.add(spec.title);
+    }
+  }
+  if (seen.size !== expected.size) reject();
+  return { passed, skipped };
 }
-if (enabled && (passed !== expectedTotal || skipped !== 0)) {
-  throw new Error(`E2E enabled requires all ${expectedTotal} tests passed with zero skips; passed=${passed}, skipped=${skipped}.`);
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.env.ZILLBILL_E2E_B10_ENABLED === 'true') {
+    throw new Error('Deployed B10 acceptance cannot be inferred from hermetic fixture results.');
+  }
+  const enabled = process.env.ZILLBILL_E2E_ENABLED === 'true';
+  const report = JSON.parse(readFileSync('test-results/results.json', 'utf8'));
+  const { passed, skipped } = assertBrowserReport(report, enabled ? 'enabled' : 'disabled');
+  process.stdout.write('Browser suite summary: ' + passed + ' passed, ' + skipped +
+    ' skipped; 4 mechanics fixtures, 8 mock contract fixtures, 7 owner-gated application scenarios. ' +
+    'Full B01–B12 deployed acceptance requires independent evidence.\n');
 }
-if (!enabled && (passed !== mechanicsTitles.length || skipped !== appTitles.length ||
-    tests.some(test => test.status !== (mechanicsTitles.includes(test.title) ? 'passed' : 'skipped')))) {
-  throw new Error(`E2E disabled requires all mechanics fixtures PASS and exactly ${appTitles.length} app skips; passed=${passed}, skipped=${skipped}.`);
-}
-process.stdout.write(enabled
-  ? 'Browser suite summary: 8 passed, 0 skipped (4 synthetic fixtures and 4 application scenarios; not full B01–B12 acceptance).\n'
-  : 'Browser mechanics summary: 4 passed, 4 owner-gated application tests skipped; B10–B12 deployed acceptance NOT RUN.\n');

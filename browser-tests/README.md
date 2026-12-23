@@ -22,10 +22,10 @@ Use a dedicated disposable HTTPS Zill Bill tenant host in the form `e2e-<isolate
 
 ## Skip-to-run conditions
 
-- If `ZILLBILL_E2E_ENABLED` is not exactly `true`, all four application tests are skipped intentionally. All four credential-free Chromium mechanics fixtures still run.
+- If `ZILLBILL_E2E_ENABLED` is not exactly `true`, all seven application tests are skipped intentionally. All four credential-free Chromium mechanics fixtures and eight mocked auth-contract fixtures still run.
 - If the variable is `true`, all three secrets and disposable-account confirmation must be present or the workflow fails during preflight before launching Chromium against the app.
 - The base URL must be HTTPS and its hostname must begin `e2e-` and end in `.zillbill.com` (for example, a dedicated `e2e-...` tenant). This is required because the engine's auth cookie is scoped to `.zillbill.com`; unrelated host domains cannot exercise the real cookie scope. The hostname must route to an isolated disposable backend, not production. Use the origin URL only (no embedded credentials, nonstandard port, path, query or fragment).
-- After configuration, push a change under `.github/workflows/zillbill-browser-auth.yml` or `browser-tests/**`, or manually dispatch the workflow. No secret values are required in chat.
+- After configuration, Muse must manually dispatch the authenticated workflow on the selected exact candidate. Source pushes do not automatically launch credentialed tests; the isolated fixture workflow runs the credential-free checks. No secret values are required in chat.
 
 ## Application acceptance assertions
 
@@ -40,6 +40,14 @@ Use a dedicated disposable HTTPS Zill Bill tenant host in the form `e2e-<isolate
 
 Before either operation, the list must contain exactly the sessions created by the test; unexpected sessions fail the test before revocation. Use a dedicated account with no concurrent users or workflows. Each new context is closed and any remaining authenticated test session logged out. B06/B07 use strict HTTPS and a minimal browser document with real same-origin API calls, not a mocked backend.
 
+## Browser contract extension (source preparation)
+
+B01, B02 and B03 now have owner-gated application API scenarios using the same assertions as the intercepted browser fixtures. They validate one effective session and strict cookie attributes, generic invalid-credential rejection with no extra session, and session identity continuity after reload and a second tab. They use a minimal same-origin document, not UI landing/selector assertions. B02 uses a single wrong-password attempt on the dedicated disposable account; confirm the account's lockout budget and reset state before dispatch. Each case requires an otherwise session-free account and verified cleanup.
+
+The separate `mock-auth-contract.spec.mjs` suite covers B01–B03, B08–B12 with a deterministic in-memory HTTP model on reserved `.test` origins. All requests are intercepted; unknown requests abort. These scenarios check the browser/API assertion plumbing, not engine storage or application UI. B08 models password-change session retention, B09 models HTTP 503 plus successful retry with no premature cookie clearing, B10 models sibling origin identity and logout, B11 models server-side expiration and fresh-session isolation, B12 models parallel independent session lifecycle and stale-cookie rejection. The model is not a backend implementation or a failure-injection endpoint.
+
+The isolated workflow separately retains a four-mechanics summary and an eight-mocked-contract summary, each with exact candidate identity and distinct scope. No credentials, live targets, deployment commands or acceptance claims are included. B08–B12 still require owner-approved actual environment controls and independent deployed evidence; the B10 opt-in guard remains fail closed.
+
 ## Evidence retention
 
 - Playwright tracing is enabled for synthetic cookie mechanics only; disabled at the application-test file scope to avoid recording credentials or session identifiers. Application tests require valid HTTPS certificates.
@@ -53,8 +61,8 @@ Before either operation, the list must contain exactly the sessions created by t
 - The Playwright application tests skip only when `ZILLBILL_E2E_ENABLED` is not exactly `true`.
 - When enabled, missing base URL/email/password, missing disposable-account confirmation or a URL outside the isolated HTTPS `e2e-*.zillbill.com` namespace fails in both workflow preflight and Playwright `beforeAll`; missing config cannot turn enabled tests into skipped tests.
 - `npm run test:ci` validates the JSON result after Playwright exits:
-  - Disabled mode: exactly 8 tests discovered, 4 passed synthetic mechanics fixtures, 4 intentional app skips.
-  - Enabled mode: exactly 8 tests discovered, all 8 passed, zero skipped (not full B01–B12 acceptance).
+  - Disabled mode: exactly 19 tests discovered, 12 passed credential-free fixtures (4 mechanics and 8 mock contracts), 7 intentional app skips.
+  - Enabled mode: exactly 19 tests discovered, all 19 passed, zero skipped (not full B01–B12 acceptance).
 - A failed assertion, unexpected skip, missing/duplicate scenario title, or test-count drift fails the workflow. The artifact upload still runs through `if: always()`.
 - No secrets or test values are emitted by the assertion script.
 

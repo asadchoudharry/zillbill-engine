@@ -10,6 +10,11 @@ on:
       - 'browser-tests/playwright.config.mjs'
       - 'browser-tests/cookie-jar-mechanics.spec.mjs'
       - 'browser-tests/cookie-lifecycle-fixtures.spec.mjs'
+      - 'browser-tests/mock-auth-contract.spec.mjs'
+      - 'browser-tests/auth-contract.mjs'
+      - 'browser-tests/assert-results.mjs'
+      - 'browser-tests/guard-tests/guards.test.mjs'
+      - 'browser-tests/validate-env.mjs'
   workflow_dispatch:
 
 permissions:
@@ -28,6 +33,8 @@ jobs:
           node-version: 22
       - name: Test isolated fixture evidence guard
         run: node --test .github/scripts/zillbill-isolated-fixture-report.test.mjs
+      - name: Test acceptance report and preflight guards without credentials
+        run: node --test browser-tests/guard-tests/guards.test.mjs
       - name: Prepare only committed synthetic fixtures
         shell: bash
         run: |
@@ -35,6 +42,7 @@ jobs:
           mkdir "$RUNNER_TEMP/zillbill-browser-fixtures"
           cp browser-tests/package.json browser-tests/playwright.config.mjs \
             browser-tests/cookie-jar-mechanics.spec.mjs browser-tests/cookie-lifecycle-fixtures.spec.mjs \
+            browser-tests/mock-auth-contract.spec.mjs browser-tests/auth-contract.mjs \
             "$RUNNER_TEMP/zillbill-browser-fixtures/"
       - name: Install fixture dependencies and Chromium
         shell: bash
@@ -86,5 +94,48 @@ jobs:
         with:
           name: zillbill-browser-fixtures-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/zillbill-browser-fixture-summary.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Run mocked auth contract scenarios only
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/zillbill-browser-fixtures"
+          npx --no-install playwright test mock-auth-contract.spec.mjs \
+            --reporter=json --trace=off > "$RUNNER_TEMP/zillbill-mock-auth-results.json"
+      - name: Verify and record redacted mocked contract result
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { assertBrowserReport } from './browser-tests/assert-results.mjs';
+          const report = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP,
+            'zillbill-mock-auth-results.json'), 'utf8'));
+          const { passed, skipped } = assertBrowserReport(report, 'mock-only');
+          const summary = {
+            schemaVersion: 1,
+            scope: 'mock-auth-contracts-only',
+            repository: process.env.GITHUB_REPOSITORY,
+            candidateSha: process.env.GITHUB_SHA,
+            workflowRunId: process.env.GITHUB_RUN_ID,
+            workflowRunAttempt: process.env.GITHUB_RUN_ATTEMPT,
+            workflowSha256: createHash('sha256').update(readFileSync('.github/workflows/zillbill-browser-fixtures.yml')).digest('hex'),
+            mockContractsPassed: passed,
+            mockContractsSkipped: skipped,
+            mockContracts: 'PASS',
+            applicationBrowserAcceptance: 'NOT RUN',
+            deployedAcceptance: 'NOT RUN',
+            releaseReadiness: 'NOT READY'
+          };
+          writeFileSync(join(process.env.RUNNER_TEMP, 'zillbill-mock-auth-summary.json'),
+            JSON.stringify(summary, null, 2) + '\n', { flag: 'wx' });
+          NODE
+      - name: Retain redacted mock-contract proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: zillbill-mock-auth-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/zillbill-mock-auth-summary.json
           if-no-files-found: error
           retention-days: 30
