@@ -121,6 +121,12 @@ test('B10 opt-in cannot be mistaken for deployed acceptance', () => {
     assert.match(r.stderr, /Deployed B10 acceptance/);
   });
 });
+test('mock-only rejects the superseded logout-only B09 title', () => {
+  const staleCatalog = mockTitles.map(([title, file]) => title.startsWith('B09 ')
+    ? ['B09 mock unavailable logout retains cookie and session until successful retry', file]
+    : [title, file]);
+  assert.throws(() => assertBrowserReport(reportFor(Array(8).fill('passed'), staleCatalog), 'mock-only'));
+});
 test('mock-only accepts exactly eight named records', () => {
   assert.deepEqual(assertBrowserReport(reportFor(Array(8).fill('passed'), mockTitles), 'mock-only'),
     { passed: 8, skipped: 0 });

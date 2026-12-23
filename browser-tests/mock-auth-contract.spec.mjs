@@ -72,8 +72,14 @@ async function withModel(browser, exercise) {
       if (path === loginPath && method === 'POST') {
         const body = req.postDataJSON();
         const address = body.email.trim().toLowerCase();
+        if (unavailable === 'login-attempt') {
+          return status(route, 503, { error: 'Login service unavailable. Please retry.' });
+        }
         if (!passwords.has(address) || body.password !== passwords.get(address)) {
           return status(route, 401, { error: 'Email or password is incorrect.' });
+        }
+        if (unavailable === 'login-issue') {
+          return status(route, 503, { error: 'Session service unavailable. Please retry.' });
         }
         const issued = randomUUID();
         const session = { id: randomUUID(), email: address, expires: now + 100 };
@@ -116,11 +122,17 @@ async function withModel(browser, exercise) {
           return status(route, 400, { error: 'password must be 10 to 256 characters with upper, lower and a number' });
         }
         if (body.current_password !== passwords.get(address)) return status(route, 401, { error: 'current password is incorrect' });
+        if (unavailable === 'manage-write') {
+          return status(route, 503, { error: 'Account management service unavailable. Please retry.' });
+        }
         passwords.set(address, next);
         const count = revokeOthers(address, token);
         return status(route, 200, { ok: true, other_sessions_revoked: count });
       }
       if (path === sessionsPath && method === 'DELETE') {
+        if (unavailable === 'manage-write') {
+          return status(route, 503, { error: 'Account management service unavailable. Please retry.' });
+        }
         const count = revokeOthers(address, token);
         return status(route, 200, { revoked: count, current_session_preserved: true });
       }
@@ -128,6 +140,9 @@ async function withModel(browser, exercise) {
         const id = decodeURIComponent(path.slice(sessionsPath.length + 1));
         const selected = owned(address).find(([, s]) => s.id === id);
         if (!selected) return status(route, 404, { error: 'Active session not found.' });
+        if (unavailable === 'manage-write') {
+          return status(route, 503, { error: 'Account management service unavailable. Please retry.' });
+        }
         const isCurrent = selected[0] === token;
         sessions.delete(selected[0]);
         return status(route, 200, { revoked: true, current_session_revoked: isCurrent }, isCurrent ? clear : null);
@@ -235,7 +250,99 @@ test('B08 mock password change preserves current and rejects old credentials', a
   });
 });
 
-test('B09 mock unavailable logout retains cookie and session until successful retry', async ({ browser }) => {
+// Unlike fetch's response.headers, Playwright's intercepted response can
+// observe Set-Cookie. Checking the jar alone would miss a redundant clear
+// header on a context with no cookie.
+async function assertUnavailableWithoutCookie(client, path, method, error, body) {
+  const before = await client.context.cookies(left);
+  const response = client.page.waitForResponse(r =>
+    new URL(r.url()).pathname === path && r.request().method() === method);
+  const [result, observed] = await Promise.all([
+    request(client.page, path, method, body), response
+  ]);
+  expect(result).toEqual({ status: 503, json: { error } });
+  expect((await observed.headersArray()).some(h => h.name.toLowerCase() === 'set-cookie'),
+    'failed durable operation must not emit Set-Cookie').toBe(false);
+  expect(await client.context.cookies(left)).toEqual(before);
+}
+
+test('B09 mock storage failures preserve cookies and sessions until recovery', async ({ browser }) => {
+  // The real login handler distinguishes credential-store failure from
+  // session issuance failure. Neither may issue or clear cookies.
+  await withModel(browser, async m => {
+    const existing = await m.client(), fresh = await m.client();
+    const credentials = m.credentials();
+    assertAuthenticatedView(await m.login(existing), m.email);
+    const id = await assertFreshSession(existing, left, domain, m.email);
+    const storedBefore = structuredClone([...m.sessions.entries()]);
+    for (const [mode, body, error] of [
+      ['login-attempt', { ...credentials, password: 'wrong' }, 'Login service unavailable. Please retry.'],
+      ['login-attempt', credentials, 'Login service unavailable. Please retry.'],
+      ['login-issue', credentials, 'Session service unavailable. Please retry.']
+    ]) {
+      m.fail(mode);
+      await assertUnavailableWithoutCookie(fresh, loginPath, 'POST', error, body);
+      await assertUnavailableWithoutCookie(existing, loginPath, 'POST', error, body);
+      expect([...m.sessions.entries()]).toEqual(storedBefore);
+      await assertUnauthenticated(fresh.page);
+      await assertAuthMe(existing.page, m.email);
+      expect(await currentSession(existing.page)).toBe(id);
+      m.fail(false);
+    }
+    assertAuthenticatedView(await m.login(fresh), m.email);
+    const newId = await currentSession(fresh.page);
+    expect(newId !== id).toBe(true);
+    expect(m.sessions.size).toBe(2);
+  });
+
+  // The account-management routes share their service-unavailable mapping,
+  // but a failed current-session revoke must also retain both cookie scopes.
+  await withModel(browser, async m => {
+    const current = await m.client(), sibling = await m.client(), foreign = await m.client();
+    const credentials = m.credentials(), foreignCredentials = m.credentials('independent');
+    assertAuthenticatedView(await m.login(current), m.email);
+    assertAuthenticatedView(await m.login(sibling), m.email);
+    assertAuthenticatedView(await m.login(foreign, foreignCredentials), foreignCredentials.email);
+    const id = await currentSession(current.page), otherId = await currentSession(sibling.page);
+    const foreignId = await currentSession(foreign.page);
+    await current.context.addCookies([{ name, value: 'stale-' + randomUUID(), url: left,
+      secure: true, httpOnly: true, sameSite: 'Lax' }]);
+    const snapshot = structuredClone([...m.sessions.entries()]);
+    const cookies = await Promise.all([current, sibling, foreign].map(c => c.context.cookies(left)));
+    expect(cookies[0].filter(c => c.name === name)).toHaveLength(2);
+    const next = 'Changed1-' + randomUUID();
+    const change = { current_password: credentials.password, new_password: next };
+    const serviceError = 'Account management service unavailable. Please retry.';
+    m.fail('manage-write');
+    for (const [path, method, body] of [
+      [sessionsPath + '/' + encodeURIComponent(otherId), 'DELETE'],
+      [sessionsPath, 'DELETE'],
+      [changePath, 'POST', change],
+      [sessionsPath + '/' + encodeURIComponent(id), 'DELETE']
+    ]) {
+      await assertUnavailableWithoutCookie(current, path, method, serviceError, body);
+      expect([...m.sessions.entries()]).toEqual(snapshot);
+      expect(m.credentials()).toEqual(credentials);
+      expect(m.credentials('independent')).toEqual(foreignCredentials);
+      expect(await Promise.all([current, sibling, foreign].map(c => c.context.cookies(left)))).toEqual(cookies);
+      await assertAuthMe(current.page, m.email);
+      await assertAuthMe(sibling.page, m.email);
+      await assertAuthMe(foreign.page, foreignCredentials.email);
+    }
+    m.fail(false);
+    // Retry the failed self-revocation: clear both scopes, revoke only this
+    // token, and preserve the sibling and unrelated account.
+    const selfRevoke = await request(current.page, sessionsPath + '/' + encodeURIComponent(id), 'DELETE');
+    expect(selfRevoke).toEqual({ status: 200, json: { revoked: true, current_session_revoked: true } });
+    await assertSessionCookiesCleared(current.context, left);
+    await assertUnauthenticated(current.page);
+    await assertAuthMe(sibling.page, m.email);
+    expect(await currentSession(sibling.page)).toBe(otherId);
+    await assertAuthMe(foreign.page, foreignCredentials.email);
+    expect(await currentSession(foreign.page)).toBe(foreignId);
+    expect(m.sessions.size).toBe(2);
+  });
+
   await withModel(browser, async m => {
     const c = await m.client();
     assertAuthenticatedView(await m.login(c), m.email);
@@ -275,12 +382,9 @@ test('B09 mock unavailable logout retains cookie and session until successful re
     const storedBefore = structuredClone([...m.sessions.entries()]);
     for (const mode of ['lookup', 'delete']) {
       m.fail(mode);
-      const failed = await request(c.page, logoutPath, 'POST');
-      expect(failed).toEqual({ status: 503, json: { error: 'Could not log out. Please retry.' } });
+      await assertUnavailableWithoutCookie(c, logoutPath, 'POST', 'Could not log out. Please retry.');
       if (mode === 'lookup') {
-        expect(await request(c.page, '/api/v1/auth/me')).toEqual({
-          status: 503, json: { error: 'Session service unavailable. Please retry.' }
-        });
+        await assertUnavailableWithoutCookie(c, '/api/v1/auth/me', 'GET', 'Session service unavailable. Please retry.');
       } else {
         await assertAuthMe(c.page, m.email);
       }
