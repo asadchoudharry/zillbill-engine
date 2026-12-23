@@ -656,16 +656,20 @@ func (s *Store) changeCustomerPassword(ctx context.Context, email, currentPasswo
 	if ok, _ := verifyPassword(user.PasswordHash, currentPassword); !ok {
 		return 0, errCurrentPassword
 	}
+	// Validate every session before mutating either the identity or the map.
+	// Map iteration order is unspecified: discovering a corrupt record after
+	// deleting another session must never leave a partial password transition.
+	for _, v := range s.Sessions {
+		if v == nil {
+			return 0, errAuthStoreUnavailable
+		}
+	}
 	old := *user
 	removed := map[string]*StoredSession{}
 	user.PasswordHash = newHash
 	user.FailedAttempts = 0
 	user.LockedUntil = nil
 	for key, v := range s.Sessions {
-		if v == nil {
-			*user = old
-			return 0, errAuthStoreUnavailable
-		}
 		if normalizeEmail(v.Email) == email && key != currentHash {
 			removed[key] = v
 			delete(s.Sessions, key)

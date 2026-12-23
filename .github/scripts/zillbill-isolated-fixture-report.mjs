@@ -34,7 +34,9 @@ export function assertIsolatedFixtureReport(report) {
       const [test] = spec.tests;
       if (!test || test.expectedStatus !== 'passed' || test.status !== 'expected' ||
           !Array.isArray(test.results) || test.results.length !== 1 ||
-          test.results[0]?.status !== 'passed') reject();
+          test.results[0]?.status !== 'passed' || test.results[0].retry !== 0 ||
+          !Array.isArray(test.results[0].errors) || test.results[0].errors.length !== 0 ||
+          test.results[0].error != null) reject();
       seen.add(spec.title);
     }
   }

@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { validateEnvironment } from './validate-env.mjs';
-import { request, authStatus, assertFreshSession, assertRejectedLogin, assertContinuity } from './auth-contract.mjs';
+import { request, authStatus, assertFreshSession, assertRejectedLogin, assertContinuity, assertAuthenticatedView, assertAuthMe, assertLogout } from './auth-contract.mjs';
 
 const baseURL = process.env.ZILLBILL_E2E_BASE_URL;
 const email = process.env.ZILLBILL_E2E_EMAIL;
@@ -187,8 +187,8 @@ test.describe('independent managed-session lifecycle', () => {
         const loggedIn = await request(page, '/api/v1/auth/login', 'POST', {
           email, password, ...(turnstileToken ? { turnstile_token: turnstileToken } : {})
         });
-        expect(loggedIn.status, 'disposable login must succeed').toBe(200);
-        expect(await authStatus(page)).toBe(200);
+        assertAuthenticatedView(loggedIn, email);
+        await assertAuthMe(page, email);
         client.id = await currentId(page);
       }
       const ids = clients.map(client => client.id);
@@ -201,7 +201,7 @@ test.describe('independent managed-session lifecycle', () => {
             const status = await authStatus(page);
             if (status === 200) {
               const result = await request(page, '/api/v1/auth/logout', 'POST');
-              if (result.status !== 200) throw new Error('Disposable session logout failed');
+              await assertLogout({ page, context }, baseURL, result);
             } else if (status !== 401) {
               throw new Error('Disposable session cleanup could not determine authentication state');
             }
@@ -217,7 +217,7 @@ test.describe('independent managed-session lifecycle', () => {
 
   test('B01 fresh login creates exactly one correctly scoped session', async ({ browser }) => {
     await withFreshSessions(browser, 1, async ([client]) => {
-      expect(await assertFreshSession(client, baseURL, '.zillbill.com') === client.id).toBe(true);
+      expect(await assertFreshSession(client, baseURL, '.zillbill.com', email) === client.id).toBe(true);
     });
   });
 
@@ -231,6 +231,7 @@ test.describe('independent managed-session lifecycle', () => {
           email, password: 'Invalid-' + randomUUID(), ...(turnstileToken ? { turnstile_token: turnstileToken } : {})
         });
         await assertRejectedLogin({ page, context }, baseURL, result);
+        await assertAuthMe(observer.page, email);
         await assertOwnedSessions(observer.page, [observer.id]);
       } finally {
         try {
@@ -238,7 +239,7 @@ test.describe('independent managed-session lifecycle', () => {
             const status = await authStatus(page);
             if (status === 200) {
               const result = await request(page, '/api/v1/auth/logout', 'POST');
-              expect(result.status, 'unexpected session must be logged out').toBe(200);
+              await assertLogout({ page, context }, baseURL, result);
             } else {
               expect(status, 'invalid-login context must be unauthenticated before cleanup').toBe(401);
             }
@@ -250,7 +251,7 @@ test.describe('independent managed-session lifecycle', () => {
 
   test('B03 session survives reload and second tab', async ({ browser }) => {
     await withFreshSessions(browser, 1, async ([client]) => {
-      await assertContinuity(client, client.id, new URL(baseURL).origin);
+      await assertContinuity(client, client.id, new URL(baseURL).origin, email);
       await assertOwnedSessions(client.page, [client.id]);
     });
   });

@@ -53,7 +53,7 @@ function reportFor(statuses, entries = catalog) {
       file: entries[i]?.[1] ?? 'unexpected.spec.mjs',
       ok: true,
       tests: [{ expectedStatus: status === 'skipped' ? 'skipped' : 'passed',
-        status: status === 'skipped' ? 'skipped' : 'expected', results: [{ status }] }]
+        status: status === 'skipped' ? 'skipped' : 'expected', results: [{ status, retry: 0, errors: [] }] }]
     })) }]
   };
 }
@@ -129,6 +129,11 @@ for (const [label, mutate] of [
   ['aggregate-only', r => { r.suites = []; }],
   ['wrong file', r => { r.suites[0].specs[0].file = 'session-cookie.spec.mjs'; }],
   ['retried test', r => { r.suites[0].specs[0].tests[0].results.unshift({ status: 'failed' }); }],
+  ['nonzero retry index', r => { r.suites[0].specs[0].tests[0].results[0].retry = 1; }],
+  ['missing retry index', r => { delete r.suites[0].specs[0].tests[0].results[0].retry; }],
+  ['hidden result error list', r => { r.suites[0].specs[0].tests[0].results[0].errors = [{ message: 'synthetic' }]; }],
+  ['hidden primary result error', r => { r.suites[0].specs[0].tests[0].results[0].error = { message: 'synthetic' }; }],
+  ['missing result errors', r => { delete r.suites[0].specs[0].tests[0].results[0].errors; }],
   ['expected failure', r => { r.suites[0].specs[0].tests[0].expectedStatus = 'failed'; }],
   ['report error', r => { r.errors.push({ message: 'fixture failure' }); }],
   ['unexpected count', r => { r.stats.unexpected = 1; }],
@@ -145,14 +150,15 @@ test('shared cookie assertion rejects duplicate, host-only or insecure session c
   const { assertCookiePolicy } = await import('../auth-contract.mjs');
   const origin = 'https://e2e-fixture.zillbill.com';
   const valid = { name: 'zillbill_session', domain: '.zillbill.com', path: '/',
-    secure: true, httpOnly: true, sameSite: 'Lax', value: 'synthetic' };
+    secure: true, httpOnly: true, sameSite: 'Lax', value: 'synthetic', expires: Date.now() / 1000 + 3600 };
   const context = cookies => ({ cookies: async () => cookies });
   await assertCookiePolicy(context([valid]), origin, '.zillbill.com');
   for (const cookies of [
     [], [valid, { ...valid, domain: 'e2e-fixture.zillbill.com' }],
     [{ ...valid, domain: 'e2e-fixture.zillbill.com' }],
     [{ ...valid, secure: false }], [{ ...valid, httpOnly: false }],
-    [{ ...valid, sameSite: 'None' }], [{ ...valid, path: '/api' }]
+    [{ ...valid, sameSite: 'None' }], [{ ...valid, path: '/api' }],
+    [{ ...valid, expires: -1 }], [{ ...valid, expires: 1 }]
   ]) await assert.rejects(assertCookiePolicy(context(cookies), origin, '.zillbill.com'),
     /exactly one parent-domain/);
 });
@@ -162,13 +168,55 @@ test('shared rejection assertion fails on identity disclosure, unexpected authen
   const origin = 'https://e2e-fixture.zillbill.com';
   const rejection = { status: 401, json: { error: 'Email or password is incorrect.' } };
   const client = (status, cookies = []) => ({
-    page: { evaluate: async () => ({ status, json: {} }) },
+    page: { evaluate: async () => ({ status, json: { authenticated: status === 200 } }) },
     context: { cookies: async () => cookies }
   });
   await assertRejectedLogin(client(401), origin, rejection);
   await assert.rejects(assertRejectedLogin(client(401), origin,
     { status: 401, json: { ...rejection.json, identity: 'synthetic' } }), /generic error/);
-  await assert.rejects(assertRejectedLogin(client(200), origin, rejection), /must not authenticate/);
+  await assert.rejects(assertRejectedLogin(client(200), origin, rejection), /unauthenticated response must be rejected/);
   await assert.rejects(assertRejectedLogin(client(401, [{name:'zillbill_session'}]), origin, rejection),
     /must not issue a session cookie/);
+});
+
+
+test('authenticated view rejects HTTP 200 with wrong identity, false auth, admin or invalid expiry', async () => {
+  const { assertAuthenticatedView } = await import('../auth-contract.mjs');
+  const email = 'synthetic@example.invalid';
+  const view = { authenticated: true, email, master_admin: false,
+    expires_at: new Date(Date.now() + 60000).toISOString() };
+  assertAuthenticatedView({ status: 200, json: view }, email.toUpperCase());
+  for (const json of [null, {}, { ...view, email: 'different@example.invalid' },
+    { ...view, authenticated: false }, { ...view, master_admin: true },
+    { ...view, expires_at: 'not-a-date' }, { ...view, expires_at: '2000-01-01T00:00:00Z' }]) {
+    assert.throws(() => assertAuthenticatedView({ status: 200, json }, email), /expected disposable non-admin identity/);
+  }
+});
+
+test('unauthenticated and logout assertions reject misleading response bodies and uncleared cookies', async () => {
+  const { assertUnauthenticated, assertLogout } = await import('../auth-contract.mjs');
+  const page = json => ({ evaluate: async () => ({ status: 401, json }) });
+  await assert.rejects(assertUnauthenticated(page({ authenticated: true })), /authenticated=false/);
+  const origin = 'https://e2e-fixture.zillbill.com';
+  const client = cookies => ({ page: page({ authenticated: false }), context: { cookies: async () => cookies } });
+  const loggedOut = { status: 200, json: { authenticated: false } };
+  await assertLogout(client([]), origin, loggedOut);
+  await assert.rejects(assertLogout(client([]), origin, { status: 200, json: { authenticated: true } }), /logout must report/);
+  await assert.rejects(assertLogout(client([{ name: 'zillbill_session' }]), origin, loggedOut), /cookie scopes must be cleared/);
+});
+
+
+test('fresh-session assertion rejects a noncurrent row even when the ID matches', async () => {
+  const { assertFreshSession } = await import('../auth-contract.mjs');
+  const email = 'synthetic@example.invalid', origin = 'https://e2e-fixture.zillbill.com';
+  const responses = [
+    { status: 200, json: { authenticated: true, email, master_admin: false, expires_at: new Date(Date.now() + 60000).toISOString() } },
+    { status: 200, json: { sessions: [{ id: 'synthetic-session', current: true }] } },
+    { status: 200, json: { sessions: [{ id: 'synthetic-session', current: false }] } }
+  ];
+  const client = { page: { evaluate: async () => responses.shift() }, context: { cookies: async () => [
+    { name: 'zillbill_session', value: 'synthetic-cookie', domain: '.zillbill.com', path: '/',
+      secure: true, httpOnly: true, sameSite: 'Lax', expires: Date.now() / 1000 + 60 }
+  ] } };
+  await assert.rejects(assertFreshSession(client, origin, '.zillbill.com', email), /exactly one session/);
 });

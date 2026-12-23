@@ -66,7 +66,9 @@ export function assertBrowserReport(report, mode) {
       if (test?.status !== (target.skipped ? 'skipped' : 'expected') ||
           test.expectedStatus !== (target.skipped ? 'skipped' : 'passed') ||
           !Array.isArray(test.results) || test.results.length !== 1 ||
-          test.results[0]?.status !== (target.skipped ? 'skipped' : 'passed')) reject();
+          test.results[0]?.status !== (target.skipped ? 'skipped' : 'passed') ||
+          test.results[0].retry !== 0 || !Array.isArray(test.results[0].errors) ||
+          test.results[0].errors.length !== 0 || test.results[0].error != null) reject();
       seen.add(spec.title);
     }
   }

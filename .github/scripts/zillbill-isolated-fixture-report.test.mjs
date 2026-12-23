@@ -15,7 +15,7 @@ function validReport() {
     errors: [],
     suites: [{ suites: [{ specs: titles.map(([title, file]) => ({
       title, file, ok: true,
-      tests: [{ expectedStatus: 'passed', status: 'expected', results: [{ status: 'passed' }] }]
+      tests: [{ expectedStatus: 'passed', status: 'expected', results: [{ status: 'passed', retry: 0, errors: [] }] }]
     })) }] }]
   };
 }
@@ -39,6 +39,11 @@ const negativeCases = [
   ['unexpected overall status', report => { specs(report)[0].tests[0].status = 'unexpected'; }],
   ['incorrect spec status', report => { specs(report)[0].ok = false; }],
   ['retry despite final pass', report => { specs(report)[0].tests[0].results.unshift({ status: 'failed' }); }],
+  ['nonzero retry index with only a passing result', report => { specs(report)[0].tests[0].results[0].retry = 1; }],
+  ['missing retry index', report => { delete specs(report)[0].tests[0].results[0].retry; }],
+  ['hidden result error list', report => { specs(report)[0].tests[0].results[0].errors = [{ message: 'synthetic' }]; }],
+  ['hidden primary result error', report => { specs(report)[0].tests[0].results[0].error = { message: 'synthetic' }; }],
+  ['missing result errors', report => { delete specs(report)[0].tests[0].results[0].errors; }],
   ['missing test result', report => { specs(report)[0].tests[0].results = []; }],
   ['skipped count', report => { report.stats.skipped = 1; }],
   ['flaky count', report => { report.stats.flaky = 1; }],
