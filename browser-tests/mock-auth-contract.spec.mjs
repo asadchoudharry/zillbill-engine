@@ -88,13 +88,19 @@ async function withModel(browser, exercise) {
       }
       // auth.go: sessionFromRequestResult iterates all cookies in request
       // order, ignoring missing/expired tokens but failing closed on a store error.
+      const lookupUnavailable = () => status(route, 503, {
+        error: path === logoutPath ? 'Could not log out. Please retry.' : 'Session service unavailable. Please retry.'
+      });
       let token;
       for (const candidate of tokens) {
-        if (unavailable === 'lookup') return status(route, 503, {
-          error: path === logoutPath ? 'Could not log out. Please retry.' : 'Session service unavailable. Please retry.'
-        });
+        if (unavailable === 'lookup') return lookupUnavailable();
         const active = sessions.get(candidate);
-        if (active && active.expires <= now) sessions.delete(candidate);
+        if (active && active.expires <= now) {
+          // ownauth.go: expired-session cleanup is a durable write. A storage
+          // failure retains the row and stops lookup before the next cookie.
+          if (unavailable === 'expiry-cleanup') return lookupUnavailable();
+          sessions.delete(candidate);
+        }
         if (sessions.has(candidate)) { token = candidate; break; }
       }
       if (path === logoutPath && method === 'POST') {
@@ -430,28 +436,71 @@ test('B10 mock sibling origins share authenticated domain session and logout', a
   });
 });
 
-test('B11 mock server expiry rejects old cookie and preserves fresh session', async ({ browser }) => {
+test('B11 mock expiry cleanup failure blocks fallback until recovery', async ({ browser }) => {
   await withModel(browser, async m => {
-    const old = await m.client(), fresh = await m.client();
+    const old = await m.client(), fresh = await m.client(), mixed = await m.client();
     assertAuthenticatedView(await m.login(old), m.email);
-    const staleCookie = (await old.context.cookies(left)).find(x => x.name === name)?.value;
+    const oldId = await currentSession(old.page);
+    const oldBefore = await old.context.cookies(left);
+    const staleCookie = oldBefore.find(x => x.name === name)?.value;
     expect(Boolean(staleCookie)).toBe(true);
     m.advance(90);
     assertAuthenticatedView(await m.login(fresh), m.email);
     const freshId = await currentSession(fresh.page);
     const freshBefore = await fresh.context.cookies(left);
+    const domainCookie = freshBefore.find(x => x.name === name);
+    // Reproduce a legacy host-only session followed by a valid domain token.
+    // A failed expired-row cleanup must not be hidden by fallback to the latter.
+    await mixed.context.addCookies([{ name, value: staleCookie, url: left,
+      secure: true, httpOnly: true, sameSite: 'Lax' }]);
+    await mixed.context.addCookies([domainCookie]);
+    const mixedBefore = await mixed.context.cookies(left);
+    expect(mixedBefore.filter(x => x.name === name)).toHaveLength(2);
+
     m.advance(10); // The backend rejects exactly at the expiry boundary.
+    const storedBefore = structuredClone([...m.sessions.entries()]);
+    const unavailable = 'Session service unavailable. Please retry.';
+    m.fail('expiry-cleanup');
+    await assertUnavailableWithoutCookie(old, '/api/v1/auth/me', 'GET', unavailable);
+    const lookup = mixed.page.waitForRequest(r => new URL(r.url()).pathname === '/api/v1/auth/me');
+    await assertUnavailableWithoutCookie(mixed, '/api/v1/auth/me', 'GET', unavailable);
+    const header = ((await (await lookup).allHeaders()).cookie ?? '').split(';')
+      .map(x => x.trim()).filter(x => x.startsWith(name + '='));
+    expect(header.length === 2 && header[0] === name + '=' + staleCookie &&
+      header[1] === name + '=' + domainCookie.value,
+    'expired cookie must precede the valid domain token').toBe(true);
+    // Managed-session authorization and logout must also fail closed. Neither
+    // may fall through to the valid domain token or mutate either browser cookie.
+    await assertUnavailableWithoutCookie(mixed, sessionsPath, 'GET', unavailable);
+    await assertUnavailableWithoutCookie(mixed, logoutPath, 'POST', 'Could not log out. Please retry.');
+    expect([...m.sessions.entries()]).toEqual(storedBefore);
+    await assertAuthMe(fresh.page, m.email);
+    const listed = await request(fresh.page, sessionsPath);
+    expect(listed.status).toBe(200);
+    expect(listed.json.sessions).toEqual([{ id: freshId, current: true }]);
+    expect(listed.json.sessions.some(s => s.id === oldId)).toBe(false);
+    expect(await fresh.context.cookies(left)).toEqual(freshBefore);
+
+    // Recovery: the expired row is removed, and only then may lookup fall
+    // through to the fresh token. No cookie-clearing response is sent.
+    m.fail(false);
+    const recoveredResponse = mixed.page.waitForResponse(r =>
+      new URL(r.url()).pathname === '/api/v1/auth/me' && r.request().method() === 'GET');
+    await assertAuthMe(mixed.page, m.email);
+    expect((await (await recoveredResponse).headersArray()).some(h => h.name.toLowerCase() === 'set-cookie')).toBe(false);
+    expect(await currentSession(mixed.page)).toBe(freshId);
+    expect(await mixed.context.cookies(left)).toEqual(mixedBefore);
+    expect(m.sessions.has(staleCookie)).toBe(false);
+
+    // The old token on its own is still rejected; reload cannot resurrect it.
     await assertUnauthenticated(old.page);
     await old.page.reload();
     await assertUnauthenticated(old.page);
     await assertAuthMe(fresh.page, m.email);
-    // Server time is deliberately advanced independently of Chromium's clock.
-    // Expiry rejection does not itself emit cookie clearing headers.
-    expect((await old.context.cookies(left)).some(x => x.name === name && x.value === staleCookie)).toBe(true);
-    expect(m.sessions.has(staleCookie)).toBe(false);
+    expect(await old.context.cookies(left)).toEqual(oldBefore);
     expect(await fresh.context.cookies(left)).toEqual(freshBefore);
-    expect(await currentSession(fresh.page) === freshId).toBe(true);
-    expect(m.sessions.size).toBe(1);
+    expect(await currentSession(fresh.page)).toBe(freshId);
+    expect([...m.sessions.entries()]).toEqual(storedBefore.filter(([key]) => key !== staleCookie));
   });
 });
 
