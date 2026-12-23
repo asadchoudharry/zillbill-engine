@@ -32,6 +32,7 @@ async function withModel(browser, exercise) {
   };
   let unavailable = false;
   let now = 0;
+  let expiryCleanupCheckpoint;
   const epoch = Date.now();
   const view = session => ({ authenticated: true, email: session.email, name: 'Synthetic fixture',
     master_admin: false, expires_at: new Date(epoch + session.expires * 1000).toISOString() });
@@ -99,7 +100,16 @@ async function withModel(browser, exercise) {
           // ownauth.go: expired-session cleanup is a durable write. A storage
           // failure retains the row and stops lookup before the next cookie.
           if (unavailable === 'expiry-cleanup') return lookupUnavailable();
-          sessions.delete(candidate);
+          const observedExpiry = active.expires;
+          if (expiryCleanupCheckpoint) {
+            const checkpoint = expiryCleanupCheckpoint;
+            expiryCleanupCheckpoint = undefined;
+            await checkpoint(candidate, observedExpiry);
+          }
+          // Match the expiry snapshot, as both durable backends do. Even if
+          // refresh won, this lookup observed expiry and must skip this token.
+          if (sessions.get(candidate)?.expires === observedExpiry) sessions.delete(candidate);
+          continue;
         }
         if (sessions.has(candidate)) { token = candidate; break; }
       }
@@ -165,7 +175,8 @@ async function withModel(browser, exercise) {
   try {
     await exercise({ client, login, credentials, sessions, email,
       fail: enabled => { unavailable = enabled; },
-      advance: amount => { now += amount; } });
+      advance: amount => { now += amount; },
+      beforeExpiryCleanup: checkpoint => { expiryCleanupCheckpoint = checkpoint; } });
   } finally {
     await Promise.all(contexts.map(context => context.close()));
   }
@@ -436,7 +447,7 @@ test('B10 mock sibling origins share authenticated domain session and logout', a
   });
 });
 
-test('B11 mock expiry cleanup failure blocks fallback until recovery', async ({ browser }) => {
+test('B11 mock expiry cleanup outage and stale snapshot preserve refreshed sessions', async ({ browser }) => {
   await withModel(browser, async m => {
     const old = await m.client(), fresh = await m.client(), mixed = await m.client();
     assertAuthenticatedView(await m.login(old), m.email);
@@ -501,6 +512,64 @@ test('B11 mock expiry cleanup failure blocks fallback until recovery', async ({ 
     expect(await fresh.context.cookies(left)).toEqual(freshBefore);
     expect(await currentSession(fresh.page)).toBe(freshId);
     expect([...m.sessions.entries()]).toEqual(storedBefore.filter(([key]) => key !== staleCookie));
+  });
+
+  // Observe an expired row, then pause cleanup while a same-token refresh wins.
+  // This is model-only storage control, not a deployed refresh endpoint.
+  await withModel(browser, async m => {
+    const old = await m.client(), observer = await m.client(right), fresh = await m.client();
+    assertAuthenticatedView(await m.login(old), m.email);
+    const oldId = await currentSession(old.page);
+    const oldCookies = await old.context.cookies(left);
+    const oldCookie = oldCookies.find(c => c.name === name);
+    expect(Boolean(oldCookie)).toBe(true);
+    await observer.context.addCookies([oldCookie]);
+    const observerCookies = await observer.context.cookies(right);
+    m.advance(90);
+    assertAuthenticatedView(await m.login(fresh), m.email);
+    const freshId = await currentSession(fresh.page);
+    const freshCookies = await fresh.context.cookies(left);
+    m.advance(10);
+    const observedRow = structuredClone(m.sessions.get(oldCookie.value));
+    let reached, resume;
+    const observed = new Promise(resolve => { reached = resolve; });
+    const release = new Promise(resolve => { resume = resolve; });
+    m.beforeExpiryCleanup(async (candidate, expiry) => {
+      reached({ candidate, expiry });
+      await release;
+    });
+    const response = old.page.waitForResponse(r =>
+      new URL(r.url()).pathname === '/api/v1/auth/me' && r.request().method() === 'GET');
+    const staleRequest = request(old.page, '/api/v1/auth/me');
+    const refreshed = { ...observedRow, expires: observedRow.expires + 100 };
+    try {
+      const snapshot = await Promise.race([observed, staleRequest.then(() => {
+        throw new Error('expected stale expiry cleanup checkpoint before response');
+      })]);
+      expect(snapshot.candidate === oldCookie.value).toBe(true);
+      expect(snapshot.expiry).toBe(observedRow.expires);
+      m.sessions.set(oldCookie.value, refreshed);
+      await assertAuthMe(observer.page, m.email);
+      expect(await currentSession(observer.page)).toBe(oldId);
+      await assertAuthMe(fresh.page, m.email);
+    } finally {
+      resume();
+      await staleRequest;
+    }
+    // The original request saw an expired snapshot, so it is rejected even
+    // though its stale cleanup must not delete the newly refreshed row.
+    expect(await staleRequest).toEqual({ status: 401, json: { authenticated: false } });
+    expect((await (await response).headersArray()).some(h => h.name.toLowerCase() === 'set-cookie')).toBe(false);
+    expect(m.sessions.get(oldCookie.value)).toEqual(refreshed);
+    expect(m.sessions.size).toBe(2);
+    await assertAuthMe(old.page, m.email);
+    await assertAuthMe(observer.page, m.email);
+    await assertAuthMe(fresh.page, m.email);
+    expect(await currentSession(old.page)).toBe(oldId);
+    expect(await currentSession(fresh.page)).toBe(freshId);
+    expect(await old.context.cookies(left)).toEqual(oldCookies);
+    expect(await observer.context.cookies(right)).toEqual(observerCookies);
+    expect(await fresh.context.cookies(left)).toEqual(freshCookies);
   });
 });
 

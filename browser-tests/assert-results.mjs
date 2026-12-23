@@ -16,7 +16,7 @@ export const mockTitles = [
   'B08 mock password change preserves current and rejects old credentials',
   'B09 mock storage failures preserve cookies and sessions until recovery',
   'B10 mock sibling origins share authenticated domain session and logout',
-  'B11 mock expiry cleanup failure blocks fallback until recovery',
+  'B11 mock expiry cleanup outage and stale snapshot preserve refreshed sessions',
   'B12 mock concurrent logout and revocation cannot resurrect sessions'
 ].map(title => [title, 'mock-auth-contract.spec.mjs']);
 export const appTitles = [

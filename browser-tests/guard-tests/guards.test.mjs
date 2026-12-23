@@ -133,6 +133,12 @@ test('mock-only rejects the superseded expiry-only B11 title', () => {
     : [title, file]);
   assert.throws(() => assertBrowserReport(reportFor(Array(8).fill('passed'), staleCatalog), 'mock-only'));
 });
+test('mock-only rejects the superseded B11 title without refresh coverage', () => {
+  const staleCatalog = mockTitles.map(([title, file]) => title.startsWith('B11 ')
+    ? ['B11 mock expiry cleanup failure blocks fallback until recovery', file]
+    : [title, file]);
+  assert.throws(() => assertBrowserReport(reportFor(Array(8).fill('passed'), staleCatalog), 'mock-only'));
+});
 test('mock-only accepts exactly eight named records', () => {
   assert.deepEqual(assertBrowserReport(reportFor(Array(8).fill('passed'), mockTitles), 'mock-only'),
     { passed: 8, skipped: 0 });
