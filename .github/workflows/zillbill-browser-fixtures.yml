@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - '.github/workflows/zillbill-browser-fixtures.yml'
+      - '.github/scripts/zillbill-isolated-fixture-report.mjs'
+      - '.github/scripts/zillbill-isolated-fixture-report.test.mjs'
       - 'browser-tests/package.json'
       - 'browser-tests/playwright.config.mjs'
       - 'browser-tests/cookie-jar-mechanics.spec.mjs'
@@ -24,6 +26,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Test isolated fixture evidence guard
+        run: node --test .github/scripts/zillbill-isolated-fixture-report.test.mjs
       - name: Prepare only committed synthetic fixtures
         shell: bash
         run: |
@@ -52,13 +56,12 @@ jobs:
           import { createHash } from 'node:crypto';
           import { readFileSync, writeFileSync } from 'node:fs';
           import { join } from 'node:path';
+          import { assertIsolatedFixtureReport } from './.github/scripts/zillbill-isolated-fixture-report.mjs';
           const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex');
           const report = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP,
             'zillbill-browser-fixture-results.json'), 'utf8'));
+          const fixturesPassed = assertIsolatedFixtureReport(report);
           const s = report.stats;
-          if (!s || s.expected !== 4 || s.unexpected !== 0 || s.flaky !== 0 || s.skipped !== 0) {
-            throw new Error('Synthetic browser fixture result is incomplete or unsuccessful');
-          }
           const summary = {
             schemaVersion: 1,
             scope: 'synthetic-browser-fixtures-only',
@@ -67,7 +70,7 @@ jobs:
             workflowRunId: process.env.GITHUB_RUN_ID,
             workflowRunAttempt: process.env.GITHUB_RUN_ATTEMPT,
             workflowSha256: sha256('.github/workflows/zillbill-browser-fixtures.yml'),
-            fixturesPassed: s.expected,
+            fixturesPassed,
             fixturesFailed: s.unexpected,
             fixturesFlaky: s.flaky,
             fixturesSkipped: s.skipped,
