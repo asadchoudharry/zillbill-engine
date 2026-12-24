@@ -120,7 +120,7 @@ function withReport(statuses, fn, entries = catalog) {
     fn(cwd);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }
-test('enabled accepts 25 PASS and zero skips', () => withReport(Array(26).fill('passed'), cwd => {
+test('enabled accepts 26 PASS and zero skips', () => withReport(Array(26).fill('passed'), cwd => {
   const r = run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd);
   assert.equal(r.status, 0, r.stderr);
 }));
@@ -140,7 +140,7 @@ test('enabled rejects duplicate or substituted scenario titles', () => {
   for (const entries of [
     [...catalog.slice(0, 25), catalog[24]],
     [...catalog.slice(0, 25), ['unrelated passing test', catalog[25][1]]]
-  ]) withReport(Array(25).fill('passed'), cwd => {
+  ]) withReport(Array(26).fill('passed'), cwd => {
     assert.notEqual(run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd).status, 0);
   }, entries);
 });
