@@ -29,9 +29,52 @@ test('enabled rejects invalid URL schemes and hostnames', () => {
     assert.notEqual(r.status, 0, 'expected reject: ' + url);
   }
 });
-test('disabled mode requires no secrets', () => {
+test('disabled mode fails closed and cannot turn an authenticated dispatch into skips', () => {
   const r = run(validator, { ZILLBILL_E2E_ENABLED: 'false' }, process.cwd());
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /requires ZILLBILL_E2E_ENABLED=true/);
+});
+test('enabled exact-candidate disposable preflight accepts complete synthetic configuration', () => {
+  const candidate = 'a'.repeat(40);
+  const env = {
+    ZILLBILL_E2E_ENABLED: 'true',
+    ZILLBILL_E2E_DISPOSABLE_ACCOUNT: 'true',
+    ZILLBILL_E2E_BASE_URL: 'https://e2e-primary.zillbill.com',
+    ZILLBILL_E2E_SIBLING_URL: 'https://e2e-sibling.zillbill.com',
+    ZILLBILL_E2E_EMAIL: 'synthetic@example.invalid',
+    ZILLBILL_E2E_PASSWORD: 'synthetic-placeholder',
+    ZILLBILL_E2E_DEPLOYED_SHA: candidate,
+    ZILLBILL_E2E_BUILD_ID: 'synthetic-build',
+    ZILLBILL_E2E_SCHEMA_VERSION: 'synthetic-schema',
+    ZILLBILL_E2E_DISPATCH_CANDIDATE_SHA: candidate,
+    ZILLBILL_E2E_COOKIE_DOMAIN: '.zillbill.com',
+    ZILLBILL_E2E_UI_EMAIL_SELECTOR: '#email',
+    ZILLBILL_E2E_UI_PASSWORD_SELECTOR: '#password',
+    ZILLBILL_E2E_UI_SUBMIT_SELECTOR: '#submit',
+    ZILLBILL_E2E_UI_AUTHENTICATED_SELECTOR: '#authenticated',
+    ZILLBILL_E2E_UI_IDENTITY_SELECTOR: '#identity',
+    ZILLBILL_E2E_UI_ERROR_SELECTOR: '#error'
+  };
+  const r = run(validator, env, process.cwd());
   assert.equal(r.status, 0, r.stderr);
+});
+test('enabled exact-candidate preflight rejects a deployment SHA mismatch', () => {
+  const candidate = 'a'.repeat(40);
+  const r = run(validator, {
+    ZILLBILL_E2E_ENABLED: 'true',
+    ZILLBILL_E2E_DISPOSABLE_ACCOUNT: 'true',
+    ZILLBILL_E2E_BASE_URL: 'https://e2e-primary.zillbill.com',
+    ZILLBILL_E2E_SIBLING_URL: 'https://e2e-sibling.zillbill.com',
+    ZILLBILL_E2E_EMAIL: 'synthetic@example.invalid',
+    ZILLBILL_E2E_PASSWORD: 'synthetic-placeholder',
+    ZILLBILL_E2E_DEPLOYED_SHA: 'b'.repeat(40),
+    ZILLBILL_E2E_BUILD_ID: 'synthetic-build',
+    ZILLBILL_E2E_SCHEMA_VERSION: 'synthetic-schema',
+    ZILLBILL_E2E_DISPATCH_CANDIDATE_SHA: candidate,
+    ZILLBILL_E2E_COOKIE_DOMAIN: '.zillbill.com'
+  }, process.cwd());
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /exactly match/);
 });
 test('enabled requires explicit disposable-account confirmation', () => {
   const r = run(validator, { ZILLBILL_E2E_ENABLED: 'true', ZILLBILL_E2E_DISPOSABLE_ACCOUNT: '',
