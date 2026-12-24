@@ -111,7 +111,7 @@ test.describe('B01-B03 real authenticated application UI', () => {
       });
       expect(cookieHeader.status).toBe(200);
     } finally {
-      await cleanup(page);
+      await cleanup(page, context);
     }
   });
 
