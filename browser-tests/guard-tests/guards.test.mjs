@@ -83,8 +83,8 @@ test('disabled accepts 12 synthetic PASS and 13 intentional skips', () => withRe
 }));
 test('enabled rejects duplicate or substituted scenario titles', () => {
   for (const entries of [
-    [...catalog.slice(0, 18), catalog[17]],
-    [...catalog.slice(0, 18), ['unrelated passing test', catalog[18][1]]]
+    [...catalog.slice(0, 24), catalog[23]],
+    [...catalog.slice(0, 24), ['unrelated passing test', catalog[24][1]]]
   ]) withReport(Array(25).fill('passed'), cwd => {
     assert.notEqual(run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd).status, 0);
   }, entries);
