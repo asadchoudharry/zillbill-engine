@@ -41,7 +41,7 @@ test('enabled requires explicit disposable-account confirmation', () => {
   assert.match(r.stderr, /ZILLBILL_E2E_DISPOSABLE_ACCOUNT/);
 });
 const catalog = [...mechanicsTitles, ...mockTitles, ...appTitles, ...uiTitles];
-const disabledStatuses = [...Array(12).fill('passed'), ...Array(11).fill('skipped')];
+const disabledStatuses = [...Array(12).fill('passed'), ...Array(13).fill('skipped')];
 
 function reportFor(statuses, entries = catalog) {
   return {
@@ -65,15 +65,15 @@ function withReport(statuses, fn, entries = catalog) {
     fn(cwd);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }
-test('enabled accepts 23 PASS and zero skips', () => withReport(Array(23).fill('passed'), cwd => {
+test('enabled accepts 23 PASS and zero skips', () => withReport(Array(25).fill('passed'), cwd => {
   const r = run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd);
   assert.equal(r.status, 0, r.stderr);
 }));
-test('enabled rejects unexpected skip', () => withReport([...Array(22).fill('passed'), 'skipped'], cwd => {
+test('enabled rejects unexpected skip', () => withReport([...Array(24).fill('passed'), 'skipped'], cwd => {
   assert.notEqual(run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd).status, 0);
 }));
 test('enabled rejects missing and extra test counts', () => {
-  for (const count of [22, 24]) withReport(Array(count).fill('passed'), cwd => {
+  for (const count of [24, 26]) withReport(Array(count).fill('passed'), cwd => {
     assert.notEqual(run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd).status, 0);
   });
 });
