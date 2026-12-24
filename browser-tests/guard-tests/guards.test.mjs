@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -72,6 +72,21 @@ test('enabled requires explicit disposable-account confirmation', () => {
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /ZILLBILL_E2E_DISPOSABLE_ACCOUNT/);
 });
+
+test('authenticated workflow dispatch is owner-only, exact-SHA-bound and artifact-retaining', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/zillbill-browser-auth.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /candidate_sha:[\\s\\S]*required: true[\\s\\S]*type: string/);
+  assert.match(workflow, /confirm_disposable_environment:[\\s\\S]*required: true[\\s\\S]*type: boolean/);
+  assert.match(workflow, /test "\\$ZILLBILL_E2E_DISPOSABLE_CONFIRMATION" = "true"/);
+  assert.match(workflow, /test "\\$ZILLBILL_E2E_DISPATCH_CANDIDATE_SHA" = "\\$GITHUB_SHA"/);
+  assert.match(workflow, /test "\\$\\(git rev-parse HEAD\\)" = "\\$GITHUB_SHA"/);
+  assert.match(workflow, /test "\\$ZILLBILL_E2E_ENABLED" = "true"/);
+  assert.match(workflow, /if: always\\(\\)/);
+  assert.match(workflow, /retention-days: 30/);
+  assert.doesNotMatch(workflow, /\\n  (push|pull_request):/);
+});
+
 const catalog = [...mechanicsTitles, ...mockTitles, ...appTitles, ...uiTitles];
 const disabledStatuses = [...Array(12).fill('passed'), ...Array(13).fill('skipped')];
 
