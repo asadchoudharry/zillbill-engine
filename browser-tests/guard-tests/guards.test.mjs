@@ -96,7 +96,7 @@ test('authenticated workflow dispatch is owner-only, exact-SHA-bound and artifac
 });
 
 const catalog = [...mechanicsTitles, ...mockTitles, ...appTitles, ...uiTitles];
-const disabledStatuses = [...Array(12).fill('passed'), ...Array(13).fill('skipped')];
+const disabledStatuses = [...Array(12).fill('passed'), ...Array(14).fill('skipped')];
 
 function reportFor(statuses, entries = catalog) {
   return {
@@ -120,26 +120,26 @@ function withReport(statuses, fn, entries = catalog) {
     fn(cwd);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 }
-test('enabled accepts 25 PASS and zero skips', () => withReport(Array(25).fill('passed'), cwd => {
+test('enabled accepts 25 PASS and zero skips', () => withReport(Array(26).fill('passed'), cwd => {
   const r = run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd);
   assert.equal(r.status, 0, r.stderr);
 }));
-test('enabled rejects unexpected skip', () => withReport([...Array(24).fill('passed'), 'skipped'], cwd => {
+test('enabled rejects unexpected skip', () => withReport([...Array(25).fill('passed'), 'skipped'], cwd => {
   assert.notEqual(run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd).status, 0);
 }));
 test('enabled rejects missing and extra test counts', () => {
-  for (const count of [24, 26]) withReport(Array(count).fill('passed'), cwd => {
+  for (const count of [25, 27]) withReport(Array(count).fill('passed'), cwd => {
     assert.notEqual(run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd).status, 0);
   });
 });
-test('disabled accepts 12 synthetic PASS and 13 intentional skips', () => withReport(disabledStatuses, cwd => {
+test('disabled accepts 12 synthetic PASS and 14 intentional skips', () => withReport(disabledStatuses, cwd => {
   const r = run(assertion, { ZILLBILL_E2E_ENABLED: 'false' }, cwd);
   assert.equal(r.status, 0, r.stderr);
 }));
 test('enabled rejects duplicate or substituted scenario titles', () => {
   for (const entries of [
-    [...catalog.slice(0, 24), catalog[23]],
-    [...catalog.slice(0, 24), ['unrelated passing test', catalog[24][1]]]
+    [...catalog.slice(0, 25), catalog[24]],
+    [...catalog.slice(0, 25), ['unrelated passing test', catalog[25][1]]]
   ]) withReport(Array(25).fill('passed'), cwd => {
     assert.notEqual(run(assertion, { ZILLBILL_E2E_ENABLED: 'true' }, cwd).status, 0);
   }, entries);
