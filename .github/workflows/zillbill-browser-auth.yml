@@ -31,6 +31,7 @@ jobs:
         working-directory: browser-tests
     env:
       ZILLBILL_E2E_BASE_URL: ${{ secrets.ZILLBILL_E2E_BASE_URL }}
+      ZILLBILL_E2E_API_URL: ${{ secrets.ZILLBILL_E2E_API_URL }}
       ZILLBILL_E2E_EMAIL: ${{ secrets.ZILLBILL_E2E_EMAIL }}
       ZILLBILL_E2E_PASSWORD: ${{ secrets.ZILLBILL_E2E_PASSWORD }}
       ZILLBILL_E2E_TURNSTILE_TOKEN: ${{ secrets.ZILLBILL_E2E_TURNSTILE_TOKEN }}
