@@ -137,20 +137,25 @@ test.describe('B01-B03 real authenticated application UI', () => {
       await first.addCookies(await second.cookies(siblingURL));
       expect(await authStatus(a)).toBe(401);
     } finally {
-      const pages = [first.pages()[0], second.pages()[0]];
-      for (const page of pages) {
-        if (page && !page.isClosed()) {
-          const status = await authStatus(page);
-          if (status === 200) {
-            const result = await request(page, '/api/v1/auth/logout', 'POST');
-            expect(result.status).toBe(200, 'B10 cleanup logout must succeed');
-            expect(await authStatus(page)).toBe(401, 'B10 cleanup must revoke the shared session');
-          } else {
-            expect(status).toBe(401, 'B10 cleanup must leave each origin unauthenticated');
+      try {
+        for (const context of [first, second]) {
+          const page = context.pages()[0];
+          if (page && !page.isClosed()) {
+            const status = await authStatus(page);
+            if (status === 200) {
+              const result = await request(page, '/api/v1/auth/logout', 'POST');
+              expect(result.status).toBe(200, 'B10 cleanup logout must succeed');
+              expect(await authStatus(page)).toBe(401, 'B10 cleanup must revoke the shared session');
+            } else {
+              expect(status).toBe(401, 'B10 cleanup must leave each origin unauthenticated');
+            }
           }
+          await context.clearCookies();
+          expect((await context.cookies()).filter(cookie => cookie.name === 'zillbill_session')).toHaveLength(0);
         }
+      } finally {
+        await Promise.all([first.close(), second.close()]);
       }
-      await Promise.all([first.close(), second.close()]);
     }
   });
 
@@ -158,12 +163,11 @@ test.describe('B01-B03 real authenticated application UI', () => {
     const contexts = await Promise.all([browser.newContext({ ignoreHTTPSErrors: false }), browser.newContext({ ignoreHTTPSErrors: false })]);
     let pages = [];
     try {
-      pages = await Promise.all(contexts.map(async context => {
-        const page = await context.newPage();
+      pages = await Promise.all(contexts.map(context => context.newPage()));
+      await Promise.all(pages.map(async page => {
         await openApp(page);
         await loginThroughUI(page, email, password);
         await expectAuthenticatedUI(page);
-        return page;
       }));
       const ids = await Promise.all(pages.map(async page => {
         const result = await request(page, '/api/v1/customer/sessions');
@@ -183,19 +187,25 @@ test.describe('B01-B03 real authenticated application UI', () => {
       expect(finalLogout.status).toBe(200);
       expect(await authStatus(pages[1])).toBe(401);
     } finally {
-      for (const page of pages) {
-        if (!page.isClosed()) {
-          const status = await authStatus(page);
-          if (status === 200) {
-            const result = await request(page, '/api/v1/auth/logout', 'POST');
-            expect(result.status).toBe(200, 'B12 cleanup logout must succeed');
-            expect(await authStatus(page)).toBe(401, 'B12 cleanup must invalidate its session');
-          } else {
-            expect(status).toBe(401, 'B12 cleanup must leave every context unauthenticated');
+      try {
+        for (const [index, context] of contexts.entries()) {
+          const page = pages[index];
+          if (page && !page.isClosed()) {
+            const status = await authStatus(page);
+            if (status === 200) {
+              const result = await request(page, '/api/v1/auth/logout', 'POST');
+              expect(result.status).toBe(200, 'B12 cleanup logout must succeed');
+              expect(await authStatus(page)).toBe(401, 'B12 cleanup must invalidate its session');
+            } else {
+              expect(status).toBe(401, 'B12 cleanup must leave every context unauthenticated');
+            }
           }
+          await context.clearCookies();
+          expect((await context.cookies()).filter(cookie => cookie.name === 'zillbill_session')).toHaveLength(0);
         }
+      } finally {
+        await Promise.all(contexts.map(context => context.close()));
       }
-      await Promise.all(contexts.map(context => context.close()));
     }
   });
 
@@ -219,7 +229,7 @@ test.describe('B01-B03 real authenticated application UI', () => {
         .toEqual(current.map(row => row.id));
       await second.close();
     } finally {
-      await cleanup(page);
+      await cleanup(page, context);
     }
   });
 });
