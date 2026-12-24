@@ -1,4 +1,4 @@
-const required = ['ZILLBILL_E2E_BASE_URL', 'ZILLBILL_E2E_EMAIL', 'ZILLBILL_E2E_PASSWORD',\n  'ZILLBILL_E2E_UI_EMAIL_SELECTOR', 'ZILLBILL_E2E_UI_PASSWORD_SELECTOR',\n  'ZILLBILL_E2E_UI_SUBMIT_SELECTOR', 'ZILLBILL_E2E_UI_AUTHENTICATED_SELECTOR',\n  'ZILLBILL_E2E_UI_IDENTITY_SELECTOR', 'ZILLBILL_E2E_UI_ERROR_SELECTOR'];
+const required = ['ZILLBILL_E2E_BASE_URL', 'ZILLBILL_E2E_EMAIL', 'ZILLBILL_E2E_PASSWORD',\n  'ZILLBILL_E2E_UI_EMAIL_SELECTOR', 'ZILLBILL_E2E_UI_PASSWORD_SELECTOR',\n  'ZILLBILL_E2E_UI_SUBMIT_SELECTOR', 'ZILLBILL_E2E_UI_AUTHENTICATED_SELECTOR',\n  'ZILLBILL_E2E_UI_IDENTITY_SELECTOR', 'ZILLBILL_E2E_UI_ERROR_SELECTOR',\n    'ZILLBILL_E2E_SIBLING_URL'];
 
 export function validateEnvironment(env = process.env) {
   if (env.ZILLBILL_E2E_B10_ENABLED === 'true') {
@@ -18,7 +18,7 @@ export function validateEnvironment(env = process.env) {
   if (target.protocol !== 'https:' || !/^e2e-[a-z0-9-]+\.zillbill\.com$/.test(host) || target.username || target.password || target.port || target.pathname !== '/' || target.search || target.hash) {
     throw new Error('ZILLBILL_E2E_BASE_URL must use an isolated HTTPS e2e-*.zillbill.com hostname.');
   }
-  return { enabled: true };
+  let sibling;\n  try { sibling = new URL(env.ZILLBILL_E2E_SIBLING_URL); } catch { throw new Error('ZILLBILL_E2E_SIBLING_URL must be an HTTPS sibling tenant origin.'); }\n  if (sibling.protocol !== 'https:' || !/^e2e-[a-z0-9-]+\\.zillbill\\.com$/.test(sibling.hostname.toLowerCase()) || sibling.hostname === host || sibling.username || sibling.password || sibling.port || sibling.pathname !== '/' || sibling.search || sibling.hash) throw new Error('ZILLBILL_E2E_SIBLING_URL must be a distinct isolated HTTPS e2e-*.zillbill.com origin.');\n  return { enabled: true };
 }
 
 export function validateUiSelectors(env = process.env) {
