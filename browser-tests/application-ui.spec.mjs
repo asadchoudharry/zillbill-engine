@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { validateEnvironment } from './validate-env.mjs';
-import { request, authStatus, assertAuthenticatedView, assertRejectedLogin, assertAuthMe } from './auth-contract.mjs';
+import { request, authStatus, assertAuthenticatedView, assertAuthMe } from './auth-contract.mjs';
 
 const baseURL = process.env.ZILLBILL_E2E_BASE_URL;
 const email = process.env.ZILLBILL_E2E_EMAIL;
@@ -78,6 +78,29 @@ test.describe('B01-B03 real authenticated application UI', () => {
     expect((await context.cookies(baseURL)).filter(row => row.name === 'zillbill_session')).toHaveLength(0);
     const after = await request(page, '/api/v1/customer/sessions');
     expect(after.status).toBe(401);
+  });
+
+  test('B05 real UI duplicate cookie lookup remains deterministic', async ({ page, context }) => {
+    await openApp(page);
+    try {
+      await loginThroughUI(page, email, password);
+      await expectAuthenticatedUI(page);
+      const valid = (await context.cookies(baseURL)).find(row => row.name === 'zillbill_session');
+      expect(valid).toBeTruthy();
+      await context.addCookies([{ name: 'zillbill_session', value: 'synthetic-stale-' + randomUUID(),
+        url: baseURL, httpOnly: true, secure: true, sameSite: 'Lax' }]);
+      const duplicates = (await context.cookies(baseURL)).filter(row => row.name === 'zillbill_session');
+      expect(duplicates).toHaveLength(2);
+      const me = await request(page, '/api/v1/auth/me');
+      assertAuthenticatedView(me, email);
+      const cookieHeader = await page.evaluate(async () => {
+        const response = await fetch('/api/v1/auth/me', { credentials: 'include' });
+        return { status: response.status };
+      });
+      expect(cookieHeader.status).toBe(200);
+    } finally {
+      await cleanup(page);
+    }
   });
 
   test('B03 real UI session survives reload and a second tab', async ({ page, context }) => {
