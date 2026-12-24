@@ -3,9 +3,12 @@
 // or an entirely intercepted synthetic origin.
 import assert from 'node:assert/strict';
 
+const apiBaseURL = process.env.ZILLBILL_E2E_API_URL;
+
 export async function request(page, pathname, method = 'GET', body) {
-  return page.evaluate(async ({ pathname, method, body }) => {
-    const response = await fetch(pathname, {
+  return page.evaluate(async ({ pathname, method, body, apiBaseURL }) => {
+    const target = apiBaseURL ? new URL(pathname, apiBaseURL).toString() : pathname;
+    const response = await fetch(target, {
       method, credentials: 'include', redirect: 'error', cache: 'no-store',
       ...(body === undefined ? {} : {
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -14,7 +17,7 @@ export async function request(page, pathname, method = 'GET', body) {
     const json = response.headers.get('content-type')?.includes('application/json')
       ? await response.json() : null;
     return { status: response.status, json };
-  }, { pathname, method, body });
+  }, { pathname, method, body, apiBaseURL });
 }
 
 export async function authStatus(page) {
