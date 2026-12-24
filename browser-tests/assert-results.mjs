@@ -32,7 +32,7 @@ export const uiTitles = [
   'B01 real UI login establishes authenticated landing and one session',
   'B02 real UI invalid credentials show generic rejection and no authenticated identity',
   'B03 real UI session survives reload and a second tab',
-  'B05 real UI duplicate cookie lookup remains deterministic'
+  'B05 real UI duplicate cookie lookup remains deterministic',\n  'B10 real UI sibling origin shares domain session and logout invalidates both origins',\n  'B12 real UI concurrent independent sessions remain isolated through logout'
 ].map(title => [title, 'application-ui.spec.mjs']);
 
 function reject() {
