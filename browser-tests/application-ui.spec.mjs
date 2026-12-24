@@ -154,6 +154,9 @@ test.describe('B01-B03 real authenticated application UI', () => {
       expect(await authStatus(pages[1])).toBe(200);
       const surviving = await request(pages[1], '/api/v1/customer/sessions');
       expect((surviving.json?.sessions ?? []).some(row => row.id === ids[1] && row.current)).toBe(true);
+      const finalLogout = await request(pages[1], '/api/v1/auth/logout', 'POST');
+      expect(finalLogout.status).toBe(200);
+      expect(await authStatus(pages[1])).toBe(401);
     } finally {
       await Promise.all(contexts.map(context => context.close()));
     }
