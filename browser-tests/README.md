@@ -21,7 +21,8 @@ Required value to enable application integration tests: `true`.
 These selector values must be supplied by the owner from the actual deployed UI. The test intentionally does not guess selectors or fabricate an application DOM.
 
 ### Repository Actions secrets
-- `ZILLBILL_E2E_BASE_URL`
+- `ZILLBILL_E2E_BASE_URL` (isolated app UI origin, e.g. owner-provisioned `e2e-app` host)
+- `ZILLBILL_E2E_API_URL` (isolated API origin, e.g. owner-provisioned `e2e-api` host; browser requests use credentialed CORS)
 - `ZILLBILL_E2E_EMAIL`
 - `ZILLBILL_E2E_PASSWORD`
 - Optional only when the disposable tenant enforces Turnstile on password login: `ZILLBILL_E2E_TURNSTILE_TOKEN`
