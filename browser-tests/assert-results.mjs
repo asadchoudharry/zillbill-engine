@@ -20,18 +20,14 @@ export const mockTitles = [
   'B12 mock concurrent logout and revocation cannot resurrect sessions'
 ].map(title => [title, 'mock-auth-contract.spec.mjs']);
 export const appTitles = [
-  'logout sends duplicate cookies and clears host-only plus parent-domain entries',
+  'B04 real UI logout clears host-only and parent-domain cookie scopes',
   'revoking the current managed session clears both cookie scopes',
   'B01 fresh login creates exactly one correctly scoped session',
   'B02 invalid login rejects without creating a session',
   'B03 session survives reload and second tab',
   'B06 individual revocation invalidates only the selected browser session',
-  'B07 bulk revocation preserves the current browser and invalidates both other sessions',
-  'B01 real UI login establishes authenticated landing and one session',
-  'B02 real UI invalid credentials show generic rejection and no authenticated identity',
-  'B03 real UI session survives reload and a second tab',
-  'B05 real UI duplicate cookie lookup remains deterministic'
-].slice(0, 7).map(title => [title, 'session-cookie.spec.mjs']);
+  'B07 bulk revocation preserves the current browser and invalidates both other sessions'
+].map(title => [title, 'session-cookie.spec.mjs']);
 export const uiTitles = [
   'B01 real UI login establishes authenticated landing and one session',
   'B02 real UI invalid credentials show generic rejection and no authenticated identity',
