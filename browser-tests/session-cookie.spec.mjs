@@ -73,17 +73,17 @@ test.describe('real Chromium session cookie lifecycle', () => {
     expect(beforeLogout, 'valid parent-domain cookie must authenticate even alongside stale host-only duplicate').toBe(200);
     const logoutRequestPromise = page.waitForRequest(request =>
       new URL(request.url()).pathname === '/api/v1/auth/logout');
-    const logout = await page.evaluate(async () => {
+    const logout = await page.evaluate(async apiURL => {
       const r = await fetch(new URL('/api/v1/auth/logout', apiURL).toString(), { method: 'POST', credentials: 'include' });
       return { status: r.status };
-    });
+    }, apiURL);
     const logoutRequest = await logoutRequestPromise;
     const logoutCookieHeader = (await logoutRequest.allHeaders()).cookie ?? '';
     expect(logout.status, 'logout must succeed').toBe(200);
     expect(logoutCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + staleHostOnlyValue), 'expected session cookie must be sent').toBe(true);
     expect(logoutCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + value), 'expected session cookie must be sent').toBe(true);
     expect((await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session').length).toBe(0);
-    const me = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
+    const me = await page.evaluate(async apiURL => (await fetch(new URL('/api/v1/auth/me', apiURL).toString(), { credentials: 'include' })).status, apiURL);
     expect(me).toBe(401);
   });
 
@@ -99,23 +99,23 @@ test.describe('real Chromium session cookie lifecycle', () => {
     const current = sessions.find(s => s.current);
     expect(Boolean(current), 'session list must identify the current browser session').toBe(true);
     const staleHostOnlyValue = await addHostOnlyDuplicate(context);
-    const beforeRevoke = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
+    const beforeRevoke = await page.evaluate(async apiURL => (await fetch(new URL('/api/v1/auth/me', apiURL).toString(), { credentials: 'include' })).status, apiURL);
     expect(beforeRevoke).toBe(200);
     const revokeRequestPromise = page.waitForRequest(request =>
       new URL(request.url()).pathname === '/api/v1/customer/sessions/' + encodeURIComponent(current.id));
-    const result = await page.evaluate(async id => {
+    const result = await page.evaluate(async ({ id, apiURL }) => {
       const r = await fetch(new URL('/api/v1/customer/sessions/' + encodeURIComponent(id), apiURL).toString(), {
         method: 'DELETE', credentials: 'include'
       });
       return { status: r.status };
-    }, current.id);
+    }, { id: current.id, apiURL });
     const revokeRequest = await revokeRequestPromise;
     const revokeCookieHeader = (await revokeRequest.allHeaders()).cookie ?? '';
     expect(result.status, 'revocation must succeed').toBe(200);
     expect(revokeCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + staleHostOnlyValue), 'expected session cookie must be sent').toBe(true);
     expect(revokeCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + value), 'expected session cookie must be sent').toBe(true);
     expect((await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session').length).toBe(0);
-    const me = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
+    const me = await page.evaluate(async apiURL => (await fetch(new URL('/api/v1/auth/me', apiURL).toString(), { credentials: 'include' })).status, apiURL);
     expect(me).toBe(401);
   });
 });
