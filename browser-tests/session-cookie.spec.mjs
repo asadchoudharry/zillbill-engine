@@ -4,6 +4,7 @@ import { validateEnvironment } from './validate-env.mjs';
 import { request, authStatus, assertFreshSession, assertRejectedLogin, assertContinuity, assertAuthenticatedView, assertAuthMe, assertLogout } from './auth-contract.mjs';
 
 const baseURL = process.env.ZILLBILL_E2E_BASE_URL;
+const apiURL = process.env.ZILLBILL_E2E_API_URL;
 const email = process.env.ZILLBILL_E2E_EMAIL;
 const password = process.env.ZILLBILL_E2E_PASSWORD;
 const turnstileToken = process.env.ZILLBILL_E2E_TURNSTILE_TOKEN ?? '';
@@ -26,15 +27,15 @@ test.describe('real Chromium session cookie lifecycle', () => {
   }
 
   async function login(page, context) {
-    const response = await page.evaluate(async ({ email, password, turnstileToken }) => {
-      const r = await fetch('/api/v1/auth/login', {
+    const response = await page.evaluate(async ({ email, password, turnstileToken, apiURL }) => {
+      const r = await fetch(new URL('/api/v1/auth/login', apiURL).toString(), {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password, ...(turnstileToken ? { turnstile_token: turnstileToken } : {}) })
       });
       return { status: r.status };
-    }, { email, password, turnstileToken });
+    }, { email, password, turnstileToken, apiURL });
     expect(response.status, 'login must succeed').toBe(200);
     const cookies = await context.cookies(baseURL);
     const requestHost = new URL(baseURL).hostname.toLowerCase();
@@ -68,12 +69,12 @@ test.describe('real Chromium session cookie lifecycle', () => {
     await openEngine(page);
     const value = await login(page, context);
     const staleHostOnlyValue = await addHostOnlyDuplicate(context);
-    const beforeLogout = await page.evaluate(async () => (await fetch('/api/v1/auth/me', { credentials: 'include' })).status);
+    const beforeLogout = await page.evaluate(async apiURL => (await fetch(new URL('/api/v1/auth/me', apiURL).toString(), { credentials: 'include' })).status);
     expect(beforeLogout, 'valid parent-domain cookie must authenticate even alongside stale host-only duplicate').toBe(200);
     const logoutRequestPromise = page.waitForRequest(request =>
       new URL(request.url()).pathname === '/api/v1/auth/logout');
     const logout = await page.evaluate(async () => {
-      const r = await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
+      const r = await fetch(new URL('/api/v1/auth/logout', apiURL).toString(), { method: 'POST', credentials: 'include' });
       return { status: r.status };
     });
     const logoutRequest = await logoutRequestPromise;
@@ -90,7 +91,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
     await openEngine(page);
     const value = await login(page, context);
     const listed = await page.evaluate(async () => {
-      const r = await fetch('/api/v1/customer/sessions', { credentials: 'include' });
+      const r = await fetch(new URL('/api/v1/customer/sessions', apiURL).toString(), { credentials: 'include' });
       return { status: r.status, body: await r.json() };
     });
     expect(listed.status).toBe(200);
@@ -103,7 +104,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
     const revokeRequestPromise = page.waitForRequest(request =>
       new URL(request.url()).pathname === '/api/v1/customer/sessions/' + encodeURIComponent(current.id));
     const result = await page.evaluate(async id => {
-      const r = await fetch('/api/v1/customer/sessions/' + encodeURIComponent(id), {
+      const r = await fetch(new URL('/api/v1/customer/sessions/' + encodeURIComponent(id), apiURL).toString(), {
         method: 'DELETE', credentials: 'include'
       });
       return { status: r.status };
