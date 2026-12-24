@@ -43,10 +43,13 @@ export function validateUiSelectors(env = process.env) {
 if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
   try {
     const result = validateEnvironment();
-    process.stdout.write(result.enabled ? 'Application browser-test configuration: enabled and valid.\\n' :
-      'Application browser tests disabled; mechanics fixtures remain enabled.\\n');
+    process.stdout.write(result.enabled ? 'Application browser-test configuration: enabled and valid.
+' :
+      'Application browser tests disabled; mechanics fixtures remain enabled.
+');
   } catch (error) {
-    process.stderr.write(error.message + '\\n');
+    process.stderr.write(error.message + '
+');
     process.exitCode = 1;
   }
 }
