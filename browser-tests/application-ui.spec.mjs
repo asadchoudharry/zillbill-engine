@@ -4,6 +4,7 @@ import { validateEnvironment, validateUiSelectors } from './validate-env.mjs';
 import { request, authStatus, assertAuthenticatedView, assertAuthMe, assertLogout, assertSessionCookiesCleared } from './auth-contract.mjs';
 
 const baseURL = process.env.ZILLBILL_E2E_BASE_URL;
+const apiURL = process.env.ZILLBILL_E2E_API_URL;
 const siblingURL = process.env.ZILLBILL_E2E_SIBLING_URL;
 const email = process.env.ZILLBILL_E2E_EMAIL;
 const password = process.env.ZILLBILL_E2E_PASSWORD;
@@ -106,7 +107,7 @@ test.describe('B01-B03 real authenticated application UI', () => {
       const me = await request(page, '/api/v1/auth/me');
       assertAuthenticatedView(me, email);
       const cookieHeader = await page.evaluate(async () => {
-        const response = await fetch('/api/v1/auth/me', { credentials: 'include' });
+        const response = await fetch(new URL('/api/v1/auth/me', apiURL).toString(), { credentials: 'include' });
         return { status: response.status };
       });
       expect(cookieHeader.status).toBe(200);
