@@ -20,7 +20,7 @@ export const mockTitles = [
   'B12 mock concurrent logout and revocation cannot resurrect sessions'
 ].map(title => [title, 'mock-auth-contract.spec.mjs']);
 export const appTitles = [
-  'B04 real UI logout clears host-only and parent-domain cookie scopes',
+  'B04 application logout clears host-only and parent-domain cookie scopes',
   'revoking the current managed session clears both cookie scopes',
   'B01 fresh login creates exactly one correctly scoped session',
   'B02 invalid login rejects without creating a session',
