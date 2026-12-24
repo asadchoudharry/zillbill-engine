@@ -28,7 +28,8 @@ export const appTitles = [
   'B02 invalid login rejects without creating a session',
   'B03 session survives reload and second tab',
   'B06 individual revocation invalidates only the selected browser session',
-  'B07 bulk revocation preserves the current browser and invalidates both other sessions'
+  'B07 bulk revocation preserves the current browser and invalidates both other sessions',
+  'B08 password change preserves current session and rejects old credentials'
 ].map(title => [title, 'session-cookie.spec.mjs']);
 
 export const uiTitles = [
