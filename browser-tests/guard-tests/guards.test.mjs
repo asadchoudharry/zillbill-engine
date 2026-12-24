@@ -114,11 +114,11 @@ test('B10 opt-in cannot be mistaken for deployed acceptance', () => {
   const env = { ZILLBILL_E2E_ENABLED: 'false', ZILLBILL_E2E_B10_ENABLED: 'true' };
   const preflight = run(validator, env, process.cwd());
   assert.notEqual(preflight.status, 0);
-  assert.match(preflight.stderr, /Deployed B10 acceptance/);
+  assert.match(preflight.stderr, /legacy B10 opt-in/);
   withReport(disabledStatuses, cwd => {
     const r = run(assertion, env, cwd);
     assert.notEqual(r.status, 0);
-    assert.match(r.stderr, /Deployed B10 acceptance/);
+    assert.match(r.stderr, /legacy B10 opt-in/);
   });
 });
 test('mock-only rejects the superseded logout-only B09 title', () => {
