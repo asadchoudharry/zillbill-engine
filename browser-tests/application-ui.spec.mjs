@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { validateEnvironment } from './validate-env.mjs';
+import { validateEnvironment, validateUiSelectors } from './validate-env.mjs';
 import { request, authStatus, assertAuthenticatedView, assertAuthMe } from './auth-contract.mjs';
 
 const baseURL = process.env.ZILLBILL_E2E_BASE_URL;
@@ -23,7 +23,7 @@ test.use({ trace: 'off', ignoreHTTPSErrors: false });
 test.describe('B01-B03 real authenticated application UI', () => {
   test.skip(!enabled, 'application integration disabled by ZILLBILL_E2E_ENABLED');
 
-  test.beforeAll(() => validateEnvironment());
+  test.beforeAll(() => { validateEnvironment(); validateUiSelectors(); });
 
   async function openApp(page) {
     const response = await page.goto(new URL('/', baseURL).toString());
