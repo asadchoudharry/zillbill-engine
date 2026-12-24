@@ -1,4 +1,4 @@
-const required = ['ZILLBILL_E2E_BASE_URL', 'ZILLBILL_E2E_EMAIL', 'ZILLBILL_E2E_PASSWORD',
+const required = ['ZILLBILL_E2E_BASE_URL', 'ZILLBILL_E2E_API_URL', 'ZILLBILL_E2E_EMAIL', 'ZILLBILL_E2E_PASSWORD',
   'ZILLBILL_E2E_DEPLOYED_SHA', 'ZILLBILL_E2E_BUILD_ID', 'ZILLBILL_E2E_SCHEMA_VERSION'];
 
 export function validateEnvironment(env = process.env) {
@@ -33,11 +33,12 @@ export function validateEnvironment(env = process.env) {
   };
   const host = parseOrigin(env.ZILLBILL_E2E_BASE_URL, 'ZILLBILL_E2E_BASE_URL');
   const sibling = parseOrigin(env.ZILLBILL_E2E_SIBLING_URL, 'ZILLBILL_E2E_SIBLING_URL');
-  if (host === sibling) throw new Error('ZILLBILL_E2E_SIBLING_URL must be a distinct sibling origin.');
+  const api = parseOrigin(env.ZILLBILL_E2E_API_URL, 'ZILLBILL_E2E_API_URL');
+  if (new Set([host, sibling, api]).size !== 3) throw new Error('App, API and sibling origins must be three distinct isolated e2e origins.');
   if (env.ZILLBILL_E2E_COOKIE_DOMAIN !== '.zillbill.com') {
     throw new Error('ZILLBILL_E2E_COOKIE_DOMAIN must equal the approved parent cookie domain .zillbill.com.');
   }
-  return { enabled: true, candidateSha: candidate.toLowerCase() };
+  return { enabled: true, candidateSha: candidate.toLowerCase(), appHost: host, apiHost: api, siblingHost: sibling };
 }
 
 export function validateUiSelectors(env = process.env) {
