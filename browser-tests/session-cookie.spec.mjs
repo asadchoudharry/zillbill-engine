@@ -37,7 +37,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
       return { status: r.status };
     }, { email, password, turnstileToken, apiURL });
     expect(response.status, 'login must succeed').toBe(200);
-    const cookies = await context.cookies(baseURL);
+    const cookies = await context.cookies(apiURL);
     const requestHost = new URL(baseURL).hostname.toLowerCase();
     const session = cookies.find(cookie => {
       if (cookie.name !== 'zillbill_session') return false;
@@ -53,12 +53,12 @@ test.describe('real Chromium session cookie lifecycle', () => {
     await context.addCookies([{
       name: 'zillbill_session',
       value: staleHostOnlyValue,
-      url: baseURL,
+      url: apiURL,
       httpOnly: true,
       secure: new URL(baseURL).protocol === 'https:',
       sameSite: 'Lax'
     }]);
-    const matching = (await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session');
+    const matching = (await context.cookies(apiURL)).filter(c => c.name === 'zillbill_session');
     expect(matching.length, 'browser must retain host-only and parent-domain cookies with the same name').toBe(2);
     expect(new Set(matching.map(cookie => cookie.value)).size,
       'host-only and parent-domain cookies must have distinct values').toBe(2);
@@ -82,7 +82,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
     expect(logout.status, 'logout must succeed').toBe(200);
     expect(logoutCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + staleHostOnlyValue), 'expected session cookie must be sent').toBe(true);
     expect(logoutCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + value), 'expected session cookie must be sent').toBe(true);
-    expect((await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session').length).toBe(0);
+    expect((await context.cookies(apiURL)).filter(c => c.name === 'zillbill_session').length).toBe(0);
     const me = await page.evaluate(async apiURL => (await fetch(new URL('/api/v1/auth/me', apiURL).toString(), { credentials: 'include' })).status, apiURL);
     expect(me).toBe(401);
   });
@@ -90,10 +90,10 @@ test.describe('real Chromium session cookie lifecycle', () => {
   test('revoking the current managed session clears both cookie scopes', async ({ page, context }) => {
     await openEngine(page);
     const value = await login(page, context);
-    const listed = await page.evaluate(async () => {
+    const listed = await page.evaluate(async apiURL => {
       const r = await fetch(new URL('/api/v1/customer/sessions', apiURL).toString(), { credentials: 'include' });
       return { status: r.status, body: await r.json() };
-    });
+    }, apiURL);
     expect(listed.status).toBe(200);
     const sessions = listed.body.sessions ?? listed.body;
     const current = sessions.find(s => s.current);
@@ -114,7 +114,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
     expect(result.status, 'revocation must succeed').toBe(200);
     expect(revokeCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + staleHostOnlyValue), 'expected session cookie must be sent').toBe(true);
     expect(revokeCookieHeader.split(';').some(part => part.trim() === 'zillbill_session=' + value), 'expected session cookie must be sent').toBe(true);
-    expect((await context.cookies(baseURL)).filter(c => c.name === 'zillbill_session').length).toBe(0);
+    expect((await context.cookies(apiURL)).filter(c => c.name === 'zillbill_session').length).toBe(0);
     const me = await page.evaluate(async apiURL => (await fetch(new URL('/api/v1/auth/me', apiURL).toString(), { credentials: 'include' })).status, apiURL);
     expect(me).toBe(401);
   });
