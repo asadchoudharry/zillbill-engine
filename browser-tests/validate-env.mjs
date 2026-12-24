@@ -11,23 +11,19 @@ export function validateEnvironment(env = process.env) {
   if (env.ZILLBILL_E2E_DISPOSABLE_ACCOUNT !== 'true') {
     throw new Error('Enabled browser tests require ZILLBILL_E2E_DISPOSABLE_ACCOUNT=true for an isolated disposable account.');
   }
-  let target;
-  try { target = new URL(env.ZILLBILL_E2E_BASE_URL); }
-  catch { throw new Error('ZILLBILL_E2E_BASE_URL must be a valid HTTPS e2e-*.zillbill.com URL.'); }
-  const host = target.hostname.toLowerCase();
-  if (target.protocol !== 'https:' || !/^e2e-[a-z0-9-]+\\.zillbill\\.com$/.test(host) ||
-      target.username || target.password || target.port || target.pathname !== '/' ||
-      target.search || target.hash) {
-    throw new Error('ZILLBILL_E2E_BASE_URL must use an isolated HTTPS e2e-*.zillbill.com hostname.');
-  }
-  let sibling;
-  try { sibling = new URL(env.ZILLBILL_E2E_SIBLING_URL); }
-  catch { throw new Error('ZILLBILL_E2E_SIBLING_URL must be a valid HTTPS sibling e2e-*.zillbill.com URL.'); }
-  if (sibling.protocol !== 'https:' || !/^e2e-[a-z0-9-]+\\.zillbill\\.com$/.test(sibling.hostname.toLowerCase()) ||
-      sibling.hostname.toLowerCase() === host || sibling.username || sibling.password ||
-      sibling.port || sibling.pathname !== '/' || sibling.search || sibling.hash) {
-    throw new Error('ZILLBILL_E2E_SIBLING_URL must be a distinct isolated HTTPS e2e-*.zillbill.com hostname.');
-  }
+  const parseOrigin = (value, name) => {
+    let url;
+    try { url = new URL(value); } catch { throw new Error(name + ' must be a valid HTTPS e2e-*.zillbill.com URL.'); }
+    const host = url.hostname.toLowerCase();
+    if (url.protocol !== 'https:' || !/^e2e-[a-z0-9-]+\.zillbill\.com$/.test(host) ||
+        url.username || url.password || url.port || url.pathname !== '/' || url.search || url.hash) {
+      throw new Error(name + ' must use an isolated HTTPS e2e-*.zillbill.com origin.');
+    }
+    return host;
+  };
+  const host = parseOrigin(env.ZILLBILL_E2E_BASE_URL, 'ZILLBILL_E2E_BASE_URL');
+  const sibling = parseOrigin(env.ZILLBILL_E2E_SIBLING_URL, 'ZILLBILL_E2E_SIBLING_URL');
+  if (host === sibling) throw new Error('ZILLBILL_E2E_SIBLING_URL must be a distinct sibling origin.');
   return { enabled: true };
 }
 
@@ -43,13 +39,10 @@ export function validateUiSelectors(env = process.env) {
 if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
   try {
     const result = validateEnvironment();
-    process.stdout.write(result.enabled ? 'Application browser-test configuration: enabled and valid.
-' :
-      'Application browser tests disabled; mechanics fixtures remain enabled.
-');
+    process.stdout.write(result.enabled ? 'Application browser-test configuration: enabled and valid.\n' :
+      'Application browser tests disabled; mechanics fixtures remain enabled.\n');
   } catch (error) {
-    process.stderr.write(error.message + '
-');
+    process.stderr.write(error.message + '\n');
     process.exitCode = 1;
   }
 }
