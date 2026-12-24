@@ -45,8 +45,10 @@ export async function assertUnauthenticated(page) {
 }
 
 export async function assertSessionCookiesCleared(context, origin) {
-  assert.ok(!(await context.cookies(origin)).some(c => c.name === 'zillbill_session'),
-    'session cookie scopes must be cleared');
+  const origins = [...new Set([origin, apiBaseURL].filter(Boolean))];
+  const cookies = (await Promise.all(origins.map(value => context.cookies(value)))).flat();
+  assert.ok(!cookies.some(c => c.name === 'zillbill_session'),
+    'session cookie scopes must be cleared on app and API origins');
 }
 
 export async function assertLogout(client, origin, result) {
