@@ -3,6 +3,15 @@ name: Zill Bill real-browser auth cookie acceptance
 on:
   # Owner-dispatched only: a source push must not launch a credentialed run.
   workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full candidate SHA to verify against the deployed disposable build
+        required: true
+        type: string
+      confirm_disposable_environment:
+        description: Confirm this target is isolated disposable Zill Bill infrastructure, never Restu production
+        required: true
+        type: boolean
 
 permissions:
   contents: read
@@ -30,15 +39,24 @@ jobs:
       ZILLBILL_E2E_UI_IDENTITY_SELECTOR: ${{ vars.ZILLBILL_E2E_UI_IDENTITY_SELECTOR }}
       ZILLBILL_E2E_UI_ERROR_SELECTOR: ${{ vars.ZILLBILL_E2E_UI_ERROR_SELECTOR }}
       ZILLBILL_E2E_COOKIE_DOMAIN: ${{ vars.ZILLBILL_E2E_COOKIE_DOMAIN }}
+      ZILLBILL_E2E_DEPLOYED_SHA: ${{ vars.ZILLBILL_E2E_DEPLOYED_SHA }}
+      ZILLBILL_E2E_BUILD_ID: ${{ vars.ZILLBILL_E2E_BUILD_ID }}
+      ZILLBILL_E2E_SCHEMA_VERSION: ${{ vars.ZILLBILL_E2E_SCHEMA_VERSION }}
+      ZILLBILL_E2E_DISPATCH_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      ZILLBILL_E2E_DISPOSABLE_CONFIRMATION: ${{ inputs.confirm_disposable_environment }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install
-      - name: Validate opt-in and disposable HTTPS target
+      - name: Fail closed unless exact candidate and disposable target are confirmed
         shell: bash
         run: |
+          test "$ZILLBILL_E2E_DISPOSABLE_CONFIRMATION" = "true"
+          test "$ZILLBILL_E2E_DISPATCH_CANDIDATE_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$ZILLBILL_E2E_ENABLED" = "true"
           node validate-env.mjs
       - run: npx playwright install --with-deps chromium
       - run: npm run test:ci
@@ -53,5 +71,5 @@ jobs:
           path: |
             browser-tests/test-results/
             browser-tests/playwright-report/
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
