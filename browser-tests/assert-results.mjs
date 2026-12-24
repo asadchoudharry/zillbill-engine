@@ -26,8 +26,18 @@ export const appTitles = [
   'B02 invalid login rejects without creating a session',
   'B03 session survives reload and second tab',
   'B06 individual revocation invalidates only the selected browser session',
-  'B07 bulk revocation preserves the current browser and invalidates both other sessions'
-].map(title => [title, 'session-cookie.spec.mjs']);
+  'B07 bulk revocation preserves the current browser and invalidates both other sessions',
+  'B01 real UI login establishes authenticated landing and one session',
+  'B02 real UI invalid credentials show generic rejection and no authenticated identity',
+  'B03 real UI session survives reload and a second tab',
+  'B05 real UI duplicate cookie lookup remains deterministic'
+].slice(0, 7).map(title => [title, 'session-cookie.spec.mjs']);
+export const uiTitles = [
+  'B01 real UI login establishes authenticated landing and one session',
+  'B02 real UI invalid credentials show generic rejection and no authenticated identity',
+  'B03 real UI session survives reload and a second tab',
+  'B05 real UI duplicate cookie lookup remains deterministic'
+].map(title => [title, 'application-ui.spec.mjs']);
 
 function reject() {
   throw new Error('Browser acceptance results are incomplete or inconsistent with expected scope.');
@@ -42,7 +52,7 @@ export function assertBrowserReport(report, mode) {
     expected.set(title, { file, skipped: false });
   }
   if (mode !== 'mock-only') {
-    for (const [title, file] of appTitles) expected.set(title, { file, skipped: mode === 'disabled' });
+    for (const [title, file] of [...appTitles, ...uiTitles]) expected.set(title, { file, skipped: mode === 'disabled' });
   }
   const skipped = [...expected.values()].filter(x => x.skipped).length;
   const passed = expected.size - skipped;
@@ -84,6 +94,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const report = JSON.parse(readFileSync('test-results/results.json', 'utf8'));
   const { passed, skipped } = assertBrowserReport(report, enabled ? 'enabled' : 'disabled');
   process.stdout.write('Browser suite summary: ' + passed + ' passed, ' + skipped +
-    ' skipped; 4 mechanics fixtures, 8 mock contract fixtures, 7 owner-gated application scenarios. ' +
+    ' skipped; 4 mechanics fixtures, 8 mock contract fixtures, 7 API and 4 UI application scenarios. ' +
     'Full B01–B12 deployed acceptance requires independent evidence.\n');
 }
