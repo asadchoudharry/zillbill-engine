@@ -18,6 +18,7 @@ on:
       - 'browser-tests/application-ui.spec.mjs'
       - 'browser-tests/session-cookie.spec.mjs'
       - 'browser-tests/README.md'
+      - 'browser-tests/guard-tests/guards.test.mjs'
   workflow_dispatch:
 
 permissions:
