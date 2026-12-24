@@ -4,6 +4,7 @@ import { validateEnvironment, validateUiSelectors } from './validate-env.mjs';
 import { request, authStatus, assertAuthenticatedView, assertAuthMe } from './auth-contract.mjs';
 
 const baseURL = process.env.ZILLBILL_E2E_BASE_URL;
+const siblingURL = process.env.ZILLBILL_E2E_SIBLING_URL;
 const email = process.env.ZILLBILL_E2E_EMAIL;
 const password = process.env.ZILLBILL_E2E_PASSWORD;
 const enabled = process.env.ZILLBILL_E2E_ENABLED === 'true';
@@ -100,6 +101,61 @@ test.describe('B01-B03 real authenticated application UI', () => {
       expect(cookieHeader.status).toBe(200);
     } finally {
       await cleanup(page);
+    }
+  });
+
+  test('B10 real UI sibling origin shares domain session and logout invalidates both origins', async ({ browser }) => {
+    const first = await browser.newContext({ ignoreHTTPSErrors: false, serviceWorkers: 'block' });
+    const second = await browser.newContext({ ignoreHTTPSErrors: false, serviceWorkers: 'block' });
+    try {
+      const a = await first.newPage();
+      const b = await second.newPage();
+      const response = await a.goto(new URL('/', baseURL).toString());
+      expect(response?.ok()).toBeTruthy();
+      await loginThroughUI(a, email, password);
+      await expectAuthenticatedUI(a);
+      const cookie = (await first.cookies(baseURL)).find(row => row.name === 'zillbill_session');
+      expect(cookie?.domain).toBe('.zillbill.com');
+      await second.addCookies([cookie]);
+      const sibling = await b.goto(new URL('/', siblingURL).toString());
+      expect(sibling?.ok()).toBeTruthy();
+      await assertAuthMe(b, email);
+      const logout = await request(b, '/api/v1/auth/logout', 'POST');
+      expect(logout.status).toBe(200);
+      expect(await authStatus(b)).toBe(401);
+      await first.addCookies(await second.cookies(siblingURL));
+      expect(await authStatus(a)).toBe(401);
+    } finally {
+      await Promise.all([first.close(), second.close()]);
+    }
+  });
+
+  test('B12 real UI concurrent independent sessions remain isolated through logout', async ({ browser }) => {
+    const contexts = await Promise.all([browser.newContext({ ignoreHTTPSErrors: false }), browser.newContext({ ignoreHTTPSErrors: false })]);
+    try {
+      const pages = await Promise.all(contexts.map(async context => {
+        const page = await context.newPage();
+        await openApp(page);
+        await loginThroughUI(page, email, password);
+        await expectAuthenticatedUI(page);
+        return page;
+      }));
+      const ids = await Promise.all(pages.map(async page => {
+        const result = await request(page, '/api/v1/customer/sessions');
+        expect(result.status).toBe(200);
+        return (result.json?.sessions ?? []).find(row => row.current === true)?.id;
+      }));
+      expect(ids[0]).toBeTruthy();
+      expect(ids[1]).toBeTruthy();
+      expect(ids[0]).not.toBe(ids[1]);
+      const logout = await request(pages[0], '/api/v1/auth/logout', 'POST');
+      expect(logout.status).toBe(200);
+      expect(await authStatus(pages[0])).toBe(401);
+      expect(await authStatus(pages[1])).toBe(200);
+      const surviving = await request(pages[1], '/api/v1/customer/sessions');
+      expect((surviving.json?.sessions ?? []).some(row => row.id === ids[1] && row.current)).toBe(true);
+    } finally {
+      await Promise.all(contexts.map(context => context.close()));
     }
   });
 
