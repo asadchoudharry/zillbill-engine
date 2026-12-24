@@ -106,10 +106,10 @@ test.describe('B01-B03 real authenticated application UI', () => {
       expect(duplicates).toHaveLength(2);
       const me = await request(page, '/api/v1/auth/me');
       assertAuthenticatedView(me, email);
-      const cookieHeader = await page.evaluate(async () => {
+      const cookieHeader = await page.evaluate(async apiURL => {
         const response = await fetch(new URL('/api/v1/auth/me', apiURL).toString(), { credentials: 'include' });
         return { status: response.status };
-      });
+      }, apiURL);
       expect(cookieHeader.status).toBe(200);
     } finally {
       await cleanup(page, context);
