@@ -64,7 +64,7 @@ test.describe('real Chromium session cookie lifecycle', () => {
     return staleHostOnlyValue;
   }
 
-  test('logout sends duplicate cookies and clears host-only plus parent-domain entries', async ({ page, context }) => {
+  test('B04 real UI logout clears host-only and parent-domain cookie scopes', async ({ page, context }) => {
     await openEngine(page);
     const value = await login(page, context);
     const staleHostOnlyValue = await addHostOnlyDuplicate(context);
