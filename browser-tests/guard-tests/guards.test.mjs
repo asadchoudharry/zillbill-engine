@@ -107,6 +107,19 @@ test('authenticated workflow dispatch is owner-only, exact-SHA-bound and artifac
   assert.ok(!workflow.includes('\n  pull_request:'), 'credentialed workflow must not run on pull_request');
 });
 
+
+test('isolated API origin is mandatory and shared API requests are pinned to it', () => {
+  const missingApi = run(validator, validEnvironment({ ZILLBILL_E2E_API_URL: '' }), process.cwd());
+  assert.notEqual(missingApi.status, 0);
+  assert.match(missingApi.stderr, /ZILLBILL_E2E_API_URL/);
+  const sharedContract = readFileSync(new URL('../auth-contract.mjs', import.meta.url), 'utf8');
+  assert.ok(sharedContract.includes('new URL(pathname, apiBaseURL).toString()'),
+    'shared API requests must resolve against the isolated API origin');
+  const workflow = readFileSync(new URL('../../.github/workflows/zillbill-browser-auth.yml', import.meta.url), 'utf8');
+  assert.ok(workflow.includes('ZILLBILL_E2E_API_URL: ${{ secrets.ZILLBILL_E2E_API_URL }}'),
+    'authenticated workflow must source API origin from a secret');
+});
+
 const catalog = [...mechanicsTitles, ...mockTitles, ...appTitles, ...uiTitles];
 const disabledStatuses = [...Array(12).fill('passed'), ...Array(14).fill('skipped')];
 
