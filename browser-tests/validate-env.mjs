@@ -21,6 +21,15 @@ export function validateEnvironment(env = process.env) {
   return { enabled: true };
 }
 
+export function validateUiSelectors(env = process.env) {
+  const required = ['ZILLBILL_E2E_UI_EMAIL_SELECTOR', 'ZILLBILL_E2E_UI_PASSWORD_SELECTOR',
+    'ZILLBILL_E2E_UI_SUBMIT_SELECTOR', 'ZILLBILL_E2E_UI_AUTHENTICATED_SELECTOR',
+    'ZILLBILL_E2E_UI_IDENTITY_SELECTOR', 'ZILLBILL_E2E_UI_ERROR_SELECTOR'];
+  for (const name of required) {
+    if (!env[name]?.trim()) throw new Error('Missing required browser-test UI selector: ' + name);
+  }
+}
+
 if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
   try {
     const result = validateEnvironment();
