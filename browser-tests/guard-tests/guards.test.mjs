@@ -11,21 +11,45 @@ function run(script, env, cwd) {
 }
 const validator = new URL('../validate-env.mjs', import.meta.url).pathname;
 const assertion = new URL('../assert-results.mjs', import.meta.url).pathname;
+const candidate = 'a'.repeat(40);
+const validEnvironment = overrides => ({
+  ZILLBILL_E2E_ENABLED: 'true',
+  ZILLBILL_E2E_DISPOSABLE_ACCOUNT: 'true',
+  ZILLBILL_E2E_BASE_URL: 'https://e2e-primary.zillbill.com',
+  ZILLBILL_E2E_SIBLING_URL: 'https://e2e-sibling.zillbill.com',
+  ZILLBILL_E2E_EMAIL: 'synthetic@example.invalid',
+  ZILLBILL_E2E_PASSWORD: 'synthetic-placeholder',
+  ZILLBILL_E2E_DEPLOYED_SHA: candidate,
+  ZILLBILL_E2E_BUILD_ID: 'synthetic-build',
+  ZILLBILL_E2E_SCHEMA_VERSION: 'synthetic-schema',
+  ZILLBILL_E2E_DISPATCH_CANDIDATE_SHA: candidate,
+  ZILLBILL_E2E_COOKIE_DOMAIN: '.zillbill.com',
+  ZILLBILL_E2E_UI_EMAIL_SELECTOR: '#email',
+  ZILLBILL_E2E_UI_PASSWORD_SELECTOR: '#password',
+  ZILLBILL_E2E_UI_SUBMIT_SELECTOR: '#submit',
+  ZILLBILL_E2E_UI_AUTHENTICATED_SELECTOR: '#authenticated',
+  ZILLBILL_E2E_UI_IDENTITY_SELECTOR: '#identity',
+  ZILLBILL_E2E_UI_ERROR_SELECTOR: '#error',
+  ...overrides
+});
 
 test('enabled rejects missing base URL', () => {
-  const r = run(validator, { ZILLBILL_E2E_ENABLED: 'true', ZILLBILL_E2E_DISPOSABLE_ACCOUNT: 'true', ZILLBILL_E2E_BASE_URL: '', ZILLBILL_E2E_EMAIL: 'synthetic@example.invalid', ZILLBILL_E2E_PASSWORD: 'synthetic-placeholder' }, process.cwd());
+  const r = run(validator, validEnvironment({ ZILLBILL_E2E_BASE_URL: '' }), process.cwd());
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /ZILLBILL_E2E_BASE_URL/);
 });
 test('enabled rejects missing credentials without echoing values', () => {
-  const r = run(validator, { ZILLBILL_E2E_ENABLED: 'true', ZILLBILL_E2E_DISPOSABLE_ACCOUNT: 'true', ZILLBILL_E2E_BASE_URL: 'https://e2e-fixture.zillbill.com', ZILLBILL_E2E_EMAIL: '', ZILLBILL_E2E_PASSWORD: '' }, process.cwd());
+  const r = run(validator, validEnvironment({ ZILLBILL_E2E_EMAIL: '', ZILLBILL_E2E_PASSWORD: '' }), process.cwd());
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /ZILLBILL_E2E_EMAIL/);
   assert.doesNotMatch(r.stderr, /synthetic-placeholder/);
 });
 test('enabled rejects invalid URL schemes and hostnames', () => {
-  for (const url of ['http://e2e-fixture.zillbill.com', 'https://app.zillbill.com', 'https://zillbill.com', 'https://e2e-fixture.example.invalid', 'https://e2e-fixture.nested.zillbill.com', 'https://e2e-fixture.zillbill.com:8443', 'https://e2e-fixture.zillbill.com/unexpected', 'https://e2e-fixture.zillbill.com/?unexpected=true']) {
-    const r = run(validator, { ZILLBILL_E2E_ENABLED: 'true', ZILLBILL_E2E_DISPOSABLE_ACCOUNT: 'true', ZILLBILL_E2E_BASE_URL: url, ZILLBILL_E2E_EMAIL: 'synthetic@example.invalid', ZILLBILL_E2E_PASSWORD: 'synthetic-placeholder' }, process.cwd());
+  for (const url of ['http://e2e-fixture.zillbill.com', 'https://app.zillbill.com', 'https://zillbill.com',
+    'https://e2e-fixture.example.invalid', 'https://e2e-fixture.nested.zillbill.com',
+    'https://e2e-fixture.zillbill.com:8443', 'https://e2e-fixture.zillbill.com/unexpected',
+    'https://e2e-fixture.zillbill.com/?unexpected=true']) {
+    const r = run(validator, validEnvironment({ ZILLBILL_E2E_BASE_URL: url }), process.cwd());
     assert.notEqual(r.status, 0, 'expected reject: ' + url);
   }
 });
@@ -35,51 +59,16 @@ test('disabled mode fails closed and cannot turn an authenticated dispatch into 
   assert.match(r.stderr, /requires ZILLBILL_E2E_ENABLED=true/);
 });
 test('enabled exact-candidate disposable preflight accepts complete synthetic configuration', () => {
-  const candidate = 'a'.repeat(40);
-  const env = {
-    ZILLBILL_E2E_ENABLED: 'true',
-    ZILLBILL_E2E_DISPOSABLE_ACCOUNT: 'true',
-    ZILLBILL_E2E_BASE_URL: 'https://e2e-primary.zillbill.com',
-    ZILLBILL_E2E_SIBLING_URL: 'https://e2e-sibling.zillbill.com',
-    ZILLBILL_E2E_EMAIL: 'synthetic@example.invalid',
-    ZILLBILL_E2E_PASSWORD: 'synthetic-placeholder',
-    ZILLBILL_E2E_DEPLOYED_SHA: candidate,
-    ZILLBILL_E2E_BUILD_ID: 'synthetic-build',
-    ZILLBILL_E2E_SCHEMA_VERSION: 'synthetic-schema',
-    ZILLBILL_E2E_DISPATCH_CANDIDATE_SHA: candidate,
-    ZILLBILL_E2E_COOKIE_DOMAIN: '.zillbill.com',
-    ZILLBILL_E2E_UI_EMAIL_SELECTOR: '#email',
-    ZILLBILL_E2E_UI_PASSWORD_SELECTOR: '#password',
-    ZILLBILL_E2E_UI_SUBMIT_SELECTOR: '#submit',
-    ZILLBILL_E2E_UI_AUTHENTICATED_SELECTOR: '#authenticated',
-    ZILLBILL_E2E_UI_IDENTITY_SELECTOR: '#identity',
-    ZILLBILL_E2E_UI_ERROR_SELECTOR: '#error'
-  };
-  const r = run(validator, env, process.cwd());
+  const r = run(validator, validEnvironment({}), process.cwd());
   assert.equal(r.status, 0, r.stderr);
 });
 test('enabled exact-candidate preflight rejects a deployment SHA mismatch', () => {
-  const candidate = 'a'.repeat(40);
-  const r = run(validator, {
-    ZILLBILL_E2E_ENABLED: 'true',
-    ZILLBILL_E2E_DISPOSABLE_ACCOUNT: 'true',
-    ZILLBILL_E2E_BASE_URL: 'https://e2e-primary.zillbill.com',
-    ZILLBILL_E2E_SIBLING_URL: 'https://e2e-sibling.zillbill.com',
-    ZILLBILL_E2E_EMAIL: 'synthetic@example.invalid',
-    ZILLBILL_E2E_PASSWORD: 'synthetic-placeholder',
-    ZILLBILL_E2E_DEPLOYED_SHA: 'b'.repeat(40),
-    ZILLBILL_E2E_BUILD_ID: 'synthetic-build',
-    ZILLBILL_E2E_SCHEMA_VERSION: 'synthetic-schema',
-    ZILLBILL_E2E_DISPATCH_CANDIDATE_SHA: candidate,
-    ZILLBILL_E2E_COOKIE_DOMAIN: '.zillbill.com'
-  }, process.cwd());
+  const r = run(validator, validEnvironment({ ZILLBILL_E2E_DEPLOYED_SHA: 'b'.repeat(40) }), process.cwd());
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /exactly match/);
 });
 test('enabled requires explicit disposable-account confirmation', () => {
-  const r = run(validator, { ZILLBILL_E2E_ENABLED: 'true', ZILLBILL_E2E_DISPOSABLE_ACCOUNT: '',
-    ZILLBILL_E2E_BASE_URL: 'https://e2e-fixture.zillbill.com',
-    ZILLBILL_E2E_EMAIL: 'synthetic@example.invalid', ZILLBILL_E2E_PASSWORD: 'synthetic-placeholder' }, process.cwd());
+  const r = run(validator, validEnvironment({ ZILLBILL_E2E_DISPOSABLE_ACCOUNT: '' }), process.cwd());
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /ZILLBILL_E2E_DISPOSABLE_ACCOUNT/);
 });
