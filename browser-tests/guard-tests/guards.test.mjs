@@ -15,8 +15,9 @@ const candidate = 'a'.repeat(40);
 const validEnvironment = overrides => ({
   ZILLBILL_E2E_ENABLED: 'true',
   ZILLBILL_E2E_DISPOSABLE_ACCOUNT: 'true',
-  ZILLBILL_E2E_BASE_URL: 'https://e2e-primary.zillbill.com',
-  ZILLBILL_E2E_SIBLING_URL: 'https://e2e-sibling.zillbill.com',
+  ZILLBILL_E2E_BASE_URL: 'https://e2e-app.zillbill.com',
+  ZILLBILL_E2E_API_URL: 'https://e2e-api.zillbill.com',
+  ZILLBILL_E2E_SIBLING_URL: 'https://e2e-tenant.zillbill.com',
   ZILLBILL_E2E_EMAIL: 'synthetic@example.invalid',
   ZILLBILL_E2E_PASSWORD: 'synthetic-placeholder',
   ZILLBILL_E2E_DEPLOYED_SHA: candidate,
@@ -43,6 +44,17 @@ test('enabled rejects missing credentials without echoing values', () => {
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /ZILLBILL_E2E_EMAIL/);
   assert.doesNotMatch(r.stderr, /synthetic-placeholder/);
+});
+test('enabled rejects invalid API URL schemes and hostnames', () => {
+  for (const url of ['http://e2e-api.zillbill.com', 'https://api.zillbill.com', 'https://zillbill.com', 'https://e2e-api.example.invalid']) {
+    const r = run(validator, validEnvironment({ ZILLBILL_E2E_API_URL: url }), process.cwd());
+    assert.notEqual(r.status, 0, 'expected reject: ' + url);
+  }
+});
+test('enabled rejects API origin collision with app or sibling', () => {
+  const r = run(validator, validEnvironment({ ZILLBILL_E2E_API_URL: 'https://e2e-app.zillbill.com' }), process.cwd());
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /three distinct isolated e2e origins/);
 });
 test('enabled rejects invalid URL schemes and hostnames', () => {
   for (const url of ['http://e2e-fixture.zillbill.com', 'https://app.zillbill.com', 'https://zillbill.com',
