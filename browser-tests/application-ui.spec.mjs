@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { validateEnvironment, validateUiSelectors } from './validate-env.mjs';
-import { request, authStatus, assertAuthenticatedView, assertAuthMe } from './auth-contract.mjs';
+import { request, authStatus, assertAuthenticatedView, assertAuthMe, assertLogout, assertSessionCookiesCleared } from './auth-contract.mjs';
 
 const baseURL = process.env.ZILLBILL_E2E_BASE_URL;
 const siblingURL = process.env.ZILLBILL_E2E_SIBLING_URL;
@@ -43,8 +43,15 @@ test.describe('B01-B03 real authenticated application UI', () => {
     await assertAuthMe(page, email);
   }
 
-  async function cleanup(page) {
-    if (await authStatus(page) === 200) await request(page, '/api/v1/auth/logout', 'POST');
+  async function cleanup(page, context) {
+    const status = await authStatus(page);
+    if (status === 200) {
+      const result = await request(page, '/api/v1/auth/logout', 'POST');
+      await assertLogout({ page, context }, baseURL, result);
+    } else {
+      expect(status, 'cleanup must end unauthenticated').toBe(401);
+      await assertSessionCookiesCleared(context, baseURL);
+    }
   }
 
   test('B01 real UI login establishes authenticated landing and one session', async ({ page, context }) => {
@@ -63,22 +70,26 @@ test.describe('B01-B03 real authenticated application UI', () => {
       expect(cookie[0].httpOnly).toBe(true);
       expect(cookie[0].sameSite).toBe('Lax');
     } finally {
-      await cleanup(page);
+      await cleanup(page, context);
     }
   });
 
   test('B02 real UI invalid credentials show generic rejection and no authenticated identity', async ({ page, context }) => {
     await openApp(page);
-    const before = await request(page, '/api/v1/customer/sessions');
-    expect(before.status).toBe(401);
-    await loginThroughUI(page, email, 'Invalid-' + randomUUID());
-    await expect(page.locator(ui.error)).toBeVisible();
-    await expect(page.locator(ui.error)).not.toContainText(email, { ignoreCase: true });
-    await expect(page.locator(ui.authenticated)).toHaveCount(0);
-    expect(await authStatus(page)).toBe(401);
-    expect((await context.cookies(baseURL)).filter(row => row.name === 'zillbill_session')).toHaveLength(0);
-    const after = await request(page, '/api/v1/customer/sessions');
-    expect(after.status).toBe(401);
+    try {
+      const before = await request(page, '/api/v1/customer/sessions');
+      expect(before.status).toBe(401);
+      await loginThroughUI(page, email, 'Invalid-' + randomUUID());
+      await expect(page.locator(ui.error)).toBeVisible();
+      await expect(page.locator(ui.error)).not.toContainText(email, { ignoreCase: true });
+      await expect(page.locator(ui.authenticated)).toHaveCount(0);
+      expect(await authStatus(page)).toBe(401);
+      expect((await context.cookies(baseURL)).filter(row => row.name === 'zillbill_session')).toHaveLength(0);
+      const after = await request(page, '/api/v1/customer/sessions');
+      expect(after.status).toBe(401);
+    } finally {
+      await cleanup(page, context);
+    }
   });
 
   test('B05 real UI duplicate cookie lookup remains deterministic', async ({ page, context }) => {
@@ -126,14 +137,28 @@ test.describe('B01-B03 real authenticated application UI', () => {
       await first.addCookies(await second.cookies(siblingURL));
       expect(await authStatus(a)).toBe(401);
     } finally {
+      const pages = [first.pages()[0], second.pages()[0]];
+      for (const page of pages) {
+        if (page && !page.isClosed()) {
+          const status = await authStatus(page);
+          if (status === 200) {
+            const result = await request(page, '/api/v1/auth/logout', 'POST');
+            expect(result.status).toBe(200, 'B10 cleanup logout must succeed');
+            expect(await authStatus(page)).toBe(401, 'B10 cleanup must revoke the shared session');
+          } else {
+            expect(status).toBe(401, 'B10 cleanup must leave each origin unauthenticated');
+          }
+        }
+      }
       await Promise.all([first.close(), second.close()]);
     }
   });
 
   test('B12 real UI concurrent independent sessions remain isolated through logout', async ({ browser }) => {
     const contexts = await Promise.all([browser.newContext({ ignoreHTTPSErrors: false }), browser.newContext({ ignoreHTTPSErrors: false })]);
+    let pages = [];
     try {
-      const pages = await Promise.all(contexts.map(async context => {
+      pages = await Promise.all(contexts.map(async context => {
         const page = await context.newPage();
         await openApp(page);
         await loginThroughUI(page, email, password);
@@ -158,6 +183,18 @@ test.describe('B01-B03 real authenticated application UI', () => {
       expect(finalLogout.status).toBe(200);
       expect(await authStatus(pages[1])).toBe(401);
     } finally {
+      for (const page of pages) {
+        if (!page.isClosed()) {
+          const status = await authStatus(page);
+          if (status === 200) {
+            const result = await request(page, '/api/v1/auth/logout', 'POST');
+            expect(result.status).toBe(200, 'B12 cleanup logout must succeed');
+            expect(await authStatus(page)).toBe(401, 'B12 cleanup must invalidate its session');
+          } else {
+            expect(status).toBe(401, 'B12 cleanup must leave every context unauthenticated');
+          }
+        }
+      }
       await Promise.all(contexts.map(context => context.close()));
     }
   });
