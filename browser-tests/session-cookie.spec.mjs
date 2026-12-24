@@ -269,6 +269,107 @@ test.describe('independent managed-session lifecycle', () => {
     });
   });
 
+
+  test('B08 password change preserves current session and rejects old credentials', async ({ browser }) => {
+    await withFreshSessions(browser, 1, async ([primary]) => {
+      const originalPassword = password;
+      const changedPassword = 'ZbTest-' + randomUUID() + '9';
+      let passwordChanged = false;
+      let activePassword = originalPassword;
+      const secondaryContexts = [];
+
+      const closeDisposableContext = async (context, page) => {
+        try {
+          if (page && !page.isClosed()) {
+            const status = await authStatus(page);
+            if (status === 200) {
+              const result = await request(page, '/api/v1/auth/logout', 'POST');
+              await assertLogout({ page, context }, baseURL, result);
+            } else {
+              expect(status, 'secondary disposable context must be unauthenticated at cleanup').toBe(401);
+              await assertSessionCookiesCleared(context, baseURL);
+            }
+          }
+        } finally {
+          await context.clearCookies();
+          expect((await context.cookies()).filter(cookie => cookie.name === 'zillbill_session')).toHaveLength(0);
+          await context.close();
+        }
+      };
+
+      try {
+        const changed = await request(primary.page, '/api/v1/customer/password/change', 'POST', {
+          current_password: originalPassword,
+          new_password: changedPassword
+        });
+        expect(changed.status).toBe(200);
+        expect(changed.json?.ok).toBe(true);
+        passwordChanged = true;
+        activePassword = changedPassword;
+        expect(await authStatus(primary.page)).toBe(200);
+        await assertAuthMe(primary.page, email);
+        expect(await currentId(primary.page)).toBe(primary.id);
+
+        const oldContext = await browser.newContext({ ignoreHTTPSErrors: false, serviceWorkers: 'block' });
+        secondaryContexts.push(oldContext);
+        const oldPage = await openDisposablePage(oldContext);
+        const oldLogin = await request(oldPage, '/api/v1/auth/login', 'POST', {
+          email, password: originalPassword,
+          ...(turnstileToken ? { turnstile_token: turnstileToken } : {})
+        });
+        await assertRejectedLogin({ page: oldPage, context: oldContext }, baseURL, oldLogin);
+        await assertOwnedSessions(primary.page, [primary.id]);
+
+        const newContext = await browser.newContext({ ignoreHTTPSErrors: false, serviceWorkers: 'block' });
+        secondaryContexts.push(newContext);
+        const newPage = await openDisposablePage(newContext);
+        const newLogin = await request(newPage, '/api/v1/auth/login', 'POST', {
+          email, password: changedPassword,
+          ...(turnstileToken ? { turnstile_token: turnstileToken } : {})
+        });
+        assertAuthenticatedView(newLogin, email);
+        await assertAuthMe(newPage, email);
+        const newSession = await currentId(newPage);
+        expect(newSession).not.toBe(primary.id);
+        await assertOwnedSessions(primary.page, [primary.id, newSession]);
+        const newLogout = await request(newPage, '/api/v1/auth/logout', 'POST');
+        await assertLogout({ page: newPage, context: newContext }, baseURL, newLogout);
+        await assertOwnedSessions(primary.page, [primary.id]);
+
+        const restored = await request(primary.page, '/api/v1/customer/password/change', 'POST', {
+          current_password: changedPassword,
+          new_password: originalPassword
+        });
+        expect(restored.status).toBe(200);
+        expect(restored.json?.ok).toBe(true);
+        passwordChanged = false;
+        activePassword = originalPassword;
+        expect(await authStatus(primary.page)).toBe(200);
+        await assertAuthMe(primary.page, email);
+      } finally {
+        if (passwordChanged) {
+          const status = await authStatus(primary.page);
+          if (status === 200) {
+            const restored = await request(primary.page, '/api/v1/customer/password/change', 'POST', {
+              current_password: activePassword,
+              new_password: originalPassword
+            });
+            expect(restored.status, 'B08 cleanup must restore the disposable account password').toBe(200);
+            passwordChanged = false;
+          } else {
+            throw new Error('B08 cleanup could not restore the disposable account password; owner intervention required');
+          }
+        }
+        const cleanup = await Promise.allSettled(secondaryContexts.map(async context => {
+          const page = context.pages()[0];
+          await closeDisposableContext(context, page);
+        }));
+        expect(cleanup.every(result => result.status === 'fulfilled'),
+          'B08 secondary browser contexts and sessions must be cleaned up').toBe(true);
+      }
+    });
+  });
+
   test('B07 bulk revocation preserves the current browser and invalidates both other sessions', async ({ browser }) => {
     await withFreshSessions(browser, 3, async ([current, otherA, otherB]) => {
       const result = await request(current.page, '/api/v1/customer/sessions', 'DELETE');
