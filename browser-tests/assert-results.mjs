@@ -97,6 +97,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const report = JSON.parse(readFileSync('test-results/results.json', 'utf8'));
   const { passed, skipped } = assertBrowserReport(report, enabled ? 'enabled' : 'disabled');
   process.stdout.write('Browser suite summary: ' + passed + ' passed, ' + skipped +
-    ' skipped; 4 mechanics fixtures, 8 mock contract fixtures, 7 API and 6 UI application scenarios. ' +
+    ' skipped; 4 mechanics fixtures, 8 mock contract fixtures, 8 API and 6 UI application scenarios. ' +
     'Full B01–B12 deployed acceptance requires independent evidence.\n');
 }
