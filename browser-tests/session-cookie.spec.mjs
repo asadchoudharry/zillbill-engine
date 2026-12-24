@@ -347,25 +347,30 @@ test.describe('independent managed-session lifecycle', () => {
         expect(await authStatus(primary.page)).toBe(200);
         await assertAuthMe(primary.page, email);
       } finally {
+        let restoreError = null;
         if (passwordChanged) {
-          const status = await authStatus(primary.page);
-          if (status === 200) {
+          try {
+            const status = await authStatus(primary.page);
+            if (status !== 200) throw new Error('B08 cleanup could not authenticate the primary session');
             const restored = await request(primary.page, '/api/v1/customer/password/change', 'POST', {
               current_password: activePassword,
               new_password: originalPassword
             });
             expect(restored.status, 'B08 cleanup must restore the disposable account password').toBe(200);
             passwordChanged = false;
-          } else {
-            throw new Error('B08 cleanup could not restore the disposable account password; owner intervention required');
+          } catch (error) {
+            restoreError = error;
           }
         }
         const cleanup = await Promise.allSettled(secondaryContexts.map(async context => {
           const page = context.pages()[0];
           await closeDisposableContext(context, page);
         }));
-        expect(cleanup.every(result => result.status === 'fulfilled'),
-          'B08 secondary browser contexts and sessions must be cleaned up').toBe(true);
+        const cleanupFailed = cleanup.some(result => result.status !== 'fulfilled');
+        if (restoreError) {
+          throw new Error('B08 password restoration failed; secondary contexts were still closed. Owner intervention required.');
+        }
+        expect(cleanupFailed, 'B08 secondary browser contexts and sessions must be cleaned up').toBe(false);
       }
     });
   });
