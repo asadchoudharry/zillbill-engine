@@ -15,6 +15,9 @@ on:
       - 'browser-tests/assert-results.mjs'
       - 'browser-tests/guard-tests/guards.test.mjs'
       - 'browser-tests/validate-env.mjs'
+      - 'browser-tests/application-ui.spec.mjs'
+      - 'browser-tests/session-cookie.spec.mjs'
+      - 'browser-tests/README.md'
   workflow_dispatch:
 
 permissions:
