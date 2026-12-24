@@ -118,7 +118,7 @@ test('B10 opt-in cannot be mistaken for deployed acceptance', () => {
   withReport(disabledStatuses, cwd => {
     const r = run(assertion, env, cwd);
     assert.notEqual(r.status, 0);
-    assert.match(r.stderr, /legacy B10 opt-in/);
+    assert.match(r.stderr, /Deployed B10 acceptance/);
   });
 });
 test('mock-only rejects the superseded logout-only B09 title', () => {
