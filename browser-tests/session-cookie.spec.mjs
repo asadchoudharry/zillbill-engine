@@ -157,13 +157,14 @@ test.describe('independent managed-session lifecycle', () => {
 
   async function openDisposablePage(context) {
     const origin = new URL(baseURL).origin;
+    const apiOrigin = new URL(apiURL).origin;
+    const allowedOrigins = new Set([origin, apiOrigin]);
     const page = await context.newPage();
-    // The document is a minimal browser fixture; authentication and
-    // managed-session requests still go to the real disposable backend.
-    // No application scripts or third-party origins are loaded.
+    // The document is a minimal browser fixture. Only the owner-approved
+    // disposable app and API origins are reachable; every other origin aborts.
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
-      if (url.origin !== origin) return route.abort();
+      if (!allowedOrigins.has(url.origin)) return route.abort();
       if (url.pathname === '/' && route.request().isNavigationRequest()) {
         return route.fulfill({ status: 200, contentType: 'text/html',
           body: '<!doctype html><title>Disposable session acceptance fixture</title>' });
